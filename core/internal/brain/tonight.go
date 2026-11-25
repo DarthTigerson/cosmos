@@ -48,5 +48,13 @@ func (b *Brain) nightWork() bool {
 			return true
 		}
 	}
-	return false
+	return b.practiceNightWork()
 }
+
+// practiceNightWork is where practice at night will plug in: pick a
+// replay from the repos she may practise on and run it while she sleeps,
+// the way books are read. Nothing is scheduled in this version, so a run
+// only ever starts when the user starts it. To switch it on, return true
+// here when a run is due, and start it from readAsleep (sleep.go) with
+// the sleeper model, as bookStep does.
+func (b *Brain) practiceNightWork() bool { return false }

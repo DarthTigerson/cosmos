@@ -58,6 +58,7 @@ func (b *Brain) Tick(ctx context.Context) {
 	// Listening goes on beside everything else and never waits here.
 	b.podcastTick(ctx)
 	b.bookTick(ctx)
+	go b.practiceTick(context.WithoutCancel(ctx))
 	go b.embedMissing(context.WithoutCancel(ctx))
 	if !b.turn.TryLock() {
 		return

@@ -94,6 +94,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/podcasts/episodes/{id}/transcript", s.auth(s.episodeTranscript))
 	mux.HandleFunc("POST /api/podcasts/episodes/{id}/listen", s.auth(s.listenToEpisode))
 	mux.HandleFunc("POST /api/podcasts/episodes/{id}/unqueue", s.auth(s.unqueueEpisode))
+	mux.HandleFunc("GET /api/practice", s.auth(s.practice))
+	mux.HandleFunc("GET /api/practice/commits", s.auth(s.practiceCommits))
+	mux.HandleFunc("POST /api/practice/runs", s.auth(s.startPractice))
+	mux.HandleFunc("POST /api/practice/cancel", s.auth(s.cancelPractice))
+	mux.HandleFunc("GET /api/practice/runs/{id}", s.auth(s.practiceRun))
+	mux.HandleFunc("POST /api/practice/runs/{id}/review", s.auth(s.reviewPractice))
+	mux.HandleFunc("GET /api/practice/lessons", s.auth(s.practiceLessons))
+	mux.HandleFunc("POST /api/practice/lessons/{id}/retire", s.auth(s.retirePracticeLesson))
 	mux.HandleFunc("GET /api/books", s.auth(s.books))
 	mux.HandleFunc("POST /api/books", s.auth(s.addBook))
 	mux.HandleFunc("GET /api/books/{id}", s.auth(s.book))
@@ -1422,6 +1430,21 @@ func (s *Server) putConfig(w http.ResponseWriter, r *http.Request) {
 	if c.Planning != "auto" && c.Planning != "once" && c.Planning != "steps" {
 		fail(w, 400, "planning must be auto, once or steps")
 		return
+	}
+	repos := []string{}
+	for _, repo := range c.PracticeRepos {
+		if repo = strings.TrimSpace(repo); repo == "" {
+			continue
+		}
+		if !filepath.IsAbs(repo) {
+			fail(w, 400, "each practice project must be an absolute path: "+repo)
+			return
+		}
+		repos = append(repos, filepath.Clean(repo))
+	}
+	c.PracticeRepos = repos
+	if strings.TrimSpace(c.PracticeServer) == "" {
+		c.PracticeServer = "universe"
 	}
 	if err := s.B.Cfg.Set(c); err != nil {
 		fail(w, 500, err.Error())

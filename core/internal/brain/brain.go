@@ -71,6 +71,14 @@ type Brain struct {
 	// What was overheard while listening for her name; memory only.
 	room room
 
+	// Univ is the sealed box she practises coding in. Nil switches
+	// practice off.
+	Univ     Universe
+	practice practiceState
+	// Rand picks a number below n; "surprise me" uses it. Nil uses the
+	// system's.
+	Rand func(n int) int
+
 	// Senses turns faces and voices into prints; nil when not set up.
 	Senses Printer
 	// SightDir is where the pictures she keeps are written.
@@ -113,6 +121,8 @@ func New(s *store.Store, l llm.Client, cfg *config.Holder) *Brain {
 	}
 	b.seed()
 	b.backfillSessions()
+	// A run still marked as going was cut off by the core stopping.
+	b.S.StopPracticeRuns(b.Now())
 	return b
 }
 
