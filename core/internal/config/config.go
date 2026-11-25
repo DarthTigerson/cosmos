@@ -114,6 +114,19 @@ type Config struct {
 	AnswerOthers bool `json:"answer_others"`
 	// MCPServers are the user's own tool servers she may use.
 	MCPServers []mcp.Server `json:"mcp_servers"`
+
+	// Practice: she learns to code by doing graded runs in a sealed box
+	// (a "universe") served by the vIDE app. PracticeRepos are the
+	// projects, by absolute path, she may practise on; each must also be
+	// allowed in Universe. PracticeServer names the connection that
+	// reaches Universe.
+	PracticeRepos  []string `json:"practice_repos"`
+	PracticeServer string   `json:"practice_server"`
+	// Most steps she may take looking around, and making changes, in one
+	// run; and the most seconds one check may run.
+	PracticeInvestigateSteps int `json:"practice_investigate_steps"`
+	PracticeImplementSteps   int `json:"practice_implement_steps"`
+	PracticeCheckSeconds     int `json:"practice_check_seconds"`
 }
 
 func Default() Config {
@@ -147,6 +160,12 @@ func Default() Config {
 		VoiceSure:        0.62,
 		UnknownFaceDays:  14,
 		RememberFaces:    true,
+
+		PracticeRepos:            []string{},
+		PracticeServer:           "universe",
+		PracticeInvestigateSteps: 15,
+		PracticeImplementSteps:   30,
+		PracticeCheckSeconds:     300,
 	}
 }
 
