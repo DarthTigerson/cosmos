@@ -422,3 +422,17 @@ func (s *Store) RetirePracticeLesson(id int64, retired bool) error {
 	}
 	return nil
 }
+
+// PracticeCheckStats counts the checks that were run (not left to a
+// person) over all runs, and how many passed.
+func (s *Store) PracticeCheckStats() (run, passed int) {
+	s.db.QueryRow(`SELECT count(*), coalesce(sum(check_status='pass'),0) FROM practice_decisions WHERE check_status IN ('pass','fail','timeout')`).Scan(&run, &passed)
+	return
+}
+
+// PracticeRunCounts says how many runs there are, how many finished and
+// were reviewed, and how many finished and wait for review.
+func (s *Store) PracticeRunCounts() (total, reviewed, waiting int) {
+	s.db.QueryRow(`SELECT count(*), coalesce(sum(reviewed_at>0),0), coalesce(sum(status='done' AND reviewed_at=0),0) FROM practice_runs`).Scan(&total, &reviewed, &waiting)
+	return
+}

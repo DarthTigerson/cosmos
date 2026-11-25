@@ -305,32 +305,99 @@ func (a *Agreement) done() {
 
 // PracticeCalibration says how well she knows what the user will think:
 // her predicted grade against the user's, and her own grade against the
-// user's, over all reviewed decisions and over the last 20.
+// user's, over all reviewed decisions and over the last 20. The rest is
+// for the calibration tiles and the trend.
 type PracticeCalibration struct {
 	Reviewed         int       `json:"reviewed"`
 	Prediction       Agreement `json:"prediction"`
 	PredictionLast20 Agreement `json:"prediction_last20"`
-	Grade            Agreement `json:"grade"`
-	GradeLast20      Agreement `json:"grade_last20"`
-	Overall          Agreement `json:"overall"`
+	// PredictionEarlier is the same as Last20 for the decisions before
+	// those 20, to show which way it is going.
+	PredictionEarlier Agreement `json:"prediction_earlier"`
+	Grade             Agreement `json:"grade"`
+	GradeLast20       Agreement `json:"grade_last20"`
+	Overall           Agreement `json:"overall"`
+	// UserRightLast20 counts how many of the last 20 the user marked right.
+	UserRightLast20 Agreement `json:"user_right_last20"`
+	// Trend is the prediction agreement of each 10 reviewed decisions with
+	// a prediction, oldest first, at most the last 10 blocks.
+	Trend  []Agreement `json:"trend"`
+	ByKind []KindAgree `json:"by_kind"`
+	// Checks that were run (not left to a person), over all runs, and how
+	// many passed.
+	Checks Agreement `json:"checks"`
+	Runs   RunCounts `json:"runs"`
+}
+
+// KindAgree is the prediction agreement for one kind of check.
+type KindAgree struct {
+	Kind string `json:"kind"` // tests, review or screenshot
+	Agreement
+}
+
+type RunCounts struct {
+	Total    int `json:"total"`
+	Reviewed int `json:"reviewed"`
+	Waiting  int `json:"waiting"`
+}
+
+func checkKind(check string) string {
+	switch {
+	case strings.EqualFold(strings.TrimSpace(check), "review"):
+		return "review"
+	case strings.EqualFold(strings.TrimSpace(check), "screenshot"):
+		return "screenshot"
+	}
+	return "tests"
 }
 
 // calibrate works over decisions oldest first, and pairs of her overall
 // guess and the user's.
 func calibrate(decisions []store.PracticeDecision, overall [][2]string) PracticeCalibration {
-	c := PracticeCalibration{Reviewed: len(decisions)}
+	c := PracticeCalibration{Reviewed: len(decisions), Trend: []Agreement{}, ByKind: []KindAgree{}}
+	kinds := map[string]*Agreement{}
+	var block Agreement
 	for i, d := range decisions {
 		c.Prediction.add(d.HerPredicted, d.UserGrade)
 		c.Grade.add(d.HerGrade, d.UserGrade)
 		if i >= len(decisions)-20 {
 			c.PredictionLast20.add(d.HerPredicted, d.UserGrade)
 			c.GradeLast20.add(d.HerGrade, d.UserGrade)
+			c.UserRightLast20.add("right", d.UserGrade)
+		} else {
+			c.PredictionEarlier.add(d.HerPredicted, d.UserGrade)
 		}
+		k := checkKind(d.Check)
+		if kinds[k] == nil {
+			kinds[k] = &Agreement{}
+		}
+		kinds[k].add(d.HerPredicted, d.UserGrade)
+		// Each 10 decisions that carry a prediction make a block.
+		before := block.N
+		block.add(d.HerPredicted, d.UserGrade)
+		if block.N != before && block.N == 10 {
+			block.done()
+			c.Trend = append(c.Trend, block)
+			block = Agreement{}
+		}
+	}
+	if block.N > 0 {
+		block.done()
+		c.Trend = append(c.Trend, block)
+	}
+	if len(c.Trend) > 10 {
+		c.Trend = c.Trend[len(c.Trend)-10:]
 	}
 	for _, p := range overall {
 		c.Overall.add(p[0], p[1])
 	}
-	for _, a := range []*Agreement{&c.Prediction, &c.PredictionLast20, &c.Grade, &c.GradeLast20, &c.Overall} {
+	for _, name := range []string{"tests", "review", "screenshot"} {
+		if a := kinds[name]; a != nil && a.N > 0 {
+			a.done()
+			c.ByKind = append(c.ByKind, KindAgree{Kind: name, Agreement: *a})
+		}
+	}
+	for _, a := range []*Agreement{&c.Prediction, &c.PredictionLast20, &c.PredictionEarlier, &c.Grade, &c.GradeLast20, &c.Overall, &c.UserRightLast20} {
 		a.done()
 	}
 	return c
@@ -339,5 +406,80 @@ func calibrate(decisions []store.PracticeDecision, overall [][2]string) Practice
 func (b *Brain) PracticeCalibration() PracticeCalibration {
 	decisions, _ := b.S.ReviewedPracticeDecisions()
 	overall, _ := b.S.PracticeOverall()
-	return calibrate(decisions, overall)
+	c := calibrate(decisions, overall)
+	c.Checks.N, c.Checks.Hits = b.S.PracticeCheckStats()
+	c.Checks.done()
+	c.Runs.Total, c.Runs.Reviewed, c.Runs.Waiting = b.S.PracticeRunCounts()
+	return c
+}
+
+// PracticeRunRow is a run in the list, with how its decisions came out.
+type PracticeRunRow struct {
+	store.PracticeRun
+	Decisions    int `json:"decisions"`
+	ChecksRun    int `json:"checks_run"`
+	ChecksPassed int `json:"checks_passed"`
+	Right        int `json:"right"`
+	Partly       int `json:"partly"`
+	Wrong        int `json:"wrong"`
+}
+
+func (b *Brain) PracticeRows(limit int) []PracticeRunRow {
+	runs, _ := b.S.PracticeRuns(limit)
+	rows := make([]PracticeRunRow, 0, len(runs))
+	for _, run := range runs {
+		row := PracticeRunRow{PracticeRun: run}
+		ds, _ := b.S.PracticeDecisions(run.ID)
+		row.Decisions = len(ds)
+		for _, d := range ds {
+			switch d.CheckStatus {
+			case "pass":
+				row.ChecksRun++
+				row.ChecksPassed++
+			case "fail", "timeout":
+				row.ChecksRun++
+			}
+			switch d.UserGrade {
+			case "right":
+				row.Right++
+			case "partly":
+				row.Partly++
+			case "wrong":
+				row.Wrong++
+			}
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// PracticeLessonRow is a lesson with the task of the run it came from.
+type PracticeLessonRow struct {
+	store.PracticeLesson
+	RunTask string `json:"run_task"`
+}
+
+func (b *Brain) PracticeLessonRows(includeRetired bool) ([]PracticeLessonRow, error) {
+	lessons, err := b.S.PracticeLessons(includeRetired)
+	if err != nil {
+		return nil, err
+	}
+	tasks := map[int64]string{}
+	rows := make([]PracticeLessonRow, 0, len(lessons))
+	for _, l := range lessons {
+		task, ok := tasks[l.RunID]
+		if !ok {
+			if run, found := b.S.GetPracticeRun(l.RunID); found {
+				task = firstLine(run.Task)
+			}
+			tasks[l.RunID] = task
+		}
+		rows = append(rows, PracticeLessonRow{PracticeLesson: l, RunTask: task})
+	}
+	return rows, nil
+}
+
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
+	return strings.TrimSpace(line)
 }

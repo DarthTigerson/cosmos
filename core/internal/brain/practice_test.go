@@ -1022,6 +1022,26 @@ func TestCalibrationMath(t *testing.T) {
 	if c.Overall.N != 4 || c.Overall.Hits != 2 || c.Overall.Rate != 0.5 {
 		t.Errorf("overall = %+v", c.Overall)
 	}
+	// Before the last 20 there were 6 decisions, 3 of them guessed right.
+	if c.PredictionEarlier.N != 6 || c.PredictionEarlier.Hits != 3 {
+		t.Errorf("earlier = %+v", c.PredictionEarlier)
+	}
+	// The trend is a block per 10 decisions that carry a prediction.
+	if len(c.Trend) != 3 || c.Trend[0].N != 10 || c.Trend[0].Hits != 5 || c.Trend[2].N != 5 {
+		t.Errorf("trend = %+v", c.Trend)
+	}
+	if c.UserRightLast20.N != 20 || c.UserRightLast20.Rate != 1 {
+		t.Errorf("user right = %+v", c.UserRightLast20)
+	}
+	// The kind of a decision is the kind of its check.
+	kinds := calibrate([]store.PracticeDecision{
+		{Check: "go test ./...", HerPredicted: "right", UserGrade: "right"},
+		{Check: "review", HerPredicted: "right", UserGrade: "wrong"},
+		{Check: "screenshot", HerPredicted: "wrong", UserGrade: "wrong"},
+	}, nil).ByKind
+	if len(kinds) != 3 || kinds[0].Kind != "tests" || kinds[0].Rate != 1 || kinds[1].Kind != "review" || kinds[1].Rate != 0 || kinds[2].Kind != "screenshot" {
+		t.Errorf("by kind = %+v", kinds)
+	}
 	if empty := calibrate(nil, nil); empty.Prediction.Rate != 0 || empty.Reviewed != 0 {
 		t.Errorf("empty = %+v", empty)
 	}
