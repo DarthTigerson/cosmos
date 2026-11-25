@@ -26,6 +26,7 @@ type Universe interface {
 	Exec(ctx context.Context, name, command string) (ExecResult, error)
 	Job(ctx context.Context, name, jobID string, waitSeconds int) (ExecResult, error)
 	KillJob(ctx context.Context, name, jobID string) error
+	Screenshot(ctx context.Context, name string, o ShotOptions) (Shot, error)
 	Destroy(ctx context.Context, name string) error
 }
 
@@ -36,6 +37,21 @@ type ExecResult struct {
 	JobID   string
 	Code    int
 	Output  string
+}
+
+// ShotOptions says which page to photograph in the universe.
+type ShotOptions struct {
+	URL      string
+	Width    int
+	Height   int
+	FullPage bool
+	WaitMs   int
+}
+
+// Shot is what a screenshot gave back: some words and the picture.
+type Shot struct {
+	Text   string
+	Images []mcp.Image
 }
 
 var (
@@ -95,24 +111,50 @@ func (u *MCPUniverse) Ready() error {
 }
 
 func (u *MCPUniverse) call(ctx context.Context, tool string, args map[string]any) (string, error) {
-	if err := u.Ready(); err != nil {
-		return "", err
-	}
-	raw, _ := json.Marshal(args)
-	return u.M.Call(ctx, "mcp."+u.Server()+"."+tool, raw)
+	res, err := u.callResult(ctx, tool, args)
+	return res.Text, err
 }
 
-// imageStillComing reports that the box's image is still downloading.
+func (u *MCPUniverse) callResult(ctx context.Context, tool string, args map[string]any) (mcp.Result, error) {
+	if err := u.Ready(); err != nil {
+		return mcp.Result{}, err
+	}
+	raw, _ := json.Marshal(args)
+	return u.M.CallResult(ctx, "mcp."+u.Server()+"."+tool, raw)
+}
+
+func (u *MCPUniverse) Screenshot(ctx context.Context, name string, o ShotOptions) (Shot, error) {
+	args := map[string]any{"name": name, "url": o.URL}
+	if o.Width > 0 {
+		args["width"] = o.Width
+	}
+	if o.Height > 0 {
+		args["height"] = o.Height
+	}
+	if o.FullPage {
+		args["full_page"] = true
+	}
+	if o.WaitMs > 0 {
+		args["wait_ms"] = o.WaitMs
+	}
+	res, err := u.callResult(ctx, "universe_screenshot", args)
+	return Shot{Text: res.Text, Images: res.Images}, err
+}
+
+// imageStillComing reports that the box is not ready yet: its image is
+// still downloading, or the host is still preparing the dependencies.
 func imageStillComing(err error) bool {
 	s := strings.ToLower(err.Error())
-	return strings.Contains(s, "download") || strings.Contains(s, "call again") || strings.Contains(s, "pulling")
+	return strings.Contains(s, "download") || strings.Contains(s, "call again") || strings.Contains(s, "pulling") || strings.Contains(s, "preparing dependencies")
 }
 
 // Create makes the universe. While the image is still downloading the
 // server says to call again in a minute, so this tries again with growing
 // pauses, for about five minutes.
 func (u *MCPUniverse) Create(ctx context.Context, name, fromFolder, atCommit string) error {
-	args := map[string]any{"name": name, "from_folder": fromFolder}
+	// with_deps has the host prepare vendored Go modules and node_modules in
+	// the copy, so builds and tests work with no network.
+	args := map[string]any{"name": name, "from_folder": fromFolder, "with_deps": true}
 	if atCommit != "" {
 		args["at_commit"] = atCommit
 	}

@@ -99,6 +99,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/practice/runs", s.auth(s.startPractice))
 	mux.HandleFunc("POST /api/practice/cancel", s.auth(s.cancelPractice))
 	mux.HandleFunc("GET /api/practice/runs/{id}", s.auth(s.practiceRun))
+	mux.HandleFunc("GET /api/practice/runs/{id}/pictures/{name}", s.auth(s.practicePicture))
 	mux.HandleFunc("POST /api/practice/runs/{id}/review", s.auth(s.reviewPractice))
 	mux.HandleFunc("GET /api/practice/lessons", s.auth(s.practiceLessons))
 	mux.HandleFunc("POST /api/practice/lessons/{id}/retire", s.auth(s.retirePracticeLesson))

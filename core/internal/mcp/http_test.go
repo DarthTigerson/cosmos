@@ -59,10 +59,16 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result = map[string]any{"tools": []map[string]any{
 			{"name": "list_things", "description": "lists", "inputSchema": map[string]any{"type": "object"}},
 			{"name": "change_thing", "description": "changes", "inputSchema": map[string]any{"type": "object"}},
+			{"name": "snap", "description": "a picture", "inputSchema": map[string]any{"type": "object"}},
 		}}
 	case "tools/call":
 		params, _ := m.Params.(map[string]any)
-		if params["name"] == "change_thing" {
+		if params["name"] == "snap" {
+			result = map[string]any{"content": []map[string]any{
+				{"type": "image", "data": "aGVsbG8=", "mimeType": "image/png"},
+				{"type": "text", "text": "took it"},
+			}}
+		} else if params["name"] == "change_thing" {
 			result = map[string]any{"isError": true, "content": []map[string]any{{"type": "text", "text": "nope"}}}
 		} else {
 			result = map[string]any{"content": []map[string]any{{"type": "text", "text": "things"}}}
@@ -93,7 +99,7 @@ func TestHTTPLifecycleAndSession(t *testing.T) {
 	f := &fakeServer{token: "s3cret"}
 	m, _ := syncOne(t, f, false)
 	st := m.Status("web")
-	if !st.Running || len(st.Tools) != 2 {
+	if !st.Running || len(st.Tools) != 3 {
 		t.Fatalf("status = %+v", st)
 	}
 	out, err := m.Call(context.Background(), "mcp.web.list_things", nil)
@@ -191,5 +197,17 @@ func TestHTTPChangedAddressIsRestarted(t *testing.T) {
 	m.Sync([]Server{{Name: "web", URL: other.URL, Enabled: false}})
 	if m.Status("web").Running {
 		t.Error("a switched-off server kept running")
+	}
+}
+
+func TestToolPicturesAreKept(t *testing.T) {
+	m, _ := syncOne(t, &fakeServer{}, true)
+	res, err := m.CallResult(context.Background(), "mcp.web.snap", nil)
+	if err != nil || res.Text != "took it" || len(res.Images) != 1 || res.Images[0].MimeType != "image/png" || res.Images[0].Data != "aGVsbG8=" {
+		t.Fatalf("result = %+v, %v", res, err)
+	}
+	// The plain call still gives just the words.
+	if out, _ := m.Call(context.Background(), "mcp.web.snap", nil); out != "took it" {
+		t.Errorf("call = %q", out)
 	}
 }

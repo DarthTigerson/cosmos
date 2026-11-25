@@ -247,7 +247,7 @@ func checkLessons(run store.PracticeRun, decisions []store.PracticeDecision, rep
 	out := map[int]string{}
 	for _, d := range decisions {
 		cmd := strings.TrimSpace(d.Check)
-		if cmd == "" || strings.EqualFold(cmd, "review") || d.CheckStatus != "pass" {
+		if cmd == "" || isLookCheck(cmd) || d.CheckStatus != "pass" {
 			continue
 		}
 		failed, firstFailure := false, ""

@@ -23,6 +23,7 @@ var implementSchema = json.RawMessage(`{"type":"object","properties":{
  "thought":{"type":"string","maxLength":600},
  "action":{"anyOf":[` + practiceReadTools + `,
  {"type":"object","properties":{"tool":{"const":"write_file"},"path":{"type":"string","maxLength":200},"decision":{"type":"integer","minimum":-1,"maximum":7},"append":{"type":"boolean"},"content":{"type":"string","maxLength":24000}},"required":["tool","path","decision","append","content"]},
+ {"type":"object","properties":{"tool":{"const":"screenshot"},"url":{"type":"string","maxLength":300},"decision":{"type":"integer","minimum":-1,"maximum":7},"width":{"type":"integer","minimum":200,"maximum":2400},"height":{"type":"integer","minimum":200,"maximum":2400},"full_page":{"type":"boolean"},"wait_ms":{"type":"integer","minimum":0,"maximum":10000}},"required":["tool","url","decision","width","height","full_page","wait_ms"]},
  {"type":"object","properties":{"tool":{"const":"job"},"job_id":{"type":"string","maxLength":80},"wait_seconds":{"type":"integer","minimum":1,"maximum":60}},"required":["tool","job_id","wait_seconds"]},
  {"type":"object","properties":{"tool":{"const":"kill_job"},"job_id":{"type":"string","maxLength":80}},"required":["tool","job_id"]},
  {"type":"object","properties":{"tool":{"const":"finish"},"summary":{"type":"string","maxLength":1500},
@@ -66,6 +67,11 @@ type practiceAction struct {
 	Decision    int             `json:"decision"`
 	JobID       string          `json:"job_id"`
 	WaitSeconds int             `json:"wait_seconds"`
+	URL         string          `json:"url"`
+	Width       int             `json:"width"`
+	Height      int             `json:"height"`
+	FullPage    bool            `json:"full_page"`
+	WaitMs      int             `json:"wait_ms"`
 	Findings    string          `json:"findings"`
 	Summary     string          `json:"summary"`
 	Drift       []practiceDrift `json:"drift"`

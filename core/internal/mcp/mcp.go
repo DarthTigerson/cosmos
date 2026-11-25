@@ -346,18 +346,37 @@ func (m *Manager) Status(name string) Status {
 	return st
 }
 
-// Call runs one tool and returns what it said as text.
+// Image is a picture a tool returned, base64 as the server sent it.
+type Image struct {
+	Data     string `json:"data"`
+	MimeType string `json:"mime_type"`
+}
+
+// Result is everything a tool returned: its words and its pictures.
+type Result struct {
+	Text   string
+	Images []Image
+}
+
+// Call runs one tool and returns what it said as text. Any pictures it
+// returned are left out; CallResult keeps them.
 func (m *Manager) Call(ctx context.Context, id string, args json.RawMessage) (string, error) {
+	res, err := m.CallResult(ctx, id, args)
+	return res.Text, err
+}
+
+// CallResult runs one tool and returns its words and its pictures.
+func (m *Manager) CallResult(ctx context.Context, id string, args json.RawMessage) (Result, error) {
 	rest, ok := strings.CutPrefix(id, "mcp.")
 	server, tool, ok2 := strings.Cut(rest, ".")
 	if !ok || !ok2 {
-		return "", fmt.Errorf("%q is not a connected tool", id)
+		return Result{}, fmt.Errorf("%q is not a connected tool", id)
 	}
 	m.mu.Lock()
 	c := m.clients[server]
 	m.mu.Unlock()
 	if c == nil {
-		return "", fmt.Errorf("the %s server is not running", server)
+		return Result{}, fmt.Errorf("the %s server is not running", server)
 	}
 	allowed := false
 	for _, t := range c.tools {
@@ -366,12 +385,12 @@ func (m *Manager) Call(ctx context.Context, id string, args json.RawMessage) (st
 		}
 	}
 	if !allowed {
-		return "", fmt.Errorf("%s is not a tool she may use", id)
+		return Result{}, fmt.Errorf("%s is not a tool she may use", id)
 	}
 	var arguments any = map[string]any{}
 	if len(args) > 0 {
 		if err := json.Unmarshal(args, &arguments); err != nil {
-			return "", fmt.Errorf("unreadable arguments: %w", err)
+			return Result{}, fmt.Errorf("unreadable arguments: %w", err)
 		}
 	}
 	// A server over HTTP may hold a call for a while on purpose (a command
@@ -384,25 +403,31 @@ func (m *Manager) Call(ctx context.Context, id string, args json.RawMessage) (st
 	defer cancel()
 	var res struct {
 		Content []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
+			Type     string `json:"type"`
+			Text     string `json:"text"`
+			Data     string `json:"data"`
+			MimeType string `json:"mimeType"`
 		} `json:"content"`
 		IsError bool `json:"isError"`
 	}
 	if err := c.call(ctx, "tools/call", map[string]any{"name": tool, "arguments": arguments}, &res); err != nil {
-		return "", err
+		return Result{}, err
 	}
 	parts := []string{}
+	images := []Image{}
 	for _, p := range res.Content {
-		if p.Type == "text" && strings.TrimSpace(p.Text) != "" {
+		switch {
+		case p.Type == "text" && strings.TrimSpace(p.Text) != "":
 			parts = append(parts, p.Text)
+		case p.Type == "image" && p.Data != "":
+			images = append(images, Image{Data: p.Data, MimeType: p.MimeType})
 		}
 	}
 	text := strings.Join(parts, "\n")
 	if res.IsError {
-		return "", errors.New(text)
+		return Result{}, errors.New(text)
 	}
-	return text, nil
+	return Result{Text: text, Images: images}, nil
 }
 
 // Stop shuts every server down.

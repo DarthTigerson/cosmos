@@ -31,6 +31,7 @@ type fakeUniverse struct {
 	createdAt []string // "name|folder|commit"
 	destroyed []string
 	commands  []string
+	shots     []string
 	// Run answers commands that are not git's. Nil means exit code 0.
 	Run func(cmd string) ExecResult
 }
@@ -107,6 +108,12 @@ func (f *fakeUniverse) Exec(_ context.Context, _, cmd string) (ExecResult, error
 }
 func (f *fakeUniverse) Job(context.Context, string, string, int) (ExecResult, error) {
 	return ExecResult{}, nil
+}
+func (f *fakeUniverse) Screenshot(_ context.Context, _ string, o ShotOptions) (Shot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.shots = append(f.shots, o.URL)
+	return Shot{Text: "screenshot of " + o.URL, Images: []mcp.Image{{Data: "aGVsbG8=", MimeType: "image/png"}}}, nil
 }
 func (f *fakeUniverse) KillJob(context.Context, string, string) error { return nil }
 func (f *fakeUniverse) Destroy(_ context.Context, name string) error {
@@ -605,11 +612,15 @@ func TestPracticeCommitsAndSurprise(t *testing.T) {
 
 // ---------- the universe over MCP ----------
 
+// lastCreate is the arguments of the latest universe_create the test server saw.
+var lastCreate map[string]any
+
 // universeServer is an MCP server (Streamable HTTP) that answers
 // universe_create with whatever the test says.
 func universeServer(t *testing.T, create func(n int) (string, bool), exec func(args map[string]any) string) *httptest.Server {
 	t.Helper()
 	creates := 0
+	lastCreate = nil
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var m struct {
 			ID     *int64 `json:"id"`
@@ -639,6 +650,7 @@ func universeServer(t *testing.T, create func(n int) (string, bool), exec func(a
 			switch m.Params.Name {
 			case "universe_create":
 				creates++
+				lastCreate = m.Params.Arguments
 				text, isErr = create(creates)
 			case "universe_exec":
 				text = exec(m.Params.Arguments)
@@ -675,6 +687,24 @@ func TestUniverseCreateRetriesWhileTheImageDownloads(t *testing.T) {
 	}
 	if len(pauses) != 2 || pauses[1] <= pauses[0] {
 		t.Errorf("pauses = %v, want two growing ones", pauses)
+	}
+	if lastCreate["with_deps"] != true || lastCreate["from_folder"] != "/repo" || lastCreate["at_commit"] != "abc" {
+		t.Errorf("create arguments = %v", lastCreate)
+	}
+}
+
+func TestUniverseCreateRetriesWhileDependenciesAreBeingPrepared(t *testing.T) {
+	srv := universeServer(t, func(n int) (string, bool) {
+		if n == 1 {
+			return "Preparing dependencies on the host, call again in a minute", true
+		}
+		return "created", false
+	}, nil)
+	u := connect(t, srv)
+	waits := 0
+	u.Sleep = func(context.Context, time.Duration) error { waits++; return nil }
+	if err := u.Create(context.Background(), "x", "/repo", ""); err != nil || waits != 1 {
+		t.Errorf("err %v, waits %d", err, waits)
 	}
 }
 
@@ -1029,5 +1059,93 @@ func TestInterruptedRunsAreMarkedAndTheirUniversesPutAway(t *testing.T) {
 	}
 	if got, _ := r.b.S.GetPracticeRun(left.ID); got.Universe != "" {
 		t.Errorf("the universe is still recorded: %q", got.Universe)
+	}
+}
+
+func TestPracticeKeepsScreenshotsAndShowsThemToAModelThatSees(t *testing.T) {
+	repo, _ := taskRepo(t)
+	r := newPracticeRig(t, repo)
+	r.b.PracticeDir = t.TempDir()
+	c := r.b.Cfg.Get()
+	c.MainSees = true
+	r.b.Cfg.Set(c)
+	r.implement = []string{
+		`{"thought":"start it","action":{"tool":"exec","command":"nohup npm run dev > /tmp/dev.log 2>&1 &"}}`,
+		`{"thought":"look","action":{"tool":"screenshot","url":"http://localhost:5173","decision":0,"width":1024,"height":768,"full_page":false,"wait_ms":500}}`,
+		`{"thought":"fine","action":{"tool":"finish","summary":"Looks right.","drift":[]}}`,
+	}
+	run := r.start(t, PracticeRequest{Source: "task", Task: "Fix the page."})
+	if run.Status != "done" {
+		t.Fatalf("status %s: %s", run.Status, run.Error)
+	}
+	if len(r.u.shots) != 1 || r.u.shots[0] != "http://localhost:5173" {
+		t.Errorf("shots = %v", r.u.shots)
+	}
+	var shot store.PracticeStep
+	for _, s := range run.Steps {
+		if s.Tool == "screenshot" {
+			shot = s
+		}
+	}
+	if len(shot.Images) != 1 || shot.Decision != 0 {
+		t.Fatalf("screenshot step = %+v", shot)
+	}
+	path := r.b.PracticePicture(run.ID, shot.Images[0])
+	if raw, err := os.ReadFile(path); err != nil || string(raw) != "hello" {
+		t.Errorf("kept picture %q: %q, %v", path, raw, err)
+	}
+	if r.b.PracticePicture(run.ID, "../../etc/passwd") != "" || r.b.PracticePicture(run.ID, "other.png") != "" {
+		t.Error("a name outside the run's pictures was served")
+	}
+	// The step after the screenshot was shown the picture; the others were not.
+	withPicture := 0
+	for _, c := range r.fake.Calls {
+		if c.Role == "practice-implement" && len(c.Messages[0].Images) > 0 {
+			withPicture++
+			if !strings.HasPrefix(c.Messages[0].Images[0], "data:image/png;base64,") {
+				t.Errorf("image = %q", c.Messages[0].Images[0])
+			}
+		}
+	}
+	if withPicture != 1 {
+		t.Errorf("model calls that carried the picture = %d, want 1", withPicture)
+	}
+}
+
+func TestPracticeScreenshotWithoutVisionIsKeptButNotSent(t *testing.T) {
+	repo, _ := taskRepo(t)
+	r := newPracticeRig(t, repo)
+	r.b.PracticeDir = t.TempDir()
+	r.implement = []string{
+		`{"thought":"look","action":{"tool":"screenshot","url":"http://localhost:5173","decision":-1,"width":1024,"height":768,"full_page":false,"wait_ms":0}}`,
+		`{"thought":"done","action":{"tool":"finish","summary":"ok","drift":[]}}`,
+	}
+	run := r.start(t, PracticeRequest{Source: "task", Task: "Fix the page."})
+	for _, c := range r.fake.Calls {
+		if len(c.Messages[0].Images) > 0 {
+			t.Fatal("a picture was sent to a model that cannot see")
+		}
+	}
+	for _, s := range run.Steps {
+		if s.Tool == "screenshot" && (len(s.Images) != 1 || !strings.Contains(s.Result, "cannot see")) {
+			t.Errorf("step = %+v", s)
+		}
+	}
+}
+
+func TestScreenshotCheckIsLeftToAPerson(t *testing.T) {
+	repo, _ := taskRepo(t)
+	r := newPracticeRig(t, repo)
+	r.plan = `{"decisions":[{"decision":"Make the header blue","why":"asked","alternatives":[],"check":"screenshot"}]}`
+	r.implement = []string{`{"thought":"done","action":{"tool":"finish","summary":"ok","drift":[]}}`}
+	run := r.start(t, PracticeRequest{Source: "task", Task: "Blue header"})
+	ds, _ := r.b.S.PracticeDecisions(run.ID)
+	if len(ds) != 1 || ds[0].CheckStatus != "review" || ds[0].Check != "screenshot" {
+		t.Errorf("decision = %+v", ds)
+	}
+	for _, c := range r.u.commands {
+		if c == "screenshot" {
+			t.Error("screenshot was run as a command")
+		}
 	}
 }

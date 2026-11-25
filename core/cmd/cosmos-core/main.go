@@ -93,6 +93,7 @@ func main() {
 	b.E = client
 	b.PodDir = filepath.Join(*data, "podcasts")
 	b.BookDir = filepath.Join(*data, "books")
+	b.PracticeDir = filepath.Join(*data, "practice")
 	b.MCP = mcp.NewManager()
 	b.Univ = &brain.MCPUniverse{M: b.MCP, Server: func() string { return cfg.Get().PracticeServer }}
 	// Her connections start beside everything else: a slow or broken

@@ -2,10 +2,12 @@ package brain
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -14,6 +16,7 @@ import (
 
 	"cosmos/core/internal/config"
 	"cosmos/core/internal/llm"
+	"cosmos/core/internal/mcp"
 	"cosmos/core/internal/store"
 )
 
@@ -215,6 +218,9 @@ type practiceRunner struct {
 	run       store.PracticeRun
 	name      string
 	decisions []store.PracticeDecision
+	// look is the picture from the last step, shown with the next prompt
+	// to a model that can see.
+	look []string
 }
 
 func (b *Brain) runPractice(ctx context.Context, run store.PracticeRun) {
@@ -324,7 +330,7 @@ func (p *practiceRunner) model(ctx context.Context, req llm.Request, out any) er
 }
 
 func (p *practiceRunner) system() string {
-	return fmt.Sprintf(`You are %s, practising how to write code. You work inside a universe: a sealed box with a copy of %s's project in /workspace. It has no network, so nothing can be installed or downloaded. It has Python 3 (with pytest, numpy and pandas), Node 22, Go 1.23, git, make, gcc, ripgrep and jq. Paths are relative to /workspace. Reply only with the JSON asked for.`,
+	return fmt.Sprintf(`You are %s, practising how to write code. You work inside a universe: a sealed box with a copy of %s's project in /workspace. It has no network, so nothing can be installed or downloaded. It has Python 3 (with pytest, numpy and pandas), Node 22, Go, git, make, gcc, ripgrep and jq. Paths are relative to /workspace. Reply only with the JSON asked for.`,
 		p.cfg.CompanionName, p.cfg.UserName)
 }
 
@@ -401,23 +407,31 @@ func (p *practiceRunner) record(s store.PracticeStep) {
 	p.b.Bus.Publish("practice", map[string]any{"run": p.run.ID, "phase": s.Phase, "n": s.N, "thought": s.Thought, "tool": s.Tool})
 }
 
+// outcome is what a tool call came to: words, the exit code of a command
+// that finished, and any pictures.
+type outcome struct {
+	text   string
+	exit   *int
+	images []mcp.Image
+}
+
 // act does one tool call in the universe and says what came of it.
-func (p *practiceRunner) act(ctx context.Context, a practiceAction) (string, *int) {
+func (p *practiceRunner) act(ctx context.Context, a practiceAction) outcome {
 	u := p.b.Univ
-	fail := func(err error) (string, *int) { return "error: " + err.Error(), nil }
+	fail := func(err error) outcome { return outcome{text: "error: " + err.Error()} }
 	switch a.Tool {
 	case "list_files":
 		out, err := u.ListFiles(ctx, p.name, a.Path)
 		if err != nil {
 			return fail(err)
 		}
-		return shorten(out, practiceResultLimit), nil
+		return outcome{text: shorten(out, practiceResultLimit)}
 	case "read_file":
 		out, err := u.ReadFile(ctx, p.name, a.Path)
 		if err != nil {
 			return fail(err)
 		}
-		return shorten(out, practiceResultLimit), nil
+		return outcome{text: shorten(out, practiceResultLimit)}
 	case "write_file":
 		if strings.TrimSpace(a.Path) == "" {
 			return fail(errors.New("a path is needed"))
@@ -437,7 +451,7 @@ func (p *practiceRunner) act(ctx context.Context, a practiceAction) (string, *in
 			}
 			content, appendTo = content[len(chunk):], true
 		}
-		return fmt.Sprintf("wrote %d bytes to %s", len(a.Content), a.Path), nil
+		return outcome{text: fmt.Sprintf("wrote %d bytes to %s", len(a.Content), a.Path)}
 	case "exec":
 		res, err := u.Exec(ctx, p.name, a.Command)
 		if err != nil {
@@ -450,21 +464,70 @@ func (p *practiceRunner) act(ctx context.Context, a practiceAction) (string, *in
 			return fail(err)
 		}
 		return execText(res)
+	case "screenshot":
+		shot, err := u.Screenshot(ctx, p.name, ShotOptions{URL: a.URL, Width: a.Width, Height: a.Height, FullPage: a.FullPage, WaitMs: a.WaitMs})
+		if err != nil {
+			return fail(err)
+		}
+		text := strings.TrimSpace(shot.Text)
+		if len(shot.Images) == 0 {
+			text += "\n(no picture came back)"
+		}
+		return outcome{text: shorten(strings.TrimSpace(text), practiceResultLimit), images: shot.Images}
 	case "kill_job":
 		if err := u.KillJob(ctx, p.name, a.JobID); err != nil {
 			return fail(err)
 		}
-		return "stopped job " + a.JobID, nil
+		return outcome{text: "stopped job " + a.JobID}
 	}
 	return fail(fmt.Errorf("there is no tool called %q", a.Tool))
 }
 
-func execText(res ExecResult) (string, *int) {
+func execText(res ExecResult) outcome {
 	if res.Running {
-		return shorten(res.Output, practiceResultLimit) + "\n(still running as job " + res.JobID + "; use job to wait for it)", nil
+		return outcome{text: shorten(res.Output, practiceResultLimit) + "\n(still running as job " + res.JobID + "; use job to wait for it)"}
 	}
 	code := res.Code
-	return shorten(fmt.Sprintf("exit code %d\n%s", code, res.Output), practiceResultLimit), &code
+	return outcome{text: shorten(fmt.Sprintf("exit code %d\n%s", code, res.Output), practiceResultLimit), exit: &code}
+}
+
+var imageExt = map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}
+
+// keepPictures writes the pictures of a step into the run's folder and
+// returns their file names, and the same pictures as data: addresses for
+// the model.
+func (p *practiceRunner) keepPictures(n int, images []mcp.Image) (names, uris []string) {
+	for i, img := range images {
+		raw, err := base64.StdEncoding.DecodeString(img.Data)
+		ext, known := imageExt[img.MimeType]
+		if err != nil || !known || len(raw) == 0 {
+			continue
+		}
+		uris = append(uris, "data:"+img.MimeType+";base64,"+img.Data)
+		if p.b.PracticeDir == "" {
+			continue
+		}
+		dir := filepath.Join(p.b.PracticeDir, fmt.Sprint(p.run.ID))
+		name := fmt.Sprintf("step-%d-%d%s", n, i+1, ext)
+		if os.MkdirAll(dir, 0o700) == nil && os.WriteFile(filepath.Join(dir, name), raw, 0o600) == nil {
+			names = append(names, name)
+		}
+	}
+	return names, uris
+}
+
+// PracticePicture is the path of one picture kept with a run, or "" when
+// there is no such file. The name is checked, so only files this code
+// wrote can be asked for.
+func (b *Brain) PracticePicture(runID int64, name string) string {
+	if b.PracticeDir == "" || name != filepath.Base(name) || !strings.HasPrefix(name, "step-") {
+		return ""
+	}
+	path := filepath.Join(b.PracticeDir, fmt.Sprint(runID), name)
+	if _, err := os.Stat(path); err != nil {
+		return ""
+	}
+	return path
 }
 
 // loop runs the think-act cycle of one phase. It returns the action that
@@ -475,8 +538,9 @@ func (p *practiceRunner) loop(ctx context.Context, phase string, limit int, sche
 		err := p.model(ctx, llm.Request{
 			Tier: "main", Role: "practice-" + phase, System: p.system(), Schema: schema,
 			MaxTokens: maxTokens, Temperature: 0.2,
-			Messages: []llm.Message{{Role: "user", Content: prompt()}},
+			Messages: []llm.Message{{Role: "user", Content: prompt(), Images: p.look}},
 		}, &out)
+		p.look = nil
 		if err != nil {
 			return practiceAction{}, false, fmt.Errorf("the %s step failed: %w", phase, err)
 		}
@@ -501,9 +565,22 @@ func (p *practiceRunner) loop(ctx context.Context, phase string, limit int, sche
 			step.Decision = a.Decision
 		}
 		step.Args = args
-		step.Result, step.Exit = p.act(ctx, a)
+		if a.Tool == "screenshot" {
+			step.Decision = a.Decision
+		}
+		res := p.act(ctx, a)
 		if ctx.Err() != nil {
 			return practiceAction{}, false, ctx.Err()
+		}
+		step.Result, step.Exit = res.text, res.exit
+		if len(res.images) > 0 {
+			var uris []string
+			step.Images, uris = p.keepPictures(n, res.images)
+			if p.cfg.Sees() {
+				p.look = uris // she sees it on the next step
+			} else {
+				step.Result += "\n(a picture was kept for review; you cannot see pictures)"
+			}
 		}
 		p.record(step)
 	}
@@ -519,7 +596,7 @@ func (p *practiceRunner) investigate(ctx context.Context) error {
 		return fmt.Sprintf(`Task:
 %s
 
-This step is for understanding, not for changing anything. Look at the project: list files, read the ones that matter, and use exec for things like rg, ls or running the tests to see how they fail now. Do not edit files. When you understand enough to plan the work, finish with your findings: where the relevant code is, how it works, what the tests look like, and what could go wrong.
+This step is for understanding, not for changing anything. Look at the project: list files, read the ones that matter, and use exec for things like rg, ls or running the tests to see how they fail now. Do not edit files. Dependencies were prepared on the host before the copy was made: run Go tests with go test in the module's folder, and type-check TypeScript with the project's own compiler (node node_modules/typescript/bin/tsc --noEmit in its folder). Never run npm install, go get or anything else that needs the network; it cannot work here. When you understand enough to plan the work, finish with your findings: where the relevant code is, how it works, what the tests look like, and what could go wrong.
 
 You may take at most %d steps.
 
@@ -578,7 +655,7 @@ func (p *practiceRunner) plan(ctx context.Context) error {
 What you found:
 %s
 %s
-Plan the work as separate decisions, at most 8, each one thing %s can agree or disagree with: what you will do, why, what else you could have done, and a check. The check is a concrete shell command, run in /workspace, that exits 0 only if the decision worked (for example a test command). Write "review" as the check only when nothing can prove it but a person reading it. The plan cannot be changed once written.`,
+Plan the work as separate decisions, at most 8, each one thing %s can agree or disagree with: what you will do, why, what else you could have done, and a check. The check is a concrete shell command, run in /workspace, that exits 0 only if the decision worked (for example a test command). Write "review" as the check only when nothing can prove it but a person reading it, or "screenshot" when only a look at the page can judge it (you can take screenshots while you work). The plan cannot be changed once written.`,
 			p.run.Task, p.run.Findings, lessonText, p.cfg.UserName)}},
 	}, &out)
 	if err != nil {
@@ -604,6 +681,11 @@ Plan the work as separate decisions, at most 8, each one thing %s can agree or d
 	return nil
 }
 
+// isLookCheck says a decision's check is for a person, not a command.
+func isLookCheck(check string) bool {
+	return strings.EqualFold(check, "review") || strings.EqualFold(check, "screenshot")
+}
+
 func (p *practiceRunner) planText() string {
 	var sb strings.Builder
 	for _, d := range p.decisions {
@@ -616,7 +698,7 @@ func (p *practiceRunner) planText() string {
 
 func (p *practiceRunner) implement(ctx context.Context) error {
 	limit := max(1, p.cfg.PracticeImplementSteps)
-	allowed := map[string]bool{"list_files": true, "read_file": true, "exec": true, "write_file": true, "job": true, "kill_job": true}
+	allowed := map[string]bool{"list_files": true, "read_file": true, "exec": true, "write_file": true, "screenshot": true, "job": true, "kill_job": true}
 	prompt := func() string {
 		return fmt.Sprintf(`Task:
 %s
@@ -626,7 +708,7 @@ What you found:
 
 Your plan. It is fixed; do the work it describes:
 %s
-Now make the changes. write_file writes a whole file (append: true adds to the end of one, for long files written in parts); say which decision each write serves with its number, or -1 if none. Run the checks yourself with exec as you go. A command that runs long becomes a job: wait for it with job, stop it with kill_job. When you are done, finish with a summary, and list in drift anything you did differently from the plan: which decision, what, and why. If you did not depart from it, drift is empty.
+Now make the changes. write_file writes a whole file (append: true adds to the end of one, for long files written in parts); say which decision each write serves with its number, or -1 if none. Run the checks yourself with exec as you go. A command that runs long becomes a job: wait for it with job, stop it with kill_job. For work on a web page, start the dev server in the background (for example "nohup npm run dev > /tmp/dev.log 2>&1 &", then "sleep 3"), and use screenshot on http://localhost:PORT to see the page as it looks; say which decision it serves, or -1. A page has no test unless you write one, so look at it. When you are done, finish with a summary, and list in drift anything you did differently from the plan: which decision, what, and why. If you did not depart from it, drift is empty.
 
 You may take at most %d steps.
 
@@ -757,7 +839,7 @@ func (p *practiceRunner) check(ctx context.Context) error {
 	limit := time.Duration(max(10, p.cfg.PracticeCheckSeconds)) * time.Second
 	for i := range p.decisions {
 		d := &p.decisions[i]
-		if strings.EqualFold(d.Check, "review") {
+		if isLookCheck(d.Check) {
 			d.CheckStatus = "review"
 		} else {
 			res, timedOut, err := runToEnd(ctx, p.b.Univ, p.name, d.Check, limit)

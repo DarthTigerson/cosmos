@@ -49,7 +49,10 @@ type PracticeStep struct {
 	Result  string          `json:"result"`
 	// Exit is the exit code of a command that finished; nil for anything
 	// else, and for a command that went on running as a job.
-	Exit     *int      `json:"exit,omitempty"`
+	Exit *int `json:"exit,omitempty"`
+	// Images are the pictures a step brought back (screenshots), by file
+	// name, kept with the run.
+	Images   []string  `json:"images,omitempty"`
 	Decision int       `json:"decision"` // which plan decision a write served; -1 when none
 	At       time.Time `json:"at"`
 }

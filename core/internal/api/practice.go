@@ -118,3 +118,15 @@ func (s *Server) retirePracticeLesson(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
+
+// practicePicture serves one screenshot kept with a run.
+func (s *Server) practicePicture(w http.ResponseWriter, r *http.Request) {
+	id, _ := pathID(r)
+	path := s.B.PracticePicture(id, r.PathValue("name"))
+	if path == "" {
+		fail(w, 404, "no such picture")
+		return
+	}
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	http.ServeFile(w, r, path)
+}

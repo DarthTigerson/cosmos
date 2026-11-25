@@ -75,6 +75,9 @@ type Brain struct {
 	// practice off.
 	Univ     Universe
 	practice practiceState
+	// PracticeDir is where the pictures from practice runs are kept, one
+	// folder per run. Empty keeps none.
+	PracticeDir string
 	// Rand picks a number below n; "surprise me" uses it. Nil uses the
 	// system's.
 	Rand func(n int) int
