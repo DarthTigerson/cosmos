@@ -12,6 +12,10 @@ export interface Connection {
   name: string
   command: string
   args: string[]
+  // A server reached over HTTP has an address instead of a command. Its
+  // token is never sent to the app, only whether one is saved.
+  url?: string
+  has_token?: boolean
   enabled: boolean
   allow_changes: boolean
   status: { running: boolean; error: string; tools: Tool[] }
@@ -23,8 +27,10 @@ export type ConnectionSwitches = Record<string, { enabled: boolean; allow_change
 // Reading is allowed once a server is switched on; changing things has
 // its own switch. The switches wait for the save bar; removing one and
 // bringing them in apply at once.
-export function Connections({ list, switches, busy, change, remove, bringIn }: { list: Connection[]; switches: ConnectionSwitches; busy: boolean; change: (name: string, patch: Partial<ConnectionSwitches[string]>) => void; remove: (name: string) => void; bringIn: () => void }) {
+export function Connections({ list, switches, busy, change, remove, bringIn, addByAddress }: { list: Connection[]; switches: ConnectionSwitches; busy: boolean; change: (name: string, patch: Partial<ConnectionSwitches[string]>) => void; remove: (name: string) => void; bringIn: () => void; addByAddress: (body: { name: string; url: string; token: string }) => void }) {
   const [open, setOpen] = useState('')
+  const [adding, setAdding] = useState(false)
+  const [form, setForm] = useState({ name: '', url: '', token: '' })
   return (
     <div className="set-conns">
       <div className="section-head">
@@ -34,6 +40,45 @@ export function Connections({ list, switches, busy, change, remove, bringIn }: {
         </button>
       </div>
       <p className="note">Tool servers of your own that she can use, such as your notes and to-dos. Switched on, she may read from one. She only changes things there if you also allow it.</p>
+      <div className="set-conn-add">
+        {adding ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              addByAddress(form)
+              setForm({ name: '', url: '', token: '' })
+              setAdding(false)
+            }}
+          >
+            <div className="set-grid">
+              <div className="field">
+                <label htmlFor="conn-name">Name</label>
+                <input id="conn-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+              </div>
+              <div className="field">
+                <label htmlFor="conn-url">Address</label>
+                <input id="conn-url" placeholder="http://127.0.0.1:7341/mcp" value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} />
+              </div>
+              <div className="field">
+                <label htmlFor="conn-token">Token</label>
+                <input id="conn-token" type="password" autoComplete="off" value={form.token} onChange={(e) => setForm({ ...form, token: e.target.value })} />
+              </div>
+            </div>
+            <div className="set-conn-form-go">
+              <button type="submit" className="secondary" disabled={busy || !form.name.trim() || !form.url.trim()}>
+                Add and connect
+              </button>
+              <button type="button" className="linkish" onClick={() => setAdding(false)}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        ) : (
+          <button type="button" className="linkish" disabled={busy} onClick={() => setAdding(true)}>
+            Add a server by its address
+          </button>
+        )}
+      </div>
       {list.length === 0 ? (
         <p className="muted">None yet.</p>
       ) : (
@@ -46,6 +91,12 @@ export function Connections({ list, switches, busy, change, remove, bringIn }: {
                 <div className="set-conn">
                   <div className="set-conn-who">
                     <b>{c.name}</b>
+                    {c.url && (
+                      <span className="sub">
+                        {c.url}
+                        {c.has_token ? ' · token saved' : ''}
+                      </span>
+                    )}
                     <span className="sub">
                       {!c.enabled ? 'off' : c.status.error ? `not working: ${c.status.error}` : c.status.running ? `${c.status.tools.length} tools · ${reads} read, ${c.status.tools.length - reads} change` : 'starting'}
                     </span>

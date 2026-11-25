@@ -17,6 +17,7 @@ export interface State {
   mood: Mood
   feeling: string
   pending_proposals: number
+  practice_waiting: number
 }
 
 export interface EventMeta {
@@ -398,6 +399,11 @@ export interface Config {
   weather_watch: boolean
   web_search: boolean
   podcasts: boolean
+  practice_repos: string[]
+  practice_server: string
+  practice_investigate_steps: number
+  practice_implement_steps: number
+  practice_check_seconds: number
 }
 
 export type TierName = 'main' | 'worker' | 'sleeper' | 'embed'
@@ -423,7 +429,7 @@ export interface ModelsView {
 }
 
 export interface Signal {
-  kind: 'step' | 'message' | 'mood' | 'state' | 'proposals' | 'sleep' | 'sessions' | 'lists' | 'podcasts' | 'books' | 'writing' | 'memories' | 'people' | 'interrupted'
+  kind: 'step' | 'message' | 'mood' | 'state' | 'proposals' | 'sleep' | 'sessions' | 'lists' | 'podcasts' | 'books' | 'practice' | 'writing' | 'memories' | 'people' | 'interrupted'
   data: unknown
 }
 
@@ -455,4 +461,182 @@ export interface BatteryStatus {
   charging: boolean
   pluggedIn: boolean
   minutesLeft: number | null
+}
+
+// ---------- Practice ----------
+
+export type Grade = 'right' | 'wrong' | 'partly'
+export type PracticePhase = 'setup' | 'investigate' | 'plan' | 'implement' | 'check' | 'review' | 'done'
+export type RunStatus = 'running' | 'done' | 'failed' | 'cancelled'
+
+export interface PracticeStep {
+  phase: 'investigate' | 'implement'
+  n: number
+  thought: string
+  tool: string
+  args?: unknown
+  result: string
+  exit?: number
+  images?: string[]
+  decision: number // which plan decision a write or screenshot served; -1 for none
+  at: string
+}
+
+export interface PracticeReplay {
+  her_files: string[]
+  real_files: string[]
+  both: string[]
+  precision: number
+  recall: number
+}
+
+export interface PracticeRun {
+  id: number
+  source: 'task' | 'replay'
+  repo: string
+  base_commit: string
+  real_commit: string
+  task: string
+  status: RunStatus
+  phase: PracticePhase
+  error: string
+  findings: string
+  summary: string
+  drift: { decision: number; what: string; why: string }[]
+  silent_drift: string[]
+  diff: string
+  diffstat: string
+  real_diff: string
+  replay: PracticeReplay | null
+  steps: PracticeStep[]
+  step_count: number
+  weakest_part: string
+  predicted_overall: Grade | ''
+  user_overall: Grade | ''
+  user_note: string
+  created_at: string
+  finished_at: string
+  reviewed_at: string
+}
+
+export interface PracticeRunRow extends PracticeRun {
+  decisions: number
+  checks_run: number
+  checks_passed: number
+  right: number
+  partly: number
+  wrong: number
+}
+
+export interface PracticeActive extends PracticeRun {
+  investigate_steps: number
+  implement_steps: number
+  investigate_limit: number
+  implement_limit: number
+  decisions: number
+}
+
+export interface Agreement {
+  n: number
+  hits: number
+  rate: number
+}
+
+export interface PracticeCalibration {
+  reviewed: number
+  prediction: Agreement
+  prediction_last20: Agreement
+  prediction_earlier: Agreement
+  grade: Agreement
+  grade_last20: Agreement
+  overall: Agreement
+  user_right_last20: Agreement
+  trend: Agreement[]
+  by_kind: ({ kind: 'tests' | 'review' | 'screenshot' } & Agreement)[]
+  checks: Agreement
+  runs: { total: number; reviewed: number; waiting: number }
+}
+
+export interface PracticeView {
+  repos: string[]
+  server: string
+  blocked: string // why a run cannot start now; empty when it can
+  active: PracticeActive | null
+  runs: PracticeRunRow[]
+  calibration: PracticeCalibration
+}
+
+export interface PracticeCommit {
+  hash: string
+  short: string
+  subject: string
+  date: string
+  files: number
+  lines: number
+}
+
+export interface PracticeDecision {
+  run_id: number
+  index: number
+  decision: string
+  why: string
+  alternatives: string[]
+  check: string
+  check_status: '' | 'pass' | 'fail' | 'timeout' | 'review'
+  check_exit: number
+  check_output: string
+  her_grade: Grade | ''
+  her_reason: string
+  her_predicted: Grade | ''
+  user_grade: Grade | ''
+  user_comment: string
+  reviewed_at: string
+}
+
+export interface PracticeLesson {
+  id: number
+  run_id: number
+  decision: number
+  repo: string
+  text: string
+  source: 'user' | 'check'
+  created_at: string
+  used_count: number
+  retired: boolean
+  run_task?: string
+}
+
+export interface PracticeDetail {
+  run: PracticeRun
+  decisions: PracticeDecision[]
+  lessons: PracticeLesson[]
+}
+
+export interface PracticeReviewBody {
+  decisions: { index: number; grade: Grade | ''; comment: string }[]
+  overall: Grade | ''
+  note: string
+}
+
+// ---------- Connect ----------
+
+export interface ConnectView {
+  key: string
+  model: string
+  local_endpoint: string
+  addresses: { name: string; ip: string; thunderbolt: boolean }[]
+  listen: string
+  listening: string
+  listen_error: string
+  default_port: string
+  lessons: boolean
+  last_used: string
+  universe: { name: string; url: string; has_token: boolean; connected: boolean; error: string; tools: number }
+}
+
+export interface UniverseTest {
+  ok: boolean
+  error: string
+  tools: number
+  missing: string[]
 }

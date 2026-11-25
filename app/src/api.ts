@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { BatteryStatus, MemoryBreakdown, MemoryUsage, Signal } from './types'
+import type { BatteryStatus, ConnectView, MemoryBreakdown, MemoryUsage, PracticeCommit, PracticeDetail, PracticeReviewBody, PracticeRun, Signal, UniverseTest } from './types'
 
 interface Conn {
   baseUrl: string
@@ -183,4 +183,29 @@ export function useLoad<T>(path: string) {
   }, [path])
   useEffect(reload, [reload])
   return { data, error, reload }
+}
+
+// ---------- Practice and Connect ----------
+// Typed calls for the two screens; the shapes are in types.ts.
+
+export const practiceApi = {
+  commits: (repo: string) => api<PracticeCommit[]>(`/api/practice/commits?repo=${encodeURIComponent(repo)}`),
+  start: (body: { repo: string; source: 'task' | 'replay'; task?: string; commit?: string; surprise?: boolean }) => api<PracticeRun>('/api/practice/runs', { method: 'POST', body }),
+  cancel: () => api<{ ok: boolean }>('/api/practice/cancel', { method: 'POST' }),
+  run: (id: number) => api<PracticeDetail>(`/api/practice/runs/${id}`),
+  review: (id: number, body: PracticeReviewBody) => api<PracticeDetail>(`/api/practice/runs/${id}/review`, { method: 'POST', body }),
+  retire: (id: number, retired: boolean) => api<{ ok: boolean }>(`/api/practice/lessons/${id}/retire`, { method: 'POST', body: { retired } }),
+}
+
+export const connectApi = {
+  newKey: () => api<ConnectView>('/api/connect/key', { method: 'POST' }),
+  change: (body: { lessons?: boolean; listen?: string }) => api<ConnectView>('/api/connect', { method: 'PUT', body }),
+  saveUniverse: (url: string, token: string) => api<ConnectView['universe']>('/api/connect/universe', { method: 'POST', body: { url, token } }),
+  testUniverse: (url: string, token: string) => api<UniverseTest>('/api/connect/universe/test', { method: 'POST', body: { url, token } }),
+}
+
+// pictureAddress is where one screenshot kept with a practice run is served;
+// useAsset adds the token an <img> cannot send as a header.
+export function pictureAddress(runId: number, name: string): string {
+  return `/api/practice/runs/${runId}/pictures/${encodeURIComponent(name)}`
 }

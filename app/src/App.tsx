@@ -9,6 +9,8 @@ import { Calendar } from './screens/Calendar'
 import { Lists } from './screens/Lists'
 import { Books } from './screens/Books'
 import { Podcasts } from './screens/Podcasts'
+import { Practice } from './screens/Practice'
+import { Connect } from './screens/Connect'
 import { Memory } from './screens/Memory'
 import { Mind } from './screens/Mind'
 import { Models } from './screens/Models'
@@ -18,7 +20,7 @@ import { Settings } from './screens/Settings'
 import { Sleep } from './screens/Sleep'
 import type { SessionsView, State } from './types'
 
-const screens = ['nova', 'mind', 'memory', 'people', 'calendar', 'lists', 'podcasts', 'books', 'sleep', 'models', 'settings'] as const
+const screens = ['nova', 'mind', 'memory', 'people', 'calendar', 'lists', 'podcasts', 'books', 'practice', 'sleep', 'models', 'connect', 'settings'] as const
 type ScreenName = (typeof screens)[number]
 
 // Whether the side nav is folded to its icons, kept between launches.
@@ -94,7 +96,7 @@ export function App() {
   // The first tab carries her name: the other tabs are parts of her.
   const name = state?.name ?? 'Companion'
   const labels: Record<ScreenName, string> = {
-    nova: name, mind: 'Mind', memory: 'Memory', people: 'People', calendar: 'Calendar', lists: 'Lists', podcasts: 'Podcasts', books: 'Books', sleep: 'Sleep', models: 'Models', settings: 'Settings',
+    nova: name, mind: 'Mind', memory: 'Memory', people: 'People', calendar: 'Calendar', lists: 'Lists', podcasts: 'Podcasts', books: 'Books', practice: 'Practice', sleep: 'Sleep', models: 'Models', connect: 'Connect', settings: 'Settings',
   }
   const asleep = state?.state === 'asleep'
   const list = sessions.data?.open ?? []
@@ -139,6 +141,12 @@ export function App() {
               <a key={s} href={`#${s}`} aria-current={screen === s ? 'page' : undefined} className={s === 'models' ? 'nav-link last' : 'nav-link'} aria-label={labels[s]} data-name={labels[s]}>
                 <NavIcon name={s} />
                 <span className="nav-word">{labels[s]}</span>
+                {s === 'practice' && !!state?.practice_waiting && (
+                  <>
+                    <span className="badge">{state.practice_waiting}</span>
+                    <i className="nav-dot" aria-hidden="true" />
+                  </>
+                )}
                 {s === 'sleep' && !!state?.pending_proposals && (
                   <>
                     <span className="badge">{state.pending_proposals} to review</span>
@@ -162,8 +170,10 @@ export function App() {
         {screen === 'lists' && <Lists />}
         {screen === 'podcasts' && <Podcasts />}
         {screen === 'books' && <Books />}
+        {screen === 'practice' && <Practice name={name} user={state?.user ?? 'you'} />}
         {screen === 'sleep' && <Sleep />}
         {screen === 'models' && <Models asleep={state?.state === 'asleep'} />}
+        {screen === 'connect' && <Connect name={name} />}
         {screen === 'settings' && <Settings onSaved={reload} />}
       </div>
       <Footer state={state} error={error} screen={screen} />

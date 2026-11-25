@@ -14,6 +14,7 @@ const sections = [
   ['ears', 'Her ears'],
   ['eyes', 'Her eyes'],
   ['voice', 'Her voice'],
+  ['practice', 'Practice'],
 ] as const
 type Section = (typeof sections)[number][0]
 
@@ -25,6 +26,7 @@ const fields: Record<Exclude<Section, 'voice'>, (keyof Config)[]> = {
   may: ['web_search', 'podcasts', 'weather_watch'],
   ears: ['name_sounds_like', 'listen_window', 'hear_pause', 'room_minutes', 'hear_language', 'answer_others'],
   eyes: ['remember_faces', 'unknown_face_days'],
+  practice: ['practice_repos', 'practice_server', 'practice_investigate_steps', 'practice_implement_steps', 'practice_check_seconds'],
 }
 
 const plans: { value: Config['planning']; title: string; help: string }[] = [
@@ -140,6 +142,7 @@ export function Settings({ onSaved }: { onSaved: () => void }) {
   const [problem, setProblem] = useState('')
   const [toast, setToast] = useState('')
   const [busy, setBusy] = useState(false)
+  const [newRepo, setNewRepo] = useState('')
   const [current, setCurrent] = useState<Section>('you')
   const scroll = useRef<HTMLDivElement>(null)
 
@@ -257,6 +260,7 @@ export function Settings({ onSaved }: { onSaved: () => void }) {
             ))}
             <span className="label set-rail-sep">Elsewhere</span>
             <a href="#models">Models →</a>
+            <a href="#connect">Connect →</a>
           </nav>
 
           <div className="set-main">
@@ -363,6 +367,7 @@ export function Settings({ onSaved }: { onSaved: () => void }) {
                   change={setConn}
                   remove={(name) => void connectionAction(() => api('/api/connections', { method: 'PUT', body: (conns.data ?? []).filter((c) => c.name !== name).map((c) => ({ name: c.name, enabled: c.enabled, allow_changes: c.allow_changes })) }))}
                   bringIn={() => void connectionAction(() => api('/api/connections/import', { method: 'POST' }))}
+                  addByAddress={(body) => void connectionAction(() => api('/api/connections/http', { method: 'POST', body }))}
                 />
               </section>
 
@@ -450,6 +455,59 @@ export function Settings({ onSaved }: { onSaved: () => void }) {
                     </p>
                   </>
                 )}
+              </section>
+
+              <section className="set-section" data-section="practice">
+                <header>
+                  <h2>Practice</h2>
+                  <p>
+                    {cfg.companion_name} learns to code by practising on your projects inside a sealed universe, never on the real files. Only the projects listed here may be used, and each must also be allowed in Universe. How to reach Universe is on the <a href="#connect">Connect</a> screen.
+                  </p>
+                </header>
+                <div className="field">
+                  <label htmlFor="practice-repo">Projects she may practise on</label>
+                  {(cfg.practice_repos ?? []).length === 0 && <p className="muted">None yet.</p>}
+                  <ul className="set-repos">
+                    {(cfg.practice_repos ?? []).map((r) => (
+                      <li key={r}>
+                        <code>{r}</code>
+                        <button type="button" className="linkish" onClick={() => set({ practice_repos: (cfg.practice_repos ?? []).filter((x) => x !== r) })}>
+                          Remove
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  <form
+                    className="set-repo-add"
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      const path = newRepo.trim().replace(/\/+$/, '')
+                      if (!path.startsWith('/')) return setProblem('Type the full path of the project, starting with /.')
+                      setProblem('')
+                      if (!(cfg.practice_repos ?? []).includes(path)) set({ practice_repos: [...(cfg.practice_repos ?? []), path] })
+                      setNewRepo('')
+                    }}
+                  >
+                    <input id="practice-repo" placeholder="/Users/you/Documents/project" value={newRepo} onChange={(e) => setNewRepo(e.target.value)} />
+                    <button type="submit" className="secondary" disabled={!newRepo.trim()}>
+                      Add
+                    </button>
+                  </form>
+                </div>
+                <div className="set-grid">
+                  <Field id="practice-server" label="Universe server's name">
+                    <input id="practice-server" value={cfg.practice_server} onChange={(e) => set({ practice_server: e.target.value })} />
+                  </Field>
+                  <Field id="practice-inv" label="Steps looking around">
+                    <input id="practice-inv" type="number" min={1} max={60} value={cfg.practice_investigate_steps} onChange={(e) => set({ practice_investigate_steps: Number(e.target.value) })} />
+                  </Field>
+                  <Field id="practice-imp" label="Steps making changes">
+                    <input id="practice-imp" type="number" min={1} max={120} value={cfg.practice_implement_steps} onChange={(e) => set({ practice_implement_steps: Number(e.target.value) })} />
+                  </Field>
+                  <Field id="practice-check" label="Seconds one check may run">
+                    <input id="practice-check" type="number" min={10} max={3600} value={cfg.practice_check_seconds} onChange={(e) => set({ practice_check_seconds: Number(e.target.value) })} />
+                  </Field>
+                </div>
               </section>
             </div>
 
