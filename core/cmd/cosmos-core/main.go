@@ -81,6 +81,7 @@ func main() {
 
 	b := brain.New(s, client, cfg)
 	b.Log = logger
+	b.Prepare = launch.Acquire
 	b.Rest = launch.Rest
 	b.Health = func(ctx context.Context) map[string]brain.ServerHealth {
 		out := map[string]brain.ServerHealth{}
@@ -139,7 +140,11 @@ func main() {
 	senses := voice.DefaultSenses(speaker.Dir)
 	defer senses.Stop()
 	b.Senses, b.SightDir = senses, filepath.Join(*data, "sight")
-	srv := &http.Server{Handler: (&api.Server{B: b, Token: token, Launch: launch, ModelDirs: modelDirs, Voice: speaker, Hearing: hearing, Senses: senses}).Handler()}
+	apiServer := &api.Server{B: b, Token: token, Launch: launch, ModelDirs: modelDirs, Voice: speaker, Hearing: hearing, Senses: senses, Addr: ln.Addr().String()}
+	srv := &http.Server{Handler: apiServer.Handler()}
+	// The Bridge's extra listener, when the user has chosen an address.
+	apiServer.ApplyBridgeListener()
+	defer apiServer.StopBridgeListener()
 	fmt.Printf("listening on http://%s\n", ln.Addr())
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

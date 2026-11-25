@@ -71,6 +71,11 @@ type Brain struct {
 	// What was overheard while listening for her name; memory only.
 	room room
 
+	// Prepare starts the model server for a tier when it is not running
+	// and says which tier answers, as the model client's own does. The
+	// Bridge uses it, since it talks to the main model without going
+	// through the client. Nil leaves the server alone.
+	Prepare func(ctx context.Context, tier string) (string, func(), error)
 	// Univ is the sealed box she practises coding in. Nil switches
 	// practice off.
 	Univ     Universe

@@ -255,6 +255,17 @@ func (c *client) stop() {
 	go c.cmd.Wait()
 }
 
+// Probe connects to a server once, lists its tools and lets go, to see
+// whether the settings work before they are saved.
+func Probe(ctx context.Context, cfg Server) ([]Tool, error) {
+	c, err := start(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	defer c.stop()
+	return c.tools, nil
+}
+
 // Manager keeps the user's servers running and knows their tools.
 type Manager struct {
 	mu      sync.Mutex

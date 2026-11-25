@@ -127,6 +127,17 @@ type Config struct {
 	PracticeInvestigateSteps int `json:"practice_investigate_steps"`
 	PracticeImplementSteps   int `json:"practice_implement_steps"`
 	PracticeCheckSeconds     int `json:"practice_check_seconds"`
+
+	// The Bridge: her main model offered to the user's coding tools as an
+	// OpenAI-style server under /v1. BridgeKey is the key they must send,
+	// made the first time it is shown. BridgeLessons has her put what she
+	// learned from practising in front of their requests. ListenBridge, an
+	// address of this computer (with a port, 7718 if none), makes the /v1
+	// routes, and only those, reachable there too, for a tool on another
+	// computer. Empty keeps it off.
+	BridgeKey     string `json:"bridge_key"`
+	BridgeLessons bool   `json:"bridge_lessons"`
+	ListenBridge  string `json:"listen_bridge"`
 }
 
 func Default() Config {
@@ -166,6 +177,7 @@ func Default() Config {
 		PracticeInvestigateSteps: 15,
 		PracticeImplementSteps:   30,
 		PracticeCheckSeconds:     300,
+		BridgeLessons:            true,
 	}
 }
 

@@ -46,6 +46,15 @@ type Server struct {
 
 	callMu  sync.Mutex
 	current *call
+
+	// Addr is where the core listens, for the Connect screen to show.
+	Addr string
+	// The extra listener for the Bridge (see config ListenBridge).
+	extraMu   sync.Mutex
+	extra     *http.Server
+	extraOn   string
+	extraErr  string
+	bridgeCli http.Client
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -94,6 +103,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/podcasts/episodes/{id}/transcript", s.auth(s.episodeTranscript))
 	mux.HandleFunc("POST /api/podcasts/episodes/{id}/listen", s.auth(s.listenToEpisode))
 	mux.HandleFunc("POST /api/podcasts/episodes/{id}/unqueue", s.auth(s.unqueueEpisode))
+	s.bridgeRoutes(mux)
+	mux.HandleFunc("GET /api/connect", s.auth(s.connect))
+	mux.HandleFunc("PUT /api/connect", s.auth(s.putConnect))
+	mux.HandleFunc("POST /api/connect/key", s.auth(s.newBridgeKey))
+	mux.HandleFunc("POST /api/connect/universe", s.auth(s.saveUniverse))
+	mux.HandleFunc("POST /api/connect/universe/test", s.auth(s.testUniverse))
 	mux.HandleFunc("GET /api/practice", s.auth(s.practice))
 	mux.HandleFunc("GET /api/practice/commits", s.auth(s.practiceCommits))
 	mux.HandleFunc("POST /api/practice/runs", s.auth(s.startPractice))
@@ -1444,6 +1459,9 @@ func (s *Server) putConfig(w http.ResponseWriter, r *http.Request) {
 		repos = append(repos, filepath.Clean(repo))
 	}
 	c.PracticeRepos = repos
+	// The Bridge's key is only changed from the Connect screen, so a
+	// settings page opened before it was renewed cannot bring the old one back.
+	c.BridgeKey = s.B.Cfg.Get().BridgeKey
 	if strings.TrimSpace(c.PracticeServer) == "" {
 		c.PracticeServer = "universe"
 	}
@@ -1451,6 +1469,7 @@ func (s *Server) putConfig(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, err.Error())
 		return
 	}
+	s.ApplyBridgeListener()
 	writeJSON(w, 200, c)
 }
 
