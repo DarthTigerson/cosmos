@@ -105,7 +105,7 @@ func (u *MCPUniverse) Ready() error {
 		if st.Error != "" {
 			return fmt.Errorf("the %s server is not connected: %s", name, st.Error)
 		}
-		return fmt.Errorf("the %s server is not connected; add it in Connections", name)
+		return fmt.Errorf("the %s server is not connected; add it on the Connect screen", name)
 	}
 	return nil
 }

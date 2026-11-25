@@ -166,6 +166,8 @@ type State struct {
 	Mood       Mood      `json:"mood"`
 	Feeling    string    `json:"feeling"`
 	Pending    int       `json:"pending_proposals"`
+	// PracticeWaiting is how many finished practice runs wait for review.
+	PracticeWaiting int `json:"practice_waiting"`
 }
 
 func (b *Brain) State() State {
@@ -174,10 +176,11 @@ func (b *Brain) State() State {
 	m := b.Mood()
 	since, _ := time.Parse(time.RFC3339, b.S.Get("awake_since"))
 	pending, _ := b.S.Proposals("pending", 50)
+	_, _, waiting := b.S.PracticeRunCounts()
 	return State{
 		Name: cfg.CompanionName, User: cfg.UserName,
 		State: b.S.Get("state"), AwakeSince: since,
-		Mood: m, Feeling: m.Describe(now), Pending: len(pending),
+		Mood: m, Feeling: m.Describe(now), Pending: len(pending), PracticeWaiting: waiting,
 	}
 }
 

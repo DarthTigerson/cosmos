@@ -737,7 +737,7 @@ func TestUniverseCreateDoesNotRetryOtherErrors(t *testing.T) {
 
 func TestUniverseNotConnected(t *testing.T) {
 	u := &MCPUniverse{M: mcp.NewManager(), Server: func() string { return "universe" }}
-	if err := u.Ready(); err == nil || !strings.Contains(err.Error(), "Connections") {
+	if err := u.Ready(); err == nil || !strings.Contains(err.Error(), "Connect screen") {
 		t.Errorf("ready = %v", err)
 	}
 }
