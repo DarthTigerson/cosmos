@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -128,6 +129,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/connections", s.auth(s.connections))
 	mux.HandleFunc("PUT /api/connections", s.auth(s.putConnections))
 	mux.HandleFunc("POST /api/connections/import", s.auth(s.importConnections))
+	mux.HandleFunc("POST /api/connections/http", s.auth(s.addHTTPConnection))
 	mux.HandleFunc("GET /api/lists", s.auth(s.lists))
 	mux.HandleFunc("POST /api/lists", s.auth(s.addToList))
 	mux.HandleFunc("PUT /api/lists/items/{id}", s.auth(s.tickListItem))
@@ -1068,7 +1070,9 @@ func (s *Server) feedback(w http.ResponseWriter, r *http.Request) {
 func (s *Server) connections(w http.ResponseWriter, r *http.Request) {
 	type view struct {
 		mcp.Server
-		Status mcp.Status `json:"status"`
+		// HasToken says a token is saved; its value is never sent back.
+		HasToken bool       `json:"has_token"`
+		Status   mcp.Status `json:"status"`
 	}
 	out := []view{}
 	for _, sv := range s.B.Cfg.Get().MCPServers {
@@ -1080,6 +1084,7 @@ func (s *Server) connections(w http.ResponseWriter, r *http.Request) {
 			hidden[k] = ""
 		}
 		v.Env = hidden
+		v.HasToken, v.Token = sv.Token != "", ""
 		if s.B.MCP != nil {
 			v.Status = s.B.MCP.Status(sv.Name)
 		}
@@ -1117,6 +1122,46 @@ func (s *Server) putConnections(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.B.MCP != nil {
 		s.B.MCP.Sync(kept)
+	}
+	s.connections(w, r)
+}
+
+// addHTTPConnection adds a tool server reached over HTTP, switched on.
+// The token is kept in her settings and never sent back to the app.
+func (s *Server) addHTTPConnection(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name         string `json:"name"`
+		URL          string `json:"url"`
+		Token        string `json:"token"`
+		AllowChanges bool   `json:"allow_changes"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
+		fail(w, 400, "unreadable: "+err.Error())
+		return
+	}
+	in.Name, in.URL = strings.TrimSpace(in.Name), strings.TrimSpace(in.URL)
+	if in.Name == "" {
+		fail(w, 400, "it needs a name")
+		return
+	}
+	if u, err := url.Parse(in.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		fail(w, 400, "the address must start with http:// or https://")
+		return
+	}
+	cfg := s.B.Cfg.Get()
+	for _, have := range cfg.MCPServers {
+		if have.Name == in.Name {
+			fail(w, 409, "there is already a server called "+in.Name)
+			return
+		}
+	}
+	cfg.MCPServers = append(cfg.MCPServers, mcp.Server{Name: in.Name, URL: in.URL, Token: in.Token, Enabled: true, AllowChanges: in.AllowChanges})
+	if err := s.B.Cfg.Set(cfg); err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	if s.B.MCP != nil {
+		s.B.MCP.Sync(cfg.MCPServers)
 	}
 	s.connections(w, r)
 }

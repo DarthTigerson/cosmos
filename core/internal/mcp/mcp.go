@@ -1,6 +1,7 @@
 // Package mcp lets her use tools from Model Context Protocol servers the
 // user runs on this computer: local programs spoken to over their
-// standard input and output, one JSON message per line.
+// standard input and output, one JSON message per line, or servers that
+// answer over HTTP (the Streamable HTTP transport).
 package mcp
 
 import (
@@ -24,7 +25,11 @@ type Server struct {
 	Command string            `json:"command"`
 	Args    []string          `json:"args"`
 	Env     map[string]string `json:"env,omitempty"`
-	Enabled bool              `json:"enabled"`
+	// URL, when set, makes this a server reached over HTTP instead of a
+	// program she starts. Token is sent as a bearer token.
+	URL     string `json:"url,omitempty"`
+	Token   string `json:"token,omitempty"`
+	Enabled bool   `json:"enabled"`
 	// AllowChanges lets her use this server's tools that change things.
 	// Without it she only gets the ones that read.
 	AllowChanges bool `json:"allow_changes"`
@@ -64,35 +69,44 @@ type client struct {
 	tools []Tool
 	err   string
 	dead  bool
+	// web is set for a server reached over HTTP; cmd and in are then nil.
+	web *webLink
 }
 
 func start(ctx context.Context, cfg Server) (*client, error) {
-	if strings.TrimSpace(cfg.Command) == "" {
-		return nil, errors.New("no command set")
+	var c *client
+	version := "2024-11-05"
+	if strings.TrimSpace(cfg.URL) != "" {
+		c = &client{cfg: cfg, wait: map[int64]chan message{}, web: newWebLink(cfg)}
+		version = "2025-03-26"
+	} else {
+		if strings.TrimSpace(cfg.Command) == "" {
+			return nil, errors.New("no command or address set")
+		}
+		cmd := exec.Command(cfg.Command, cfg.Args...)
+		cmd.Env = os.Environ()
+		for k, v := range cfg.Env {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			return nil, err
+		}
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			return nil, err
+		}
+		cmd.Stderr = io.Discard
+		if err := cmd.Start(); err != nil {
+			return nil, fmt.Errorf("could not start it: %w", err)
+		}
+		c = &client{cfg: cfg, cmd: cmd, in: in, wait: map[int64]chan message{}}
+		go c.read(out)
 	}
-	cmd := exec.Command(cfg.Command, cfg.Args...)
-	cmd.Env = os.Environ()
-	for k, v := range cfg.Env {
-		cmd.Env = append(cmd.Env, k+"="+v)
-	}
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, err
-	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	cmd.Stderr = io.Discard
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("could not start it: %w", err)
-	}
-	c := &client{cfg: cfg, cmd: cmd, in: in, wait: map[int64]chan message{}}
-	go c.read(out)
 
 	var hello struct{}
 	if err := c.call(ctx, "initialize", map[string]any{
-		"protocolVersion": "2024-11-05",
+		"protocolVersion": version,
 		"capabilities":    map[string]any{},
 		"clientInfo":      map[string]any{"name": "cosmos", "version": "1"},
 	}, &hello); err != nil {
@@ -163,6 +177,9 @@ func (c *client) read(out io.Reader) {
 }
 
 func (c *client) send(m message) error {
+	if c.web != nil {
+		return c.web.notify(context.Background(), m)
+	}
 	raw, err := json.Marshal(m)
 	if err != nil {
 		return err
@@ -181,6 +198,25 @@ func (c *client) call(ctx context.Context, method string, params, into any) erro
 	}
 	c.next++
 	id := c.next
+	if c.web != nil {
+		c.mu.Unlock()
+		m, err := c.web.request(ctx, message{JSONRPC: "2.0", ID: &id, Method: method, Params: params})
+		if err != nil {
+			if errors.Is(err, errSessionGone) {
+				c.mu.Lock()
+				c.dead = true
+				c.mu.Unlock()
+			}
+			return err
+		}
+		if m.Error != nil {
+			return errors.New(m.Error.Message)
+		}
+		if into != nil && len(m.Result) > 0 {
+			return json.Unmarshal(m.Result, into)
+		}
+		return nil
+	}
 	ch := make(chan message, 1)
 	c.wait[id] = ch
 	c.mu.Unlock()
@@ -208,6 +244,10 @@ func (c *client) call(ctx context.Context, method string, params, into any) erro
 }
 
 func (c *client) stop() {
+	if c.web != nil {
+		c.web.close()
+		return
+	}
 	c.in.Close()
 	if c.cmd.Process != nil {
 		c.cmd.Process.Kill()
@@ -227,8 +267,8 @@ func NewManager() *Manager {
 }
 
 func same(a, b Server) bool {
-	x, _ := json.Marshal(Server{Command: a.Command, Args: a.Args, Env: a.Env})
-	y, _ := json.Marshal(Server{Command: b.Command, Args: b.Args, Env: b.Env})
+	x, _ := json.Marshal(Server{Command: a.Command, Args: a.Args, Env: a.Env, URL: a.URL, Token: a.Token})
+	y, _ := json.Marshal(Server{Command: b.Command, Args: b.Args, Env: b.Env, URL: b.URL, Token: b.Token})
 	return string(x) == string(y)
 }
 
@@ -334,7 +374,13 @@ func (m *Manager) Call(ctx context.Context, id string, args json.RawMessage) (st
 			return "", fmt.Errorf("unreadable arguments: %w", err)
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	// A server over HTTP may hold a call for a while on purpose (a command
+	// that reports "still running" after half a minute), so it gets longer.
+	limit := 30 * time.Second
+	if c.web != nil {
+		limit = 90 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	var res struct {
 		Content []struct {
