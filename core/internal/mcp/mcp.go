@@ -115,6 +115,16 @@ func start(ctx context.Context, cfg Server) (*client, error) {
 	}
 	c.send(message{JSONRPC: "2.0", Method: "notifications/initialized"})
 
+	if err := c.list(ctx); err != nil {
+		c.stop()
+		return nil, err
+	}
+	return c, nil
+}
+
+// list asks the server for its tools. A server still waking may offer
+// none at first, so this is asked again when a tool is not found.
+func (c *client) list(ctx context.Context) error {
 	var listed struct {
 		Tools []struct {
 			Name        string          `json:"name"`
@@ -126,17 +136,20 @@ func start(ctx context.Context, cfg Server) (*client, error) {
 		} `json:"tools"`
 	}
 	if err := c.call(ctx, "tools/list", map[string]any{}, &listed); err != nil {
-		c.stop()
-		return nil, fmt.Errorf("it would not list its tools: %w", err)
+		return fmt.Errorf("it would not list its tools: %w", err)
 	}
+	var tools []Tool
 	for _, t := range listed.Tools {
 		readOnly := looksReadOnly(t.Name)
 		if t.Annotations.ReadOnlyHint != nil {
 			readOnly = *t.Annotations.ReadOnlyHint
 		}
-		c.tools = append(c.tools, Tool{Server: cfg.Name, Name: t.Name, Description: strings.Join(strings.Fields(t.Description), " "), Schema: t.InputSchema, ReadOnly: readOnly})
+		tools = append(tools, Tool{Server: c.cfg.Name, Name: t.Name, Description: strings.Join(strings.Fields(t.Description), " "), Schema: t.InputSchema, ReadOnly: readOnly})
 	}
-	return c, nil
+	c.mu.Lock()
+	c.tools = tools
+	c.mu.Unlock()
+	return nil
 }
 
 // looksReadOnly guesses from a tool's name when the server does not say.
@@ -389,10 +402,11 @@ func (m *Manager) CallResult(ctx context.Context, id string, args json.RawMessag
 	if c == nil {
 		return Result{}, fmt.Errorf("the %s server is not running", server)
 	}
-	allowed := false
-	for _, t := range c.tools {
-		if t.Name == tool && (t.ReadOnly || c.cfg.AllowChanges) {
-			allowed = true
+	allowed, known := c.allows(tool)
+	if !known {
+		// It may have been asked for its tools before it was ready.
+		if err := c.list(ctx); err == nil {
+			allowed, _ = c.allows(tool)
 		}
 	}
 	if !allowed {
@@ -503,4 +517,16 @@ func shape(in map[string]any, depth int) map[string]any {
 	}
 	out["required"] = required
 	return out
+}
+
+// allows says whether the server has the tool, and whether she may use it.
+func (c *client) allows(tool string) (allowed, known bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, t := range c.tools {
+		if t.Name == tool {
+			return t.ReadOnly || c.cfg.AllowChanges, true
+		}
+	}
+	return false, false
 }
