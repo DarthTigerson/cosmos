@@ -69,10 +69,68 @@ func (b *Brain) loadBuilds() {
 	b.S.GetJSON(buildKey, &b.build.builds)
 	for i := range b.build.builds {
 		if b.build.builds[i].Status == "running" {
+			// The newest is taken up again by ResumeBuild; any older one
+			// was cut off long ago.
 			b.build.builds[i].Status = "stopped"
 			b.build.builds[i].Error = "the core stopped before it was finished"
+			if i == len(b.build.builds)-1 {
+				b.build.builds[i].Status = "interrupted"
+				b.build.builds[i].Error = ""
+			}
 		}
 	}
+}
+
+// ResumeBuild takes up a build the core stopped in the middle of, in the
+// same universe from the step it reached, once the universe server answers.
+// If it does not within a minute, the build is marked stopped.
+func (b *Brain) ResumeBuild(ctx context.Context) {
+	b.build.mu.Lock()
+	b.loadBuilds()
+	var run *Build
+	for i := range b.build.builds {
+		if b.build.builds[i].Status == "interrupted" {
+			run = &b.build.builds[i]
+		}
+	}
+	if run == nil {
+		b.build.mu.Unlock()
+		return
+	}
+	id := run.ID
+	b.build.mu.Unlock()
+
+	var err error
+	for wait := 0; wait < 30; wait++ {
+		if err = b.Univ.Ready(); err == nil {
+			break
+		}
+		if sleepFor(ctx, 2*time.Second) != nil {
+			return
+		}
+	}
+	b.build.mu.Lock()
+	if err != nil || b.build.active != 0 {
+		for i := range b.build.builds {
+			if b.build.builds[i].ID == id {
+				b.build.builds[i].Status = "stopped"
+				b.build.builds[i].Error = "the core stopped before it was finished"
+			}
+		}
+		b.saveBuilds()
+		b.build.mu.Unlock()
+		return
+	}
+	var again Build
+	for i := range b.build.builds {
+		if b.build.builds[i].ID == id {
+			b.build.builds[i].Status = "running"
+			again = b.build.builds[i]
+		}
+	}
+	b.saveBuilds()
+	b.launchBuild(ctx, again)
+	b.build.mu.Unlock()
 }
 
 // saveBuilds keeps the list. Callers hold the lock. Results are cut short
@@ -175,11 +233,16 @@ func (b *Brain) BuildStart(ctx context.Context, brief string) (Build, error) {
 		Files: []string{}, Pictures: []int64{}, MaxSteps: buildMaxSteps, StartedAt: b.Now()}
 	b.build.builds = append(b.build.builds, run)
 	b.saveBuilds()
-	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), buildMaxTime)
-	b.build.active, b.build.cancel = id, cancel
+	b.launchBuild(ctx, run)
 	b.build.mu.Unlock()
+	return run, nil
+}
 
-	b.buildChanged(id, "running")
+// launchBuild runs a build in the background. Callers hold the lock.
+func (b *Brain) launchBuild(ctx context.Context, run Build) {
+	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), buildMaxTime)
+	b.build.active, b.build.cancel = run.ID, cancel
+	b.Bus.Publish("build", map[string]any{"build": run.ID, "status": "running", "n": run.StepCount, "max": buildMaxSteps})
 	b.bg.Add(1)
 	go func() {
 		defer b.bg.Done()
@@ -188,9 +251,8 @@ func (b *Brain) BuildStart(ctx context.Context, brief string) (Build, error) {
 		b.build.mu.Lock()
 		b.build.active, b.build.cancel = 0, nil
 		b.build.mu.Unlock()
-		b.buildChanged(id, "ended")
+		b.buildChanged(run.ID, "ended")
 	}()
-	return run, nil
 }
 
 // ---------- one run ----------
@@ -237,19 +299,30 @@ func (b *Brain) runBuild(ctx context.Context, run Build) {
 
 func (b *Brain) buildWork(ctx context.Context, pr *practiceRunner, run Build) error {
 	u := b.Univ
-	if err := u.Create(ctx, run.Universe, "", ""); err != nil {
-		if ctx.Err() == nil {
-			b.updateBuild(run.ID, func(x *Build) { x.Universe = "" })
+	var steps []store.PracticeStep
+	if len(run.Steps) > 0 {
+		// Taken up again: its universe and its steps so far are kept,
+		// unless the universe went away meanwhile.
+		if _, err := u.ListFiles(ctx, run.Universe, "."); err == nil {
+			steps = append(steps, run.Steps...)
+		} else {
+			b.updateBuild(run.ID, func(x *Build) { x.Steps, x.StepCount = nil, 0 })
 		}
-		return fmt.Errorf("the universe could not be set up: %w", err)
+	}
+	if len(steps) == 0 {
+		if err := u.Create(ctx, run.Universe, "", ""); err != nil {
+			if ctx.Err() == nil {
+				b.updateBuild(run.ID, func(x *Build) { x.Universe = "" })
+			}
+			return fmt.Errorf("the universe could not be set up: %w", err)
+		}
 	}
 	cfg := pr.cfg
 	system := fmt.Sprintf(`You are %s, building something for %s in a universe: a sealed box with an empty /workspace. It has no network, so nothing can be installed or downloaded, and a page may not load anything from the internet (no CDN, no web fonts, no remote images): everything it needs is in its own files. It has Python 3, Node 22, Go, git, make and jq. Paths are relative to /workspace. Reply only with the JSON asked for.`,
 		cfg.CompanionName, cfg.UserName)
 	var look []string
-	var steps []store.PracticeStep
 	shots := 0
-	for n := 1; n <= buildMaxSteps; n++ {
+	for n := len(steps) + 1; n <= buildMaxSteps; n++ {
 		prompt := fmt.Sprintf(`What %s asked for:
 %s
 

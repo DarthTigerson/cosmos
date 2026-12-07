@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { assetUrl, useSignals } from '../api'
+import { api, assetUrl, useSignals } from '../api'
 import type { MonitorBuild } from './monitor'
 
 // A build she is making in a universe, as her desk monitor shows it: the step
@@ -18,6 +18,11 @@ interface BuildSignal {
   picture?: number
 }
 
+interface BuildsView {
+  active: number
+  builds: { id: number; status: string; step_count: number; max_steps: number; pictures: number[]; steps: { thought?: string; tool?: string }[] | null }[]
+}
+
 const endedWords: Record<string, string> = { done: 'finished', failed: 'did not work out', stopped: 'stopped', ended: 'stopped' }
 
 export function useBuild(): MonitorBuild | null {
@@ -25,6 +30,27 @@ export function useBuild(): MonitorBuild | null {
   const linger = useRef<number | undefined>(undefined)
 
   useEffect(() => () => window.clearTimeout(linger.current), [])
+
+  // A build already under way when the app opens is shown from the start.
+  useEffect(() => {
+    let gone = false
+    api<BuildsView>('/api/builds')
+      .then((v) => {
+        const x = v.builds.find((b) => b.id === v.active)
+        if (gone || !x) return
+        const last = x.steps?.[x.steps.length - 1]
+        const line = last ? `${last.tool ?? ''}${last.thought ? ` · ${last.thought}` : ''}` : 'Setting up a universe…'
+        setBuild((b) => b ?? { id: x.id, n: x.step_count, max: x.max_steps || 40, line, picture: null, pictureId: 0, ended: '' })
+        const pic = x.pictures[x.pictures.length - 1]
+        if (pic) void showPicture(x.id, pic)
+      })
+      .catch(() => {
+        // No build to show.
+      })
+    return () => {
+      gone = true
+    }
+  }, [])
 
   // Pictures are fetched as blobs so WebGL may use them.
   const showPicture = async (id: number, pictureId: number) => {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"cosmos/core/internal/llm"
+	"cosmos/core/internal/store"
 )
 
 type buildRig struct {
@@ -229,10 +230,36 @@ func TestBuildOldUniversesArePutAway(t *testing.T) {
 
 func TestBuildsSurviveARestartAsStopped(t *testing.T) {
 	r := newBuildRig(t, nil)
-	r.b.S.SetJSON(buildKey, []Build{{ID: 7, Brief: "x", Status: "running"}})
+	r.b.S.SetJSON(buildKey, []Build{{ID: 6, Brief: "old", Status: "running"}, {ID: 7, Brief: "x", Status: "running"}})
 	list := r.b.Builds()
-	if len(list) != 1 || list[0].Status != "stopped" {
+	if len(list) != 2 || list[0].Status != "interrupted" || list[1].Status != "stopped" {
 		t.Fatalf("builds = %+v", list)
+	}
+	// The universe server never answers: the cut-off build is stopped.
+	r.u.notReady = errors.New("down")
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	r.b.ResumeBuild(ctx)
+	if got := r.b.Builds()[0].Status; got != "interrupted" && got != "stopped" {
+		t.Fatalf("status = %q", got)
+	}
+}
+
+func TestBuildCutOffByARestartGoesOnFromItsStep(t *testing.T) {
+	r := newBuildRig(t, happyScript[2:])
+	r.b.S.SetJSON(buildKey, []Build{{ID: 3, Brief: "a game", Status: "running", Universe: "build-3", StepCount: 2,
+		Steps: []store.PracticeStep{{Phase: "build", N: 1, Tool: "write_file"}, {Phase: "build", N: 2, Tool: "exec"}}}})
+	r.b.ResumeBuild(context.Background())
+	r.wait(t)
+	list := r.b.Builds()
+	if len(list) != 1 || list[0].Status != "done" || list[0].StepCount != 4 {
+		t.Fatalf("builds = %+v", list)
+	}
+	if len(r.u.created) != 0 {
+		t.Errorf("a resumed build made a new universe: %v", r.u.created)
+	}
+	if n := list[0].Steps[2].N; n != 3 {
+		t.Errorf("it went on from step %d, want 3", n)
 	}
 }
 
