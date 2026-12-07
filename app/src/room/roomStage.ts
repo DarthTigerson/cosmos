@@ -93,6 +93,9 @@ export class RoomStage {
   private stand: THREE.Object3D
   // Her heading, not the scene's rotation: see the note on facing above.
   private yaw = 0
+  // Seeing the room through her own eyes instead of the camera.
+  private eyes = false
+  private eyeQ = new THREE.Quaternion()
   private modelYaw = 0
   private turnErr = 0
   // Her body, what she does and the book in her hand (body.ts, behaviour.ts).
@@ -226,7 +229,7 @@ export class RoomStage {
     const aspect = box.width / box.height
     this.camera.aspect = aspect
     // Pull back on narrow rails so the whole room still fits.
-    this.camera.fov = this.view === 'laptop' ? (this.close ? 34 : 58) : aspect < 0.9 ? 72 : aspect < 1.3 ? 62 : 56
+    this.camera.fov = this.eyes ? 70 : this.view === 'laptop' ? (this.close ? 34 : 58) : aspect < 0.9 ? 72 : aspect < 1.3 ? 62 : 56
     this.camera.updateProjectionMatrix()
   }
 
@@ -1182,10 +1185,48 @@ export class RoomStage {
     }
     this.monitor.update(dt)
     this.smart.update(dt, this.subject(), this.camera, this.controls.target)
+    if (this.eyes) this.throughHerEyes(dt)
     this.fadeWalls(dt)
-    if (!this.smart.driving) {
+    if (!this.smart.driving && !this.eyes) {
       this.controls.update()
       this.smart.clampManual(this.camera)
+    }
+  }
+
+  // Through her eyes: the camera sits just in front of her face and turns with
+  // her head, smoothed a little so her breathing and nods do not shake it.
+  // Her head is folded away so it does not fill the picture.
+  setEyes(on: boolean) {
+    if (on === this.eyes) return
+    this.eyes = on
+    this.controls.enabled = !on && this.view === 'room'
+    this.labels.domElement.style.display = on || this.view !== 'room' ? 'none' : ''
+    if (!on) this.vrm?.humanoid?.getRawBoneNode('head')?.scale.setScalar(1)
+    if (on) this.eyeQ.copy(this.camera.quaternion)
+    this.fit()
+  }
+
+  private throughHerEyes(dt: number) {
+    const bone = this.vrm?.humanoid?.getNormalizedBoneNode('head')
+    if (!bone) return
+    // Every frame, as her model may have loaded after the switch.
+    this.vrm?.humanoid?.getRawBoneNode('head')?.scale.setScalar(0.001)
+    const head = bone.getWorldPosition(new THREE.Vector3())
+    const q = bone.getWorldQuaternion(new THREE.Quaternion())
+    // Which way her face points: the head's forward, turned to agree with
+    // the way her body faces (VRM 0 and 1 models face opposite ways).
+    const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(q)
+    const body = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw))
+    if (fwd.x * body.x + fwd.z * body.z < 0) fwd.negate()
+    const eye = head.clone().add(new THREE.Vector3(0, 0.08, 0)).addScaledVector(fwd, 0.1)
+    this.camera.position.copy(eye)
+    const look = new THREE.Matrix4().lookAt(eye, eye.clone().add(fwd), new THREE.Vector3(0, 1, 0))
+    const want = new THREE.Quaternion().setFromRotationMatrix(look)
+    this.eyeQ.slerp(want, 1 - Math.exp(-dt * 10))
+    this.camera.quaternion.copy(this.eyeQ)
+    if (this.camera.fov !== 70) {
+      this.camera.fov = 70
+      this.camera.updateProjectionMatrix()
     }
   }
 

@@ -8,7 +8,7 @@ import type { Watching } from './sight'
 import { sentences, Speaker } from './speech'
 import { shownFor } from './feelings'
 import type { RoomStage } from '../room/roomStage'
-import { setRoomSlot, useRoomShared } from '../room/shared'
+import { setRoomEyes, setRoomSlot, useRoomShared } from '../room/shared'
 import { setHerSpeaking } from './herVoice'
 
 type Ear = 'off' | 'listening' | 'hearing' | 'writing'
@@ -432,6 +432,9 @@ export function Avatar({ state, working, onSay, view, mindCount, readOut, onRead
         <SenseIcon name="see" off={!seeing} />
         {seeing && <i className="her-sense-live" aria-hidden="true" />}
       </button>
+      <button type="button" className={`her-sense ${roomNow.eyes ? 'on' : ''}`} aria-pressed={roomNow.eyes} aria-label={roomNow.eyes ? 'Stop seeing through her eyes' : 'See through her eyes'} title={roomNow.eyes ? 'Stop seeing through her eyes' : 'See through her eyes'} onClick={() => setRoomEyes(!roomNow.eyes)}>
+        <SenseIcon name="eyes" off={!roomNow.eyes} />
+      </button>
     </div>
   )
   const mood = state?.mood
@@ -525,7 +528,7 @@ export function Avatar({ state, working, onSay, view, mindCount, readOut, onRead
 }
 
 // The three buttons' icons: crossed out while off.
-function SenseIcon({ name, off }: { name: 'voice' | 'listen' | 'see'; off: boolean }) {
+function SenseIcon({ name, off }: { name: 'voice' | 'listen' | 'see' | 'eyes'; off: boolean }) {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       {name === 'voice' && (
@@ -546,6 +549,13 @@ function SenseIcon({ name, off }: { name: 'voice' | 'listen' | 'see'; off: boole
           <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H14a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 14 18H4.5A1.5 1.5 0 0 1 3 16.5z" />
           <path d="M15.5 10.5 21 7.5v9l-5.5-3" />
           {off && <path d="M3 3l18 18" />}
+        </>
+      )}
+      {name === 'eyes' && (
+        <>
+          <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" />
+          <circle cx="12" cy="12" r="3" />
+          {off && <path d="M4 4l16 16" />}
         </>
       )}
     </svg>

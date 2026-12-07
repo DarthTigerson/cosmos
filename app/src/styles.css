@@ -846,8 +846,8 @@ legend { font: 600 16px/1.3 var(--display); padding: 0 8px; }
 .avatar-state.asleep i { background: var(--line-strong); }
 /* Her three senses under her: voice, listening, camera. Equal widths,
    amber while on, a red dot while a microphone or camera is live. */
-.her-senses { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
-.her-sense { position: relative; min-height: 44px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line-strong); border-radius: 10px; background: none; color: var(--muted); }
+.her-senses { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(44px, 1fr); gap: 8px; }
+.her-sense { position: relative; min-height: 44px; min-width: 44px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line-strong); border-radius: 10px; background: none; color: var(--muted); }
 .her-sense:hover:not(:disabled) { color: var(--text); border-color: var(--muted); }
 .her-sense.on { border-color: var(--nova); color: var(--nova); background: rgba(224, 164, 88, 0.12); }
 .her-sense:disabled { opacity: 0.4; cursor: default; }

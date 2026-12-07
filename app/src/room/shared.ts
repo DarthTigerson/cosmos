@@ -10,9 +10,11 @@ interface Shared {
   slot: HTMLElement | null
   stage: RoomStage | null
   ready: boolean
+  // Seeing the room through her eyes; kept here so a new stage takes it up.
+  eyes: boolean
 }
 
-let now: Shared = { slot: null, stage: null, ready: false }
+let now: Shared = { slot: null, stage: null, ready: false, eyes: false }
 const subs = new Set<() => void>()
 
 function set(next: Partial<Shared>) {
@@ -22,7 +24,14 @@ function set(next: Partial<Shared>) {
 
 // The element the room's canvas should sit in; null when it is leaving.
 export const setRoomSlot = (slot: HTMLElement | null) => set({ slot })
-export const setRoomStage = (stage: RoomStage | null) => set({ stage, ready: false })
+export const setRoomStage = (stage: RoomStage | null) => {
+  stage?.setEyes(now.eyes)
+  set({ stage, ready: false })
+}
+export const setRoomEyes = (eyes: boolean) => {
+  now.stage?.setEyes(eyes)
+  set({ eyes })
+}
 export const setRoomReady = (ready: boolean) => set({ ready })
 export const roomShared = () => now
 
