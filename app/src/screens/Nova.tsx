@@ -183,7 +183,7 @@ function RailGrip({ width, setWidth, limits }: { width: number; setWidth: (w: nu
   )
 }
 
-export function Nova({ state }: { state: State | null }) {
+export function Nova({ state, chatHidden = false }: { state: State | null; chatHidden?: boolean }) {
   const { data, error, reload } = useLoad<Today>('/api/today')
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
@@ -483,7 +483,7 @@ export function Nova({ state }: { state: State | null }) {
 
   return (
     <div className="split">
-      <main className="chat">
+      <main className="chat" hidden={chatHidden}>
         <header className="screen-head">
           <div>
             <span className="eyebrow">
@@ -666,7 +666,7 @@ export function Nova({ state }: { state: State | null }) {
         </form>
       </main>
 
-      <RailGrip width={inRoom ? railBasis : width} setWidth={setWidth} limits={limits} />
+      {!chatHidden && <RailGrip width={inRoom ? railBasis : width} setWidth={setWidth} limits={limits} />}
       {inspect ? (
         <aside className="rail" style={{ flexBasis: width }} aria-label="How this reply was made">
           <section>
@@ -708,7 +708,7 @@ export function Nova({ state }: { state: State | null }) {
           </section>
         </aside>
       ) : (
-      <aside className={`rail her-rail her-rail-${view}`} style={{ flexBasis: railBasis }} aria-label={`${name}'s state`}>
+      <aside className={`rail her-rail her-rail-${view}`} style={chatHidden ? { flex: '1 1 auto' } : { flexBasis: railBasis }} aria-label={`${name}'s state`}>
         <div className="her-bar">
           <span className="label">{name}</span>
           <div className="her-views" role="group" aria-label={`How to show ${name}`}>

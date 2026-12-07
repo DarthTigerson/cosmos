@@ -41,6 +41,24 @@ function fromHash(): ScreenName {
 
 export function App() {
   const [screen, setScreen] = useState<ScreenName>(fromHash)
+  // Pressing her tab while already on it folds the chat away completely,
+  // leaving her side panel the whole window; pressing it again brings it back.
+  const [chatHidden, setChatHidden] = useState(() => {
+    try {
+      return localStorage.getItem('cosmos:chat-hidden') === 'true'
+    } catch {
+      return false
+    }
+  })
+  const toggleChat = () => {
+    const next = !chatHidden
+    setChatHidden(next)
+    try {
+      localStorage.setItem('cosmos:chat-hidden', String(next))
+    } catch {
+      // Not remembered; it still folds for now.
+    }
+  }
   const [open, setOpen] = useState(true)
   const [folded, setFolded] = useState(readFolded)
   const [problem, setProblem] = useState('')
@@ -109,7 +127,7 @@ export function App() {
         <aside className={folded ? 'nav folded' : 'nav'}>
           <nav aria-label="Sections">
             <div className="nav-nova">
-              <a href="#nova" aria-current={screen === 'nova' ? 'page' : undefined} className="nav-link" aria-label={name} data-name={name}>
+              <a href="#nova" onClick={(e) => { if (screen === 'nova') { e.preventDefault(); toggleChat() } }} title={screen === 'nova' ? (chatHidden ? 'Show the chat' : 'Hide the chat') : undefined} aria-current={screen === 'nova' ? 'page' : undefined} className="nav-link" aria-label={name} data-name={name}>
                 <NavIcon name="nova" />
                 <span className="nav-word">{name}</span>
               </a>
@@ -162,7 +180,7 @@ export function App() {
             </svg>
           </button>
         </aside>
-        {screen === 'nova' && <Nova state={state} />}
+        {screen === 'nova' && <Nova state={state} chatHidden={chatHidden} />}
         {screen === 'mind' && <Mind />}
         {screen === 'memory' && <Memory />}
         {screen === 'people' && <People />}
