@@ -92,6 +92,7 @@ a:hover { color: #a9d3ee; }
 .orbit.asleep { opacity: 0.45; }
 
 .screen, .chat { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 24px; padding: 30px 36px; overflow-y: auto; }
+.chat[hidden] { display: none; }
 .screen-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; -webkit-app-region: drag; }
 .screen-head button { -webkit-app-region: no-drag; }
 .screen-head > div { display: flex; flex-direction: column; gap: 2px; }
