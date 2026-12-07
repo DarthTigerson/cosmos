@@ -795,11 +795,11 @@ export class RoomStage {
       posture,
       place,
       // From the side of the bed toward the room, by the pillow end, above the
-      // mattress; aimed at her head (a little lower, so her face is in the
-      // upper part of the picture), never at the middle of the bed.
+      // mattress; aimed at her head (lower, so her face is in the
+      // upper third of the picture), never at the middle of the bed.
       bedCam: {
         pos: new THREE.Vector3(side * 1.55, 1.3, 1.0).applyMatrix4(bed.matrixWorld),
-        target: head.clone().add(new THREE.Vector3(0, -0.2, 0)),
+        target: head.clone().add(new THREE.Vector3(0, -0.45, 0)),
       },
 
     }

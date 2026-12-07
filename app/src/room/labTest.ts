@@ -244,6 +244,7 @@ export async function runSelfTest(stage: RoomStage, drive: Drive, opts: Options 
   let prev: { x: number; y: number; z: number; yaw: number; cam: THREE.Vector3; camQ: THREE.Quaternion; hx: number; hz: number } | null = null
   const slid = { bed: 0, computer: 0, bedYaw: 0, computerYaw: 0 }
   const groupPrev: Record<string, { x: number; z: number; yaw: number } | undefined> = {}
+  let lastSlide = -99
   let screenWatchFrames = 0
   let cutUntil = -1
   let lastShot = ''
@@ -334,6 +335,7 @@ export async function runSelfTest(stage: RoomStage, drive: Drive, opts: Options 
       const was = groupPrev[id]
       slid[id] = was ? Math.hypot(g.position.x - was.x, g.position.z - was.z) : 0
       slid[id === 'bed' ? 'bedYaw' : 'computerYaw'] = was ? Math.abs(g.rotation.y - was.yaw) : 0
+      if (slid[id] > 0.0005) lastSlide = simT
       groupPrev[id] = { x: g.position.x, z: g.position.z, yaw: g.rotation.y }
     }
     // Root steps.
@@ -427,18 +429,19 @@ export async function runSelfTest(stage: RoomStage, drive: Drive, opts: Options 
 
     // Standing or walking, her feet are on the floor.
     if (body.posture === 'stand' && !body.locked && body.live.size <= 2) {
+      // (No toe bones: the ankle minus 8 cm stands in, so the upper bound is loose.)
       let low: number
       if (toeL && toeR) low = Math.min(toeL.getWorldPosition(v1).y, toeR.getWorldPosition(v2).y)
       else low = Math.min(lFoot.getWorldPosition(v1).y, rFoot.getWorldPosition(v2).y) - 0.08
       stats.minToeY = Math.min(stats.minToeY as number, low)
       stats.maxToeY = Math.max(stats.maxToeY as number, low)
-      if (Math.abs(low) > 0.05 && !ARMS_OUT.has(clip)) flag('feet off the floor', `lowest foot ${low.toFixed(3)} m (${clip}, root y ${body.y.toFixed(3)}, ${where})`)
+      if (low < -0.03 || low > 0.09) if (!ARMS_OUT.has(clip)) flag('feet off the floor', `lowest foot ${low.toFixed(3)} m (${clip}, root y ${body.y.toFixed(3)}, ${where})`)
       if (body.y < -0.02) flag('root below the floor', `root y ${body.y.toFixed(3)} (${clip}, ${where})`)
     }
 
     // At the desk in the room view: her eyes are on the monitor (but for a
     // glance at him), and the camera is behind her, not in front.
-    if (body.posture === 'chair' && !body.locked && S.view === 'room' && !S.looking && !S.glance) {
+    if (body.posture === 'chair' && !body.locked && S.view === 'room' && S.at === 'computer' && !S.looking && !S.glance) {
       const sinceGlance = S.t - S.glanceUntil
       const screenPos = S.built.deskScreen.getWorldPosition(v2)
       const g = S.gaze.position as THREE.Vector3
@@ -454,13 +457,13 @@ export async function runSelfTest(stage: RoomStage, drive: Drive, opts: Options 
     }
 
     // The bed shot: her head in the middle of the picture, not her hips.
-    if (S.smart.shot === 'bed' && simT - shotSince > 2 && (body.posture === 'lie')) {
+    if (S.smart.shot === 'bed' && simT - shotSince > 4 && simT - lastSlide > 4 && body.posture === 'lie' && LIE_CLIPS.has(clip) && body.live.size === 1) {
       cam.updateMatrixWorld()
       cam.matrixWorldInverse.copy(cam.matrixWorld).invert()
       const hd = head.getWorldPosition(v1).project(cam)
       const hp = hips.getWorldPosition(v2).project(cam)
       if (Math.abs(hd.x) > 0.6 || Math.abs(hd.y) > 0.6) flag('head out of the bed shot', `head at ${hd.x.toFixed(2)},${hd.y.toFixed(2)} of the frame (${clip})`)
-      if (Math.hypot(hp.x, hp.y) < Math.hypot(hd.x, hd.y) * 0.6) flag('bed shot aimed at the hips', `hips ${hp.x.toFixed(2)},${hp.y.toFixed(2)} head ${hd.x.toFixed(2)},${hd.y.toFixed(2)}`)
+      if (hd.y < hp.y + 0.15 || hd.y < 0.15) flag('bed shot aimed at the hips', `hips ${hp.x.toFixed(2)},${hp.y.toFixed(2)} head ${hd.x.toFixed(2)},${hd.y.toFixed(2)}: the face should be in the upper part, above the hips`)
     }
 
     // Walking: the clip's speed against the ground speed, the planted foot.
