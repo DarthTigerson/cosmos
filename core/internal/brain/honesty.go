@@ -1,6 +1,7 @@
 package brain
 
 import (
+	"regexp"
 	"strings"
 )
 
@@ -312,6 +313,60 @@ func asksWeather(text string) bool {
 	}
 	for _, w := range []string{" wind ", " windy ", " rain ", " raining ", " weather ", " forecast ", " temperature ", " storm ", " degrees ", " sunny ", " cold outside ", " hot outside "} {
 		if strings.Contains(t, w) {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	// claimedLookup: "just finished checking on", "I just looked up", "I
+	// checked on", "I've been looking into".
+	claimedLookup = regexp.MustCompile(`\b(?:just (?:finished |done )?(?:checking|checked|looked|looking)|i (?:ve |have )?(?:just )?(?:finished )?(?:checked|looked up|looked into|looked through|searched|verified|double checked)|i ve been (?:checking|looking into))\b`)
+	// claimedContact: "I emailed Ryan", "I've called them". The next word
+	// is kept to leave out "I called it a day".
+	claimedContact = regexp.MustCompile(`\bi (?:ve |have )?(?:just )?(?:emailed|messaged|texted|phoned|rang|called)\b(?: (\w+))?`)
+	// what she remembers or was told is not something she just did.
+	rememberedFrom = []string{" you told me ", " you said ", " you mentioned ", " you wrote ", " i remember ", " i recall ", " i remembered ", " if i ", " when i ", " whenever i ", " should i ", " shall i ", " want me to ", " would you like me "}
+)
+
+// claimsRecentAction reports what a draft says she has just done that no
+// tool of hers can do or did this turn: "lookup" for checking or looking
+// something up, "contact" for emailing, messaging or calling someone. It
+// is empty when nothing is claimed. Sentences that report what she
+// remembers or what they told her, and questions, are left alone.
+func claimsRecentAction(draft string) string {
+	found := ""
+	for _, sentence := range splitSentences(draft) {
+		if strings.HasSuffix(strings.TrimSpace(sentence), "?") {
+			continue
+		}
+		d := " " + norm(sentence) + " "
+		skip := false
+		for _, w := range rememberedFrom {
+			skip = skip || strings.Contains(d, w)
+		}
+		if skip {
+			continue
+		}
+		if m := claimedContact.FindStringSubmatch(d); m != nil {
+			switch m[1] {
+			case "it", "that", "this", "a":
+			default:
+				return "contact"
+			}
+		}
+		if claimedLookup.MatchString(d) {
+			found = "lookup"
+		}
+	}
+	return found
+}
+
+// workedThisTurn reports whether any tool ran without an error.
+func workedThisTurn(facts []Fact) bool {
+	for _, f := range facts {
+		if f.Error == "" {
 			return true
 		}
 	}

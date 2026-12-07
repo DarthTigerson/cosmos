@@ -145,3 +145,54 @@ func TestBorrowedNameLeavesNoHole(t *testing.T) {
 		}
 	}
 }
+
+func TestClaimsRecentAction(t *testing.T) {
+	cases := []struct{ draft, want string }{
+		{"Just finished checking on that musician's site; Ryan wrapped up the hosting.", "lookup"},
+		{"I just looked up the opening hours.", "lookup"},
+		{"I checked on the server earlier.", "lookup"},
+		{"I've looked into it and it is fine.", "lookup"},
+		{"I emailed Ryan about it.", "contact"},
+		{"I've called them this morning.", "contact"},
+		{"I texted her.", "contact"},
+		{"You told me Ryan finished the contract.", ""},
+		{"I remember you said I checked the site once.", ""},
+		{"Do you want me to check on it?", ""},
+		{"Should I have looked up the hours?", ""},
+		{"I called it a day.", ""},
+		{"Ryan finished the hosting, as you told me last week.", ""},
+		{"If I checked, I would tell you.", ""},
+		{"The checkout was quick.", ""},
+		{"", ""},
+	}
+	for _, c := range cases {
+		if got := claimsRecentAction(c.draft); got != c.want {
+			t.Errorf("%q: got %q want %q", c.draft, got, c.want)
+		}
+	}
+}
+
+func TestWorkedThisTurn(t *testing.T) {
+	if workedThisTurn(nil) || workedThisTurn([]Fact{{Tool: "web.search", Error: "x"}}) {
+		t.Error("no success should be false")
+	}
+	if !workedThisTurn([]Fact{{Tool: "web.search"}}) {
+		t.Error("success should be true")
+	}
+}
+
+func TestBookWish(t *testing.T) {
+	r := newRig(t)
+	if got := r.b.bookWish("how was your day?"); got != "" {
+		t.Errorf("wish note on an unrelated message: %q", got)
+	}
+	got := r.b.bookWish("would you like any new books?")
+	if !strings.Contains(got, "name which subjects") && !strings.Contains(got, "subjects you would like") {
+		t.Errorf("no topics asked for when there is no data: %q", got)
+	}
+	r.b.S.SetJSON(learnKey, []toLearn{{Topic: "how tides work"}, {Topic: "Gran Turismo 7"}})
+	got = r.b.bookWish("want some books to read?")
+	if !strings.Contains(got, "- Gran Turismo 7") || !strings.Contains(got, "- how tides work") || !strings.Contains(got, "Never invent") {
+		t.Errorf("wish list missing topics: %q", got)
+	}
+}

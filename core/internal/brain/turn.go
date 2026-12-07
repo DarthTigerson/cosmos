@@ -862,7 +862,7 @@ func (b *Brain) writerParts(cfg config.Config, mood Mood, query string) (fixed, 
 	}
 	ids := []int64{}
 	if picked := b.rank(facts, query, now, 12); len(picked) > 0 {
-		parts = append(parts, "What you know about "+cfg.UserName+" (these are notes; when you speak, say \"you\", never \""+cfg.UserName+" is\"):")
+		parts = append(parts, "What you know about "+cfg.UserName+" (these are notes you were told, some of them old plans; when you speak, say \"you\", never \""+cfg.UserName+" is\". None of them is something you just checked or finished, so never say you just checked, verified or finished anything about them; say what you remember, and how long ago it was):")
 		for _, m := range picked {
 			parts = append(parts, "- "+m.Content+" ("+toldAgo(now, m.CreatedAt)+")")
 			known = append(known, m.Content)
@@ -912,6 +912,9 @@ func (b *Brain) writerParts(cfg config.Config, mood Mood, query string) (fixed, 
 		"It is "+now.Format("Monday 2 January 2006, 15:04")+".",
 		b.roomNote(),
 	)
+	if wish := b.bookWish(query); wish != "" {
+		parts = append(parts, wish)
+	}
 	return fixed, strings.Join(parts, "\n"), strings.Join(known, "\n")
 }
 
@@ -1096,6 +1099,18 @@ func (b *Brain) compose(ctx context.Context, t *trace, cfg config.Config, mood M
 			if factsJSON == "" && bringsUpCalendar(draft, text) {
 				feedback = "it talks about their calendar, alarms or reminders, which they did not mention and no tool looked at. Leave them out."
 				return "", errors.New(feedback)
+			}
+			// "Just finished checking on that site": nothing was checked.
+			// Emailing or calling is not something she can do at all.
+			switch claimsRecentAction(draft) {
+			case "contact":
+				feedback = "it says you emailed, messaged or called someone. You cannot; you have no way to contact anyone. Say what you remember instead, and that it is from when you were told."
+				return "", errors.New(feedback)
+			case "lookup":
+				if !workedThisTurn(facts) {
+					feedback = "it says you just checked or looked into something, but no tool of yours ran in this reply. Nothing was checked. Say what you remember, and when you were told it, or offer to look it up."
+					return "", errors.New(feedback)
+				}
 			}
 			if hidesBehindRecords(draft) {
 				feedback = "it says something is not in your records or memory. Your records are only about " + cfg.UserName + "'s life; about the world in general you know a lot. Say what you know about it in plain words, or that you do not know much about it."

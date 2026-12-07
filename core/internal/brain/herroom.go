@@ -539,3 +539,48 @@ func (b *Brain) roomNote() string {
 	sb.WriteString(".")
 	return sb.String()
 }
+
+// aboutBooks reports whether a message is about books or reading, or asks
+// whether she wants some.
+func aboutBooks(text string) bool {
+	padded := " " + norm(text) + " "
+	for _, w := range []string{" book ", " books ", " novel ", " novels ", " ebook ", " ebooks ", " epub ", " reading ", " bookshelf ", " shelf ", " to read ", " read anything "} {
+		if strings.Contains(padded, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// bookWish gives the writer something real to answer with when she is
+// asked whether she wants books: what she has asked about or been curious
+// about and not found out. It names topics, never titles: she is only to
+// name a book she truly knows, with its real author. Empty when the
+// message is not about books or the shelf is full.
+func (b *Brain) bookWish(text string) string {
+	if !aboutBooks(text) {
+		return ""
+	}
+	if shelfSlots-len(b.HerRoom().Shelf) <= 0 {
+		return ""
+	}
+	topics := []string{}
+	var list []toLearn
+	b.S.GetJSON(learnKey, &list)
+	for i := len(list) - 1; i >= 0 && len(topics) < 4; i-- {
+		topics = append(topics, clip(strings.TrimSpace(list[i].Topic), 80))
+	}
+	if mems, err := b.S.Memories(); err == nil {
+		for i := len(mems) - 1; i >= 0 && len(topics) < 4; i-- {
+			if mems[i].Kind == "learned" {
+				topics = append(topics, clip(strings.TrimSpace(mems[i].Content), 80))
+			}
+		}
+	}
+	if len(topics) == 0 {
+		return "If you are asked whether you want books: you have room on your shelf, so do not say you need none. You have no list of titles, so say which subjects you would like to read about, in your own words. Do not invent a book or an author."
+	}
+	return "If you are asked whether you want books: you have room on your shelf, so do not say you need none. Things you have wondered about or been asked and did not know, which a book could answer:\n- " +
+		strings.Join(topics, "\n- ") +
+		"\nSay which of these you would like to read about. Name a book only if you truly know it, with its real author; otherwise name the subject. Never invent a title or an author."
+}
