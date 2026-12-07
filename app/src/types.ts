@@ -429,7 +429,7 @@ export interface ModelsView {
 }
 
 export interface Signal {
-  kind: 'step' | 'message' | 'mood' | 'state' | 'proposals' | 'sleep' | 'sessions' | 'lists' | 'podcasts' | 'books' | 'practice' | 'writing' | 'room' | 'room_look' | 'memories' | 'people' | 'interrupted'
+  kind: 'step' | 'message' | 'mood' | 'state' | 'proposals' | 'sleep' | 'sessions' | 'lists' | 'podcasts' | 'books' | 'practice' | 'writing' | 'room' | 'room_look' | 'build' | 'memories' | 'people' | 'interrupted'
   data: unknown
 }
 

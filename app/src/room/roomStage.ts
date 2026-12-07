@@ -119,6 +119,8 @@ export class RoomStage {
   // The user's camera on her TV.
   private video: HTMLVideoElement | null = null
   private feedTex: THREE.VideoTexture | null = null
+  // A build is on her monitor (monitor.ts), so his camera keeps to the TV.
+  private building = false
   private down = { x: 0, y: 0 }
   private hovered = false
   private last = 0
@@ -705,6 +707,11 @@ export class RoomStage {
   // What her desk monitor shows: the chat or her tools (monitor.ts).
   setScreen(data: MonitorData) {
     this.monitor.set(data)
+    const building = !!data.build && !data.build.ended
+    if (building !== this.building) {
+      this.building = building
+      this.applyScreens()
+    }
   }
 
   setFeed(stream: MediaStream | null) {
@@ -746,9 +753,11 @@ export class RoomStage {
   private applyScreens() {
     const b = this.built
     const on = !!this.video
-    b.tvGlass.material = on && !this.seated ? b.feedMat : b.tvGlassMat
-    this.tvBase = on && !this.seated ? 0.9 : 0
-    b.deskScreen.material = on && this.deskShot ? b.feedMat : this.deskScreenMat
+    // While she builds, the monitor is hers and his camera stays on the TV.
+    const tvFeed = on && (!this.seated || this.building)
+    b.tvGlass.material = tvFeed ? b.feedMat : b.tvGlassMat
+    this.tvBase = tvFeed ? 0.9 : 0
+    b.deskScreen.material = on && this.deskShot && !this.building ? b.feedMat : this.deskScreenMat
   }
 
   // ---------- the camera ----------

@@ -3,6 +3,7 @@ import { api, copyText, useLoad, useSignals } from '../api'
 import { Avatar, type HerView } from '../avatar/Avatar'
 import { HerRoom } from '../room/HerRoom'
 import type { MonitorData } from '../room/monitor'
+import { useBuild } from '../room/useBuild'
 import { asksToLook, glance } from '../avatar/glance'
 import { FaceAsk, FacePicture } from '../faces'
 import { clock, longDate, when } from '../format'
@@ -424,13 +425,15 @@ export function Nova({ state, chatHidden = false }: { state: State | null; chatH
   const steps: LiveStep[] = sending && live ? live : (data?.last_run?.steps ?? []).map((s) => ({ ...s, running: false }))
 
   // What her desk monitor shows: the last messages and her reply as it is
-  // written, and her steps while a reply runs.
+  // written, her steps while a reply runs, and a build while she makes one.
+  const build = useBuild()
   const screen: MonitorData = {
     name,
     messages: messages.filter((m) => m.kind === 'user_msg' || m.kind === 'nova_msg').map((m) => ({ mine: m.kind === 'user_msg', text: m.text })),
     writing,
     steps: steps.map((s) => ({ name: s.name, running: s.running, ok: s.ok, ms: s.ms })),
     running: sending,
+    build,
   }
 
   const mind = data?.intentions ?? []

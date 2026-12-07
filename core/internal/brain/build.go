@@ -307,6 +307,8 @@ Choose the next action.`, cfg.UserName, run.Brief, buildMaxSteps, n, practiceHis
 			}
 			if len(ids) > 0 {
 				b.updateBuild(run.ID, func(x *Build) { x.Pictures = append(x.Pictures, ids...) })
+				// Her monitor shows the newest picture as it comes.
+				b.Bus.Publish("build", map[string]any{"build": run.ID, "status": "running", "picture": ids[len(ids)-1]})
 			}
 			if cfg.Sees() {
 				look = uris
@@ -338,7 +340,7 @@ func (b *Brain) recordBuildStep(id int64, steps *[]store.PracticeStep, s store.P
 	kept := s
 	kept.Result = shorten(kept.Result, 500)
 	b.updateBuild(id, func(x *Build) { x.Steps = append(x.Steps, kept); x.StepCount++ })
-	b.Bus.Publish("build", map[string]any{"build": id, "status": "running", "n": s.N, "thought": s.Thought, "tool": s.Tool})
+	b.Bus.Publish("build", map[string]any{"build": id, "status": "running", "n": s.N, "max": buildMaxSteps, "thought": s.Thought, "tool": s.Tool})
 }
 
 // buildFiles lists the files the build made, as the box says.

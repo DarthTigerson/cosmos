@@ -1,7 +1,8 @@
 import * as THREE from 'three'
 
 // What her desk monitor shows (ROOM-17): the current chat with her reply as it
-// is written, or her tool steps while a run has any. Drawn on a canvas that is
+// is written, her tool steps while a run has any, or a build she is making in
+// a universe: its newest picture and what she is doing. Drawn on a canvas that is
 // redrawn at most four times a second, and only when what it shows changed.
 
 export interface MonitorMessage {
@@ -16,6 +17,20 @@ export interface MonitorStep {
   ms: number
 }
 
+export interface MonitorBuild {
+  id: number
+  // The step she is on, of at most max.
+  n: number
+  max: number
+  // What she is doing now, in a line.
+  line: string
+  // The newest picture of what she is making, if there is one yet.
+  picture: ImageBitmap | null
+  pictureId: number
+  // Over: shown a little longer, then the chat comes back.
+  ended: string
+}
+
 export interface MonitorData {
   name: string
   messages: MonitorMessage[]
@@ -24,6 +39,7 @@ export interface MonitorData {
   steps: MonitorStep[]
   // A reply is being made.
   running: boolean
+  build?: MonitorBuild | null
 }
 
 const W = 1024
@@ -75,6 +91,7 @@ export class Monitor {
       data.writing.length,
       data.running ? 1 : 0,
       data.steps.map((s) => `${s.name}${s.running ? '+' : s.ok ? '.' : '!'}`).join(','),
+      data.build ? `${data.build.id}:${data.build.n}:${data.build.pictureId}:${data.build.ended}:${data.build.line}` : '',
     ].join('|')
   }
 
@@ -104,8 +121,11 @@ export class Monitor {
     g.fillStyle = '#e0a458'
     g.font = '500 26px monospace'
     g.textBaseline = 'alphabetic'
-    g.fillText(this.tools ? `${this.data.name} · tools at work` : `${this.data.name} · chat`, 24, 36)
-    if (this.tools) this.drawTools()
+    const b = this.data.build
+    const title = b ? `${this.data.name} · building${b.ended ? ` · ${b.ended}` : ` · step ${b.n} of ${b.max}`}` : this.tools ? `${this.data.name} · tools at work` : `${this.data.name} · chat`
+    g.fillText(title, 24, 36)
+    if (b) this.drawBuild(b)
+    else if (this.tools) this.drawTools()
     else this.drawChat()
     this.texture.needsUpdate = true
   }
@@ -140,6 +160,35 @@ export class Monitor {
       g.fillStyle = 'rgba(236,231,220,0.5)'
       g.fillText(`Nothing said yet with ${name}.`, 24, 110)
     }
+  }
+
+  private drawBuild(b: MonitorBuild) {
+    const g = this.g
+    const top = 70
+    const bottom = H - 96
+    if (b.picture) {
+      // The picture fits the space above the line, keeping its shape.
+      const s = Math.min((W - 48) / b.picture.width, (bottom - top) / b.picture.height)
+      const w = b.picture.width * s
+      const h = b.picture.height * s
+      g.drawImage(b.picture, (W - w) / 2, top + (bottom - top - h) / 2, w, h)
+    } else {
+      g.fillStyle = 'rgba(236,231,220,0.45)'
+      g.font = '400 28px sans-serif'
+      const t = 'No picture of it yet.'
+      g.fillText(t, (W - g.measureText(t).width) / 2, (top + bottom) / 2)
+    }
+    g.fillStyle = '#1a2033'
+    g.fillRect(0, H - 80, W, 80)
+    // How far along, as a thin bar.
+    g.fillStyle = '#e0a458'
+    g.fillRect(0, H - 80, (W * Math.min(b.n, b.max)) / Math.max(1, b.max), 4)
+    g.fillStyle = '#ece7dc'
+    g.font = '400 26px monospace'
+    let line = b.line
+    while (line && g.measureText(line).width > W - 48) line = line.slice(0, -2)
+    if (line !== b.line) line += '…'
+    g.fillText(line, 24, H - 32)
   }
 
   private drawTools() {
