@@ -214,6 +214,8 @@ func (b *Brain) routeSystem(cfg config.Config) string {
 		`"look at the tv" -> {"intent":"self","mode":"once","steps":[{"tool":"room.look","name":"tv"}]}`,
 		`"what can you see in your room?" -> {"intent":"self","mode":"once","steps":[{"tool":"room.look","name":"window"}]}`,
 		`"go sit by the window" -> {"intent":"self","mode":"once","steps":[{"tool":"room.go","name":"window"}]}`,
+		`"build me a site with a simple game, make it beautiful" -> {"intent":"self","mode":"once","steps":[{"tool":"workshop.build","brief":"a beautiful website with a simple game"}]}`,
+		`"can you code a little todo app for me?" -> {"intent":"self","mode":"once","steps":[{"tool":"workshop.build","brief":"a little todo app"}]}`,
 		`"go to sleep, goodnight" -> {"intent":"self","mode":"once","steps":[{"tool":"sleep.now"}]}`,
 		`"lie down for a bit" -> {"intent":"self","mode":"once","steps":[{"tool":"room.rest"}]}`,
 		`"put the radio under the window" -> {"intent":"self","mode":"once","steps":[{"tool":"room.move","name":"radio","place":"under-window"}]}`,

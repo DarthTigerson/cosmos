@@ -33,6 +33,7 @@ const stepShapes = `{"anyOf":[
  {"type":"object","properties":{"tool":{"const":"self.check"}},"required":["tool"]},
  {"type":"object","properties":{"tool":{"const":"room.go"},"name":{"type":"string","enum":["computer","tv","bookshelf","radio","window","mirror","bed","door"]}},"required":["tool","name"]},
  {"type":"object","properties":{"tool":{"const":"room.look"},"name":{"type":"string","enum":["computer","tv","bookshelf","radio","window","mirror","bed","door"]}},"required":["tool","name"]},
+ {"type":"object","properties":{"tool":{"const":"workshop.build"},"brief":{"type":"string","maxLength":600}},"required":["tool","brief"]},
  {"type":"object","properties":{"tool":{"const":"room.rest"}},"required":["tool"]},
  {"type":"object","properties":{"tool":{"const":"sleep.now"}},"required":["tool"]},
  {"type":"object","properties":{"tool":{"const":"room.move"},"name":{"type":"string","enum":["computer","tv","bookshelf","radio","mirror","bed"]},"place":{"type":"string","enum":["back-left","back-middle","under-window","back-right","left-wall","by-door","front-middle","front-right","right-side"]}},"required":["tool","name","place"]},

@@ -82,6 +82,7 @@ type Brain struct {
 	// practice off.
 	Univ     Universe
 	practice practiceState
+	build    buildState
 	// PracticeDir is where the pictures from practice runs are kept, one
 	// folder per run. Empty keeps none.
 	PracticeDir string

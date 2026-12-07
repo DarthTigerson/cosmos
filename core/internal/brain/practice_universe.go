@@ -154,7 +154,11 @@ func imageStillComing(err error) bool {
 func (u *MCPUniverse) Create(ctx context.Context, name, fromFolder, atCommit string) error {
 	// with_deps has the host prepare vendored Go modules and node_modules in
 	// the copy, so builds and tests work with no network.
-	args := map[string]any{"name": name, "from_folder": fromFolder, "with_deps": true}
+	args := map[string]any{"name": name, "with_deps": true}
+	// No folder means an empty universe, to build something new in.
+	if fromFolder != "" {
+		args["from_folder"] = fromFolder
+	}
 	if atCommit != "" {
 		args["at_commit"] = atCommit
 	}

@@ -18,6 +18,7 @@ type StepCall struct {
 	Tool        string `json:"tool"`
 	Place       string `json:"place,omitempty"`
 	Query       string `json:"query,omitempty"`
+	Brief       string `json:"brief,omitempty"`
 	Name        string `json:"name,omitempty"`
 	Title       string `json:"title,omitempty"`
 	Date        string `json:"date,omitempty"`
@@ -37,7 +38,7 @@ type StepCall struct {
 	Items []string        `json:"items,omitempty"`
 }
 
-var toolNames = []string{"weather.now", "memory.search", "people.find", "calendar.list", "calendar.find", "calendar.add", "calendar.remove", "web.search", "web.read", "lists.add", "lists.show", "lists.done", "lists.remove", "podcasts.heard", "podcasts.listen", "podcasts.find", "books.read", "self.check", "room.go", "room.look", "room.move", "room.rest", "sleep.now"}
+var toolNames = []string{"weather.now", "memory.search", "people.find", "calendar.list", "calendar.find", "calendar.add", "calendar.remove", "web.search", "web.read", "lists.add", "lists.show", "lists.done", "lists.remove", "podcasts.heard", "podcasts.listen", "podcasts.find", "books.read", "self.check", "room.go", "room.look", "room.move", "room.rest", "sleep.now", "workshop.build"}
 
 const toolHelp = `- weather.now: the weather now, today and tomorrow for a place, compared with her own log of recent days. Args: place (leave empty for the home location).
 - memory.search: look up what she remembers. Args: query.
@@ -57,6 +58,7 @@ const toolHelp = `- weather.now: the weather now, today and tomorrow for a place
 - room.look: look at something in her room through her own eyes, and see it. Use it when they ask her to look at, or what she sees in, her room or something in it. Args: name (as for room.go).
 - room.rest: lie down on her bed for a while, awake, and keep talking from there. Use it when they ask her to lie down or rest without sleeping. No args.
 - sleep.now: go to bed and sleep now, when they ask her to go to sleep or say goodnight and tell her to sleep. After this reply she walks to bed, sleeps, and stays asleep until they talk to her again. No args.
+- workshop.build: build something for them (a web page, a small game, a tool) in a sealed universe, on her computer, in the background. It takes a while: she says she has started and will show it in this chat when it is done. Use it when they ask her to build, make or code something. Args: brief (what to build, in their words, with what they said about how it should look and work).
 - room.move: move a piece of furniture in her room to another place. It is her room: she may rearrange it when she wants or when asked. Args: name (computer, tv, bookshelf, radio, mirror or bed), place (back-left, back-middle, under-window, back-right, left-wall, by-door, front-middle, front-right or right-side).
 - lists.add: put things on one of their lists. Args: list ("shopping", "to-do", or any name they use), items (each thing as its own short entry, in their words).
 - lists.show: read a list. Args: list (leave empty for all lists).
@@ -194,6 +196,9 @@ func (b *Brain) runTool(ctx context.Context, c StepCall) (any, error) {
 
 	case "self.check":
 		return b.selfCheck(ctx)
+
+	case "workshop.build":
+		return b.startBuilding(ctx, c.Brief)
 
 	case "room.go":
 		if !knownThing(c.Name) {

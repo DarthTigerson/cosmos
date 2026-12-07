@@ -40,6 +40,8 @@ type RoomView struct {
 		// Activity is what her body is doing: asleep, reading, talking or
 		// idle. The app picks her motions from it.
 		Activity string `json:"activity"`
+		// Building is true while she builds something for them at her computer.
+		Building bool `json:"building"`
 	} `json:"clarke"`
 	Objects []RoomObject `json:"objects"`
 	// Shelf is every book she has, in the order they came, for her
@@ -345,6 +347,11 @@ func (b *Brain) HerRoom() RoomView {
 		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity = "bed", "Reading in bed while she sleeps", "reading"
 	case asleep:
 		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity = "bed", "Asleep", "asleep"
+	// Building something for them: she sits at her computer. The app does
+	// not know "building" yet, and stands about for an unknown activity,
+	// so it is reported as talking, which sits her at the desk.
+	case b.BuildActive() != 0:
+		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity, v.Clarke.Building = "computer", "Building something at her computer", "talking", true
 	case went != "":
 		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity = went, "By her "+strings.ToLower(thingName(went)), "idle"
 	case reading != 0:
