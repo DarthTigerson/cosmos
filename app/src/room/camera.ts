@@ -1,0 +1,303 @@
+import * as THREE from 'three'
+
+// The smart camera (ROOM-16): it frames her by what she is doing instead of
+// one fixed wide view of the room.
+//
+//   shot     when                          where the camera is
+//   ------   ---------------------------   -------------------------------------
+//   walk     she is walking                third person, 1.6 m behind, 1.5 m up,
+//                                          a little over her shoulder
+//   desk     she sits at the desk          in front of her, to one side, at eye
+//                                          level, her face over the monitor
+//   bed      she lies or sits on the bed   from the foot and side of the bed,
+//                                          her whole body in frame
+//   window   she stands at the window      over her shoulder, to see what she sees
+//   mirror   she stands at the mirror      over her shoulder: her reflection
+//   idle     anything else                 a medium shot, drifting +-10 degrees
+//
+// The camera glides on a critically damped spring. When the place being
+// framed jumps more than 2 m, or the shot changes to somewhere far, it cuts
+// with a 150 ms fade instead. It stays inside the room and is pushed toward
+// her when a wall or a piece of furniture is in the way. Dragging or zooming
+// takes over; after 20 s of no input it eases back.
+
+export type ShotName = 'walk' | 'desk' | 'bed' | 'window' | 'mirror' | 'idle'
+
+export interface Subject {
+  head: THREE.Vector3
+  yaw: number
+  speed: number
+  posture: 'stand' | 'chair' | 'bedsit' | 'lie'
+  // Standing at the window or the mirror.
+  place: 'window' | 'mirror' | null
+  // The side of the bed, from where her whole body shows.
+  bedCam: { pos: THREE.Vector3; target: THREE.Vector3 }
+}
+
+const MIN = new THREE.Vector3(0.3, 0.3, 0.3)
+const MAX = new THREE.Vector3(5.7, 2.25, 4.3)
+const GIVE_BACK = 20
+const CUT_DIST = 2
+const FADE_MS = 150
+const IDLE_SIDES = [0, 0.9, -0.9, 1.8, -1.8, Math.PI]
+
+// A critically damped spring step: no overshoot, settles in about 4 / omega s.
+function spring(x: THREE.Vector3, v: THREE.Vector3, to: THREE.Vector3, omega: number, dt: number) {
+  const e = Math.exp(-omega * dt)
+  for (const k of ['x', 'y', 'z'] as const) {
+    const d = x[k] - to[k]
+    const tmp = (v[k] + omega * d) * dt
+    v[k] = (v[k] - omega * tmp) * e
+    x[k] = to[k] + (d + tmp) * e
+  }
+}
+
+export class SmartCamera {
+  enabled = true
+  shot: ShotName = 'idle'
+  reduced = false
+  private manual = false
+  private dragging = false
+  private lastInput = 0
+  private t = 0
+  private pos = new THREE.Vector3()
+  private tgt = new THREE.Vector3()
+  private vPos = new THREE.Vector3()
+  private vTgt = new THREE.Vector3()
+  private lastWant = new THREE.Vector3()
+  private started = false
+  private cand: ShotName = 'idle'
+  private candFor = 0
+  private idleSide = 0
+  private ray = new THREE.Raycaster()
+  private occAt = -1
+  private occ: { pos: THREE.Vector3; key: string } = { pos: new THREE.Vector3(), key: '' }
+  private cutTimer = 0
+  private snapNext = false
+  private overlay: HTMLDivElement
+
+  constructor(host: HTMLElement, private furniture: THREE.Object3D[], private chair: THREE.Object3D, private bed: THREE.Object3D) {
+    this.overlay = document.createElement('div')
+    this.overlay.style.cssText = `position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;z-index:1;transition:opacity ${FADE_MS / 2}ms linear`
+    if (getComputedStyle(host).position === 'static') host.style.position = 'relative'
+    host.appendChild(this.overlay)
+  }
+
+  // True while the smart camera, not the user, is moving the camera.
+  get driving() {
+    return this.enabled && !this.manual
+  }
+
+  userStart() {
+    this.manual = true
+    this.dragging = true
+  }
+
+  userEnd() {
+    this.dragging = false
+    this.lastInput = this.t
+  }
+
+  // Smart-camera pose, written into the camera and the orbit target.
+  update(dt: number, s: Subject, camera: THREE.PerspectiveCamera, orbitTarget: THREE.Vector3) {
+    this.t += dt
+    if (this.manual) {
+      if (this.dragging) this.lastInput = this.t
+      else if (this.enabled && this.t - this.lastInput > GIVE_BACK) {
+        // Eases back from wherever the user left it.
+        this.manual = false
+        this.pos.copy(camera.position)
+        this.tgt.copy(orbitTarget)
+        this.vPos.set(0, 0, 0)
+        this.vTgt.set(0, 0, 0)
+      }
+    }
+    if (!this.driving) {
+      this.started = false
+      return
+    }
+    this.choose(s, dt)
+    const want = this.compute(s)
+    if (!this.started) {
+      this.snap(want)
+      this.started = true
+    } else {
+      const jump = want.target.distanceTo(this.lastWant) > CUT_DIST
+      if (jump || this.farChange) this.cut()
+    }
+    this.farChange = false
+    this.lastWant.copy(want.target)
+    if (this.snapNext || this.reduced) {
+      this.snapNext = false
+      this.snap(want)
+    } else {
+      spring(this.pos, this.vPos, want.pos, 3.4, dt)
+      spring(this.tgt, this.vTgt, want.target, 5, dt)
+    }
+    camera.position.copy(this.pos)
+    camera.lookAt(this.tgt)
+    orbitTarget.copy(this.tgt)
+  }
+
+  // Keeps a hand-placed camera off the back and left walls and the floor.
+  clampManual(camera: THREE.PerspectiveCamera) {
+    camera.position.x = Math.max(0.25, camera.position.x)
+    camera.position.z = Math.max(0.25, camera.position.z)
+    camera.position.y = Math.max(0.1, camera.position.y)
+  }
+
+  dispose() {
+    window.clearTimeout(this.cutTimer)
+    this.overlay.remove()
+  }
+
+  private farChange = false
+
+  private snap(w: { pos: THREE.Vector3; target: THREE.Vector3 }) {
+    this.pos.copy(w.pos)
+    this.tgt.copy(w.target)
+    this.vPos.set(0, 0, 0)
+    this.vTgt.set(0, 0, 0)
+  }
+
+  // A quick cut: fade to black, jump while dark, fade back in.
+  private cut() {
+    if (this.reduced || this.cutTimer) return
+    this.overlay.style.opacity = '1'
+    this.cutTimer = window.setTimeout(() => {
+      this.snapNext = true
+      this.overlay.style.opacity = '0'
+      this.cutTimer = 0
+    }, FADE_MS / 2)
+  }
+
+  private choose(s: Subject, dt: number) {
+    let want: ShotName
+    if (s.posture === 'chair') want = 'desk'
+    else if (s.posture === 'lie' || s.posture === 'bedsit') want = 'bed'
+    else if (s.speed > 0.25) want = 'walk'
+    else want = s.place ?? 'idle'
+    if (want === this.cand) this.candFor += dt
+    else {
+      this.cand = want
+      this.candFor = 0
+    }
+    // A change must hold for a moment so a step or a turn does not flicker it.
+    if (want !== this.shot && (this.candFor > 0.35 || !this.started)) {
+      const was = this.shot
+      this.shot = want
+      this.occAt = -1
+      if (this.started && was !== want) this.farChange = this.pendingFar(was, want)
+    }
+  }
+
+  // Shot changes between places far apart cut instead of gliding; the check
+  // itself happens once the new pose is known (see update), so just flag it.
+  private pendingFar(a: ShotName, b: ShotName) {
+    const place = (n: ShotName) => (n === 'desk' ? 0 : n === 'bed' ? 1 : n === 'window' || n === 'mirror' ? 2 : 3)
+    return place(a) < 3 && place(b) < 3 && place(a) !== place(b) && !(place(a) === 2 && place(b) === 2)
+  }
+
+  private dirOf(yaw: number, rot = 0) {
+    return new THREE.Vector3(Math.sin(yaw + rot), 0, Math.cos(yaw + rot))
+  }
+
+  private compute(s: Subject): { pos: THREE.Vector3; target: THREE.Vector3 } {
+    const head = s.head
+    const fwd = this.dirOf(s.yaw)
+    // What a viewer behind her would call right.
+    const right = new THREE.Vector3(-fwd.z, 0, fwd.x)
+    const target = head.clone()
+    let pos = new THREE.Vector3()
+    let ignore: THREE.Object3D | null = null
+    switch (this.shot) {
+      case 'walk':
+        pos.copy(head).addScaledVector(fwd, -1.6).addScaledVector(right, 0.3)
+        pos.y = 1.5 + (head.y - 1.4) * 0.3
+        break
+      case 'desk':
+        pos.copy(head).addScaledVector(fwd, 1.1).addScaledVector(right, -0.42)
+        pos.y = head.y + 0.02
+        ignore = this.chair
+        break
+      case 'bed':
+        pos.copy(s.bedCam.pos)
+        target.copy(s.bedCam.target)
+        ignore = this.bed
+        break
+      case 'window':
+      case 'mirror':
+        pos.copy(head).addScaledVector(fwd, -1.0).addScaledVector(right, 0.35)
+        pos.y = head.y + 0.2
+        target.copy(head).addScaledVector(fwd, 0.9)
+        break
+      default: {
+        target.y -= 0.15
+        const drift = this.reduced ? 0 : Math.sin(this.t * 0.16) * 0.175
+        const at = (side: number) => {
+          const p = head.clone().addScaledVector(this.dirOf(s.yaw, side + drift), 1.8)
+          p.y = head.y + 0.05
+          return p
+        }
+        const ok = (side: number) => {
+          const p = at(side)
+          return this.inside(p) && this.clear(target, p, null) === null
+        }
+        if (!ok(IDLE_SIDES[this.idleSide])) {
+          const i = IDLE_SIDES.findIndex((_, k) => ok(IDLE_SIDES[k]))
+          if (i >= 0) this.idleSide = i
+        }
+        pos = at(IDLE_SIDES[this.idleSide])
+      }
+    }
+    this.clampIn(pos)
+    // Pushed toward her when something stands in the way; checked ten times a second.
+    const key = `${this.shot}`
+    if (this.occAt < 0 || this.t - this.occAt > 0.1 || this.occ.key !== key) {
+      const hit = this.clear(target, pos, ignore)
+      this.occ.pos.copy(pos)
+      if (hit !== null) {
+        const dir = pos.clone().sub(target).normalize()
+        this.occ.pos.copy(target).addScaledVector(dir, Math.max(0.6, hit - 0.12))
+      }
+      this.occ.key = key
+      this.occAt = this.t
+    } else {
+      // Between checks the camera keeps its offset from the target.
+      const off = this.occ.pos.clone().sub(target)
+      const full = pos.clone().sub(target)
+      const len = Math.min(off.length(), full.length())
+      this.occ.pos.copy(target).addScaledVector(full.normalize(), len)
+    }
+    return { pos: this.occ.pos.clone(), target }
+  }
+
+  private inside(p: THREE.Vector3) {
+    return p.x >= MIN.x && p.x <= MAX.x && p.z >= MIN.z && p.z <= MAX.z
+  }
+
+  private clampIn(p: THREE.Vector3) {
+    p.clamp(MIN, MAX)
+  }
+
+  // Distance along the ray from the target to the camera at which furniture
+  // blocks the view, or null. Hits right at her (a bed she lies in) do not count.
+  private clear(from: THREE.Vector3, to: THREE.Vector3, ignore: THREE.Object3D | null): number | null {
+    const dir = to.clone().sub(from)
+    const len = dir.length()
+    if (len < 1e-3) return null
+    this.ray.set(from, dir.normalize())
+    this.ray.far = len
+    for (const h of this.ray.intersectObjects(this.furniture, true)) {
+      if (h.distance < 0.3) continue
+      let o: THREE.Object3D | null = h.object
+      let skip = false
+      while (o) {
+        if (o === ignore) skip = true
+        o = o.parent
+      }
+      if (!skip) return h.distance
+    }
+    return null
+  }
+}

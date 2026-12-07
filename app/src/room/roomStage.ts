@@ -9,6 +9,7 @@ import { type Built, WINDOW, buildRoom } from './furniture'
 import { Life, Saccades } from './life'
 import { Behaviour, type Inputs, type World } from './behaviour'
 import { Body } from './body'
+import { SmartCamera, type ShotName, type Subject } from './camera'
 import { BookProp } from './book'
 import { ClipBank, type ClipName, SPECS } from './clips'
 import { Navigator, type Pt, type Rect } from './paths'
@@ -59,6 +60,9 @@ export class RoomStage {
   private scene = new THREE.Scene()
   private camera = new THREE.PerspectiveCamera(46, 1, 0.05, 60)
   private controls: OrbitControls
+  private smart: SmartCamera
+  private deskScreenMat: THREE.Material
+  private seated = false
   private built: Built
   private pmrem: THREE.PMREMGenerator
   private envTarget: THREE.WebGLRenderTarget
@@ -162,19 +166,24 @@ export class RoomStage {
     this.measureFootprints()
     this.rebuildNav()
 
-    // A wide view from the front right, so the whole room, bed and door
-    // included, is in sight. The orbit stays on the open side of the walls.
-    const centre = new THREE.Vector3(2.95, 0.9, 2.2)
-    this.camera.position.set(centre.x + 5.6, centre.y + 4.9, centre.z + 7.0)
+    // The smart camera frames her by what she is doing (camera.ts); the first
+    // frame places it. Dragging or zooming takes over from it. The user may
+    // not take the camera behind the back or left wall.
+    const centre = new THREE.Vector3(2.95, 1.2, 2.2)
+    this.camera.position.set(centre.x + 1.5, centre.y + 0.4, centre.z + 2.0)
     this.controls = new OrbitControls(this.camera, this.renderer.domElement)
     this.controls.target.copy(centre)
     this.controls.enableDamping = true
     this.controls.enablePan = false
-    this.controls.minDistance = 2.5
+    this.controls.minDistance = 0.8
     this.controls.maxDistance = 13
-    this.controls.maxPolarAngle = Math.PI / 2 - 0.06
-    this.controls.minAzimuthAngle = -0.2
-    this.controls.maxAzimuthAngle = 1.7
+    this.controls.maxPolarAngle = Math.PI / 2 + 0.25
+    this.deskScreenMat = this.built.deskScreen.material as THREE.Material
+    const furniture = Object.entries(this.built.groups).filter(([id]) => id !== 'window').map(([, g]) => g)
+    this.smart = new SmartCamera(host, furniture, this.built.chair, this.built.groups.bed)
+    this.smart.reduced = this.reduced
+    this.controls.addEventListener('start', () => this.smart.userStart())
+    this.controls.addEventListener('end', () => this.smart.userEnd())
 
     this.renderer.domElement.addEventListener('pointerdown', this.onDown)
     this.renderer.domElement.addEventListener('pointerup', this.onUp)
@@ -639,8 +648,7 @@ export class RoomStage {
     const b = this.built
     this.dropFeed()
     if (!stream) {
-      b.tvGlass.material = b.tvGlassMat
-      b.tvLight.intensity = 0
+      this.applyScreens()
       return
     }
     const video = document.createElement('video')
@@ -666,8 +674,67 @@ export class RoomStage {
     this.feedTex = tex
     b.feedMat.emissiveMap = tex
     b.feedMat.needsUpdate = true
-    b.tvGlass.material = b.feedMat
-    b.tvLight.intensity = 0.9
+    this.applyScreens()
+  }
+
+  // Thomas's camera shows on her desk monitor while she sits at the desk (a
+  // video call) and on the TV otherwise; with no camera both keep their usual
+  // look.
+  private applyScreens() {
+    const b = this.built
+    const on = !!this.video
+    b.tvGlass.material = on && !this.seated ? b.feedMat : b.tvGlassMat
+    b.tvLight.intensity = on && !this.seated ? 0.9 : 0
+    b.deskScreen.material = on && this.seated ? b.feedMat : this.deskScreenMat
+  }
+
+  // ---------- the camera ----------
+
+  // The shot the smart camera is in now.
+  shot(): ShotName {
+    return this.smart.shot
+  }
+
+  setAutoCamera(on: boolean) {
+    this.smart.enabled = on
+  }
+
+  autoCamera() {
+    return this.smart.enabled
+  }
+
+  private subject(): Subject {
+    const body = this.body
+    const fig = this.figure()
+    const head = new THREE.Vector3()
+    const bone = this.vrm?.humanoid?.getRawBoneNode('head')
+    if (bone) {
+      bone.getWorldPosition(head)
+      head.y += 0.09
+    } else head.set(fig.position.x, 1.4, fig.position.z)
+    const posture = body?.posture ?? 'stand'
+    let place: Subject['place'] = null
+    if (posture === 'stand') {
+      for (const id of ['window', 'mirror'] as const) {
+        const p = this.spot(id).pos
+        if (Math.hypot(p.x - head.x, p.z - head.z) < 0.7) place = id
+      }
+    }
+    // The foot side of the bed, on the side toward the room.
+    const bed = this.built.groups.bed
+    bed.updateWorldMatrix(true, false)
+    const side = this.side('bed')
+    return {
+      head,
+      yaw: body ? body.yaw : this.yaw,
+      speed: body?.speed ?? 0,
+      posture,
+      place,
+      bedCam: {
+        pos: new THREE.Vector3(side * 1.9, 1.7, 2.7).applyMatrix4(bed.matrixWorld),
+        target: new THREE.Vector3(0, 0.55, 1.0).applyMatrix4(bed.matrixWorld),
+      },
+    }
   }
 
   // The stream itself belongs to sight.ts; only the picture is let go.
@@ -959,13 +1026,27 @@ export class RoomStage {
     this.life?.apply(dt, headTurn, tv, mood)
     this.vrm?.update(dt)
     this.book?.update(dt)
-    this.controls.update()
+    this.updateCamera(dt)
     this.renderer.render(this.scene, this.camera)
     this.labels.render(this.scene, this.camera)
   }
 
+  private updateCamera(dt: number) {
+    const seated = this.body?.posture === 'chair'
+    if (seated !== this.seated) {
+      this.seated = seated
+      this.applyScreens()
+    }
+    this.smart.update(dt, this.subject(), this.camera, this.controls.target)
+    if (!this.smart.driving) {
+      this.controls.update()
+      this.smart.clampManual(this.camera)
+    }
+  }
+
   dispose() {
     this.disposed = true
+    this.smart.dispose()
     cancelAnimationFrame(this.raf)
     this.resize.disconnect()
     const el = this.renderer.domElement

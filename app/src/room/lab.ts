@@ -161,6 +161,7 @@ function stats() {
     state: d.state,
     speed: Math.round(d.speed * 100) / 100,
     book: d.book,
+    shot: stage.shot(),
   }
 }
 
@@ -224,6 +225,8 @@ slider.value = String(hour)
 slider.oninput = () => { hour = Number(slider.value); sky() }
 rTime.append(slider)
 for (const [label, h] of [['morning', 8], ['noon', 13], ['evening', 21], ['night', 2]] as [string, number][]) button(rTime, label, () => { hour = h; slider.value = String(h); sky() })
+const rCam = row('Camera')
+button(rCam, 'auto camera', () => stage.setAutoCamera(!stage.autoCamera()), () => stage.autoCamera())
 const rRun = row('Script')
 button(rRun, 'run script', () => runScript(1), () => scriptOn)
 button(rRun, 'run script x3', () => runScript(3), () => false)
@@ -232,7 +235,7 @@ paint()
 
 setInterval(() => {
   const s = stats()
-  readout.textContent = `${s.fps} fps  avg ${s.avgMs} ms  worst ${s.worstMs} ms\nclip ${s.clip || '-'}\n${s.state}\npos ${s.position.x}, ${s.position.z}  y ${s.position.y}  yaw ${s.position.yaw}\nspeed ${s.speed} m/s  book ${s.book}`
+  readout.textContent = `${s.fps} fps  avg ${s.avgMs} ms  worst ${s.worstMs} ms\nclip ${s.clip || '-'}\n${s.state}\npos ${s.position.x}, ${s.position.z}  y ${s.position.y}  yaw ${s.position.yaw}\nspeed ${s.speed} m/s  book ${s.book}\nshot ${s.shot}`
 }, 250)
 
 declare global {
@@ -253,6 +256,7 @@ window.__lab = {
   clearShelf: () => { books = null; stage.setShelf(null) },
   runScript,
   stopScript,
+  shot: () => stage.shot(),
   route: (x: number, z: number) => stage.routeTo(x, z),
   stage,
 }

@@ -30,6 +30,8 @@ export interface Built {
   feedMat: THREE.MeshStandardMaterial
   tvGlassMat: THREE.MeshStandardMaterial
   tvGlass: THREE.Mesh
+  // The monitor on her desk.
+  deskScreen: THREE.Mesh
   tvLight: THREE.PointLight
   shades: THREE.MeshStandardMaterial[]
   lights: { floor: THREE.PointLight; bed: THREE.PointLight; desk: THREE.SpotLight; monitor: THREE.PointLight; sun: THREE.DirectionalLight; hemi: THREE.HemisphereLight }
@@ -217,6 +219,7 @@ export function buildRoom(scene: THREE.Scene): Built {
   let chairGroup: THREE.Group
   let deskLamp: THREE.SpotLight
   let monitorLight: THREE.PointLight
+  let deskScreen: THREE.Mesh
   {
     const g = inner(movable('computer'), 0.34)
     // Her desk is lowered to her size: she is a small figure, and the clips'
@@ -233,6 +236,7 @@ export function buildRoom(scene: THREE.Scene): Built {
     const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.58, 0.34), mat.screen)
     screen.position.set(0, 1.08, -0.144)
     d.add(screen)
+    deskScreen = screen
     box(0.05, 0.2, 0.04, mat.metal, 0, 0.86, -0.19, d)
     box(0.22, 0.015, 0.14, mat.metal, 0, 0.765, -0.17, d)
     box(0.42, 0.018, 0.13, M(0x2b2f3b), 0, 0.77, 0.08, d) // keyboard
@@ -463,7 +467,7 @@ export function buildRoom(scene: THREE.Scene): Built {
   scene.add(floorLamp)
 
   return {
-    groups, skyTex, skyMat: mat.sky, flash, curtains, glow: mat.glow, feedMat,
+    groups, deskScreen, skyTex, skyMat: mat.sky, flash, curtains, glow: mat.glow, feedMat,
     tvGlassMat: mat.tvGlass, tvGlass, tvLight, shades,
     lights: { floor: floorLamp, bed: bedLamp, desk: deskLamp, monitor: monitorLight, sun, hemi },
     textures, reflector, bulbs,
