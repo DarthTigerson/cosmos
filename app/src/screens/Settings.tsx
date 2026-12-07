@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api, apiRecording, useLoad } from '../api'
 import { startMicRecording } from '../avatar/mic'
 import { Problem, Screen, Switch } from '../parts'
-import type { Config, Senses, Voice } from '../types'
+import type { Config, JellyfinView, Senses, Voice } from '../types'
 import { type Connection, Connections, type ConnectionSwitches } from './Connections'
 import { VoicePicker } from './VoicePicker'
 
@@ -13,13 +13,14 @@ const sections = [
   ['may', 'What she may do'],
   ['ears', 'Her ears'],
   ['eyes', 'Her eyes'],
+  ['tv', 'Her TV'],
   ['voice', 'Her voice'],
   ['practice', 'Practice'],
 ] as const
 type Section = (typeof sections)[number][0]
 
 // Which settings each section holds, to tell which sections have changed.
-const fields: Record<Exclude<Section, 'voice'>, (keyof Config)[]> = {
+const fields: Record<Exclude<Section, 'voice' | 'tv'>, (keyof Config)[]> = {
   you: ['user_name', 'companion_name', 'platform_name', 'location'],
   day: ['quiet_from', 'quiet_to', 'brief_hour', 'sleep_hour', 'initiative_budget', 'cooldown_minutes'],
   thinks: ['planning', 'verify_with_model', 'verify_claims'],
@@ -56,6 +57,104 @@ function Field({ id, label, children }: { id: string; label: string; children: R
       <label htmlFor={id}>{label}</label>
       {children}
     </div>
+  )
+}
+
+// Her TV: the Jellyfin connection. It is not part of the settings saved
+// with the rest: connecting and the two switches take effect at once.
+function HerTv() {
+  const jf = useLoad<JellyfinView>('/api/jellyfin')
+  const [url, setUrl] = useState('')
+  const [user, setUser] = useState('')
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const v = jf.data
+
+  async function run(work: () => Promise<unknown>) {
+    setBusy(true)
+    setError('')
+    try {
+      await work()
+      jf.reload()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const connect = (e: React.FormEvent) => {
+    e.preventDefault()
+    void run(async () => {
+      await api('/api/jellyfin/connect', { method: 'POST', body: { url, user, password } })
+      setPassword('')
+    })
+  }
+  const choose = (patch: Partial<Pick<JellyfinView, 'play_on_her_own' | 'sound'>>) => run(() => api('/api/jellyfin', { method: 'PUT', body: patch }))
+
+  return (
+    <section className="set-section" data-section="tv">
+      <header>
+        <h2>Her TV</h2>
+        <p>
+          Connect your Jellyfin server so she can watch your films and shows on the TV in her room, and so you can put something on for her. Your password is used once to sign in and is never kept; only the sign-in key stays in her data folder on this computer. When nothing is playing, the TV shows your camera.
+        </p>
+      </header>
+      {v?.connected ? (
+        <div className="jf-linked">
+          <div className="jf-who">
+            <b>
+              <i className="jf-dot" aria-hidden="true" />
+              Connected as {v.user}
+            </b>
+            <span>{v.url}</span>
+          </div>
+          <button type="button" className="secondary" disabled={busy} onClick={() => void run(() => api('/api/jellyfin/disconnect', { method: 'POST' }))}>
+            Disconnect
+          </button>
+        </div>
+      ) : (
+        <form onSubmit={connect}>
+          <div className="set-grid jf-grid">
+            <Field id="jf-url" label="Server address">
+              <input id="jf-url" value={url} placeholder="http://192.168.1.20:8096" autoComplete="off" onChange={(e) => setUrl(e.target.value)} />
+            </Field>
+            <Field id="jf-user" label="Username">
+              <input id="jf-user" value={user} autoComplete="off" onChange={(e) => setUser(e.target.value)} />
+            </Field>
+            <Field id="jf-pass" label="Password">
+              <input id="jf-pass" type="password" value={password} autoComplete="off" onChange={(e) => setPassword(e.target.value)} />
+            </Field>
+          </div>
+          <div className="jf-row">
+            <button type="submit" className="primary" disabled={busy || !url.trim() || !user.trim()}>
+              Connect
+            </button>
+            {error ? (
+              <span className="jf-err" role="alert">
+                {error}
+              </span>
+            ) : (
+              <span className="jf-hint">She signs in as you and only reads your library.</span>
+            )}
+          </div>
+        </form>
+      )}
+      {v?.connected && error && (
+        <span className="jf-err" role="alert">
+          {error}
+        </span>
+      )}
+      <div className="set-switches">
+        <SwitchRow
+          title="Let her choose something on her own"
+          why="When you have been quiet for 20 minutes and she is awake, she may put something on. Off, she plays only what you ask for."
+          checked={!!v?.play_on_her_own}
+          onChange={(on) => void choose({ play_on_her_own: on })}
+        />
+        <SwitchRow title="Play its sound" why="Off, the TV plays silently in her room." checked={v ? v.sound : true} onChange={(on) => void choose({ sound: on })} />
+      </div>
+    </section>
   )
 }
 
@@ -169,6 +268,8 @@ export function Settings({ onSaved }: { onSaved: () => void }) {
   const voiceChanged = !!words && !!voice.data && (words.persona !== voice.data.persona || words.examples !== voice.data.examples)
   const sectionChanged = (s: Section) => {
     if (s === 'voice') return voiceChanged
+    // Her TV saves as it is changed, by its own routes.
+    if (s === 'tv') return false
     if (s === 'may' && switchesChanged) return true
     return !!cfg && !!config.data && fields[s].some((k) => cfg[k] !== config.data?.[k])
   }
@@ -430,6 +531,8 @@ export function Settings({ onSaved }: { onSaved: () => void }) {
                 </div>
                 <SensesNote />
               </section>
+
+              <HerTv />
 
               <section className="set-section" data-section="voice">
                 <header>

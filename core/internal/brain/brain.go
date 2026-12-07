@@ -92,6 +92,10 @@ type Brain struct {
 
 	// Senses turns faces and voices into prints; nil when not set up.
 	Senses Printer
+	// JellyfinHTTP talks to the user's Jellyfin server; nil uses a client
+	// with a timeout.
+	JellyfinHTTP *http.Client
+	tv           tvState
 	// SightDir is where the pictures she keeps are written.
 	SightDir string
 	view     inView

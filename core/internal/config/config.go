@@ -140,6 +140,25 @@ type Config struct {
 	BridgeKey     string `json:"bridge_key"`
 	BridgeLessons bool   `json:"bridge_lessons"`
 	ListenBridge  string `json:"listen_bridge"`
+
+	// Jellyfin is her TV's library (see Jellyfin). It is changed only by
+	// its own routes, never with the rest of the settings.
+	Jellyfin Jellyfin `json:"jellyfin"`
+}
+
+// Jellyfin is the user's own media server, for her TV. Only the address,
+// who they are and the access token the server gave back are kept: the
+// password is used once to log in and never stored.
+type Jellyfin struct {
+	URL    string `json:"url"`
+	User   string `json:"user"`
+	UserID string `json:"user_id"`
+	Token  string `json:"token"`
+	// PlayOnHerOwn lets her put something on when she is awake and idle
+	// and the user has been quiet a while. Off, only when asked.
+	PlayOnHerOwn bool `json:"play_on_her_own"`
+	// Sound plays what is on her TV through the app's speakers.
+	Sound bool `json:"sound"`
 }
 
 func Default() Config {
@@ -180,6 +199,7 @@ func Default() Config {
 		PracticeImplementSteps:   30,
 		PracticeCheckSeconds:     300,
 		BridgeLessons:            true,
+		Jellyfin:                 Jellyfin{Sound: true},
 	}
 }
 

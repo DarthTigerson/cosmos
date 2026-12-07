@@ -429,7 +429,7 @@ export interface ModelsView {
 }
 
 export interface Signal {
-  kind: 'step' | 'message' | 'mood' | 'state' | 'proposals' | 'sleep' | 'sessions' | 'lists' | 'podcasts' | 'books' | 'practice' | 'writing' | 'room' | 'room_look' | 'build' | 'memories' | 'people' | 'interrupted'
+  kind: 'step' | 'message' | 'mood' | 'state' | 'proposals' | 'sleep' | 'sessions' | 'lists' | 'podcasts' | 'books' | 'practice' | 'writing' | 'room' | 'room_look' | 'tv' | 'build' | 'memories' | 'people' | 'interrupted'
   data: unknown
 }
 
@@ -653,7 +653,7 @@ export interface RoomObject {
   movable: boolean
 }
 
-export type RoomActivity = 'asleep' | 'reading' | 'talking' | 'idle' | 'resting'
+export type RoomActivity = 'asleep' | 'reading' | 'talking' | 'idle' | 'resting' | 'watching'
 
 export interface ShelfBook {
   id: number
@@ -665,6 +665,48 @@ export interface ShelfBook {
   part: number
   parts: number
   reading: boolean
+}
+
+// What is playing on her TV (from her Jellyfin library).
+export interface TVNow {
+  item_id: string
+  title: string
+  year?: number
+  // "Show S2E3" for an episode.
+  series?: string
+  kind: string
+  started_at: string
+  duration_sec: number
+  // Who put it on: Thomas picked it for her, or she chose it.
+  by: 'thomas' | 'clarke'
+  sound: boolean
+}
+
+// GET /api/tv and the 'tv' signal.
+export interface TVView {
+  playing: boolean
+  now: TVNow | null
+  sound: boolean
+}
+
+// GET /api/jellyfin; the sign-in key is never sent.
+export interface JellyfinView {
+  url: string
+  user: string
+  connected: boolean
+  play_on_her_own: boolean
+  sound: boolean
+}
+
+export interface TvItem {
+  id: string
+  title: string
+  year?: number
+  series?: string
+  kind: string
+  runtime_min?: number
+  // A path of the core's API, to fetch with assetUrl; missing without one.
+  poster?: string
 }
 
 export interface RoomView {
@@ -684,4 +726,6 @@ export interface RoomView {
     hour: number
   }
   objects: RoomObject[]
+  // What plays on her TV; missing when nothing does.
+  tv?: TVNow
 }

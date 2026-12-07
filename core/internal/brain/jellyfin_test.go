@@ -1,0 +1,310 @@
+package brain
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"cosmos/core/internal/store"
+)
+
+// fakeJellyfin is a small Jellyfin: one user, three titles.
+type fakeJellyfin struct {
+	srv       *httptest.Server
+	lastRange string
+	lastPath  string
+	lastQuery string
+	gotToken  string
+}
+
+const (
+	jfMovie   = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1"
+	jfEpisode = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2"
+	jfMkv     = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa3"
+)
+
+func newFakeJellyfin(t *testing.T) *fakeJellyfin {
+	f := &fakeJellyfin{}
+	items := map[string]string{
+		jfMovie:   `{"Id":"` + jfMovie + `","Name":"Blade Runner","Type":"Movie","ProductionYear":1982,"RunTimeTicks":71400000000,"ImageTags":{"Primary":"x"},"MediaSources":[{"Container":"mov,mp4,m4a","MediaStreams":[{"Type":"Video","Codec":"h264"},{"Type":"Audio","Codec":"aac"}]}]}`,
+		jfEpisode: `{"Id":"` + jfEpisode + `","Name":"Pilot","Type":"Episode","SeriesName":"Severance","ParentIndexNumber":1,"IndexNumber":1,"ProductionYear":2022,"RunTimeTicks":18000000000,"MediaSources":[{"Container":"matroska,webm","MediaStreams":[{"Type":"Video","Codec":"hevc"}]}]}`,
+		jfMkv:     `{"Id":"` + jfMkv + `","Name":"Dune","Type":"Movie","ProductionYear":2021,"RunTimeTicks":90000000000,"MediaSources":[{"Container":"matroska,webm","MediaStreams":[{"Type":"Video","Codec":"hevc"},{"Type":"Audio","Codec":"eac3"}]}]}`,
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /Users/AuthenticateByName", func(w http.ResponseWriter, r *http.Request) {
+		if a := r.Header.Get("Authorization"); !strings.HasPrefix(a, `MediaBrowser Client="Cosmos", Device="Cosmos", DeviceId="cosmos-`) {
+			http.Error(w, "bad header "+a, 400)
+			return
+		}
+		var in struct{ Username, Pw string }
+		json.NewDecoder(r.Body).Decode(&in)
+		if in.Username != "thomas" || in.Pw != "hunter2" {
+			http.Error(w, "no", 401)
+			return
+		}
+		io.WriteString(w, `{"AccessToken":"tok-123","User":{"Id":"u1","Name":"thomas"}}`)
+	})
+	authed := func(h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if !strings.Contains(r.Header.Get("Authorization"), `Token="tok-123"`) {
+				http.Error(w, "no", 401)
+				return
+			}
+			f.gotToken = "tok-123"
+			h(w, r)
+		}
+	}
+	mux.HandleFunc("GET /Users/u1/Items", authed(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if !strings.Contains(q.Get("IncludeItemTypes"), "Episode") || q.Get("Recursive") != "true" {
+			http.Error(w, "bad query", 400)
+			return
+		}
+		var out []string
+		term := strings.ToLower(q.Get("searchTerm"))
+		if q.Get("SortBy") == "Random" {
+			out = append(out, items[jfEpisode])
+		} else {
+			for _, id := range []string{jfMovie, jfEpisode, jfMkv} {
+				if strings.Contains(strings.ToLower(items[id]), `"name":"`+term) || (term != "" && strings.Contains(strings.ToLower(items[id]), term)) {
+					out = append(out, items[id])
+				}
+			}
+		}
+		fmt.Fprintf(w, `{"Items":[%s]}`, strings.Join(out, ","))
+	}))
+	mux.HandleFunc("GET /Users/u1/Items/{id}", authed(func(w http.ResponseWriter, r *http.Request) {
+		if it, ok := items[r.PathValue("id")]; ok {
+			io.WriteString(w, it)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	mux.HandleFunc("GET /Videos/{id}/{rest}", authed(func(w http.ResponseWriter, r *http.Request) {
+		f.lastRange, f.lastPath, f.lastQuery = r.Header.Get("Range"), r.URL.Path, r.URL.RawQuery
+		if f.lastRange != "" {
+			w.Header().Set("Content-Range", "bytes 0-3/100")
+			w.Header().Set("Accept-Ranges", "bytes")
+			w.Header().Set("Content-Type", "video/mp4")
+			w.WriteHeader(206)
+			io.WriteString(w, "abcd")
+			return
+		}
+		w.Header().Set("Content-Type", "video/mp4")
+		io.WriteString(w, "whole")
+	}))
+	mux.HandleFunc("GET /Items/{id}/Images/Primary", authed(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		io.WriteString(w, "jpeg")
+	}))
+	f.srv = httptest.NewServer(mux)
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func (r *rig) connectJellyfin(t *testing.T, f *fakeJellyfin) {
+	t.Helper()
+	if _, err := r.b.JellyfinConnect(context.Background(), f.srv.URL+"/", "thomas", "hunter2"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestJellyfinLoginKeepsTokenButNeverThePassword(t *testing.T) {
+	r := newRig(t)
+	f := newFakeJellyfin(t)
+	if _, err := r.b.JellyfinConnect(context.Background(), f.srv.URL, "thomas", "nope-pw"); err == nil || strings.Contains(err.Error(), "nope-pw") {
+		t.Fatalf("a bad password should be refused plainly, got %v", err)
+	}
+	if r.b.JellyfinView()["connected"] != false {
+		t.Fatal("a refused login must not connect")
+	}
+	view, err := r.b.JellyfinConnect(context.Background(), f.srv.URL+"/", "thomas", "hunter2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view["connected"] != true || view["user"] != "thomas" || view["url"] != f.srv.URL {
+		t.Fatalf("view: %v", view)
+	}
+	raw, _ := json.Marshal(view)
+	if strings.Contains(string(raw), "tok-123") || strings.Contains(string(raw), "hunter2") {
+		t.Fatalf("the view leaks a secret: %s", raw)
+	}
+	cfg := r.b.Cfg.Get()
+	if cfg.Jellyfin.Token != "tok-123" || cfg.Jellyfin.UserID != "u1" {
+		t.Fatalf("token and user id are kept: %+v", cfg.Jellyfin)
+	}
+	saved, _ := json.Marshal(cfg)
+	if strings.Contains(string(saved), "hunter2") {
+		t.Fatal("the password was stored")
+	}
+	if v := r.b.JellyfinDisconnect(); v["connected"] != false || r.b.Cfg.Get().Jellyfin.Token != "" {
+		t.Fatal("disconnect forgets the login")
+	}
+}
+
+func TestTVToolsRefuseWhenNotConnected(t *testing.T) {
+	r := newRig(t)
+	for _, tool := range []string{"tv.play", "tv.find", "tv.stop"} {
+		_, err := r.b.runTool(context.Background(), StepCall{Tool: tool, Query: "x"})
+		if err == nil || !strings.Contains(err.Error(), "Settings → Her TV") {
+			t.Errorf("%s: %v", tool, err)
+		}
+	}
+}
+
+func TestTVPlayFindStopAndHerRoom(t *testing.T) {
+	r := newRig(t)
+	f := newFakeJellyfin(t)
+	r.connectJellyfin(t, f)
+	ctx := context.Background()
+	sig, unsub := r.b.Bus.Subscribe()
+	defer unsub()
+
+	found, err := r.b.runTool(ctx, StepCall{Tool: "tv.find", Query: "blade"})
+	if err != nil || r.b.currentTV() != nil || !strings.Contains(fmt.Sprint(found), "Blade Runner") {
+		t.Fatalf("find lists without playing: %v %v", found, err)
+	}
+	res, err := r.b.runTool(ctx, StepCall{Tool: "tv.play", Query: "Blade Runner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := res.(map[string]any); m["playing"] != "Blade Runner" || m["started_by"] != "clarke" {
+		t.Fatalf("%v", m)
+	}
+	tv := r.b.currentTV()
+	if tv == nil || tv.ItemID != jfMovie || tv.DurationSec != 7140 || tv.Year != 1982 {
+		t.Fatalf("state: %+v", tv)
+	}
+	sawTV := false
+	for len(sig) > 0 {
+		if s := <-sig; s.Kind == "tv" {
+			sawTV = true
+		}
+	}
+	if !sawTV {
+		t.Error("playing is published as a tv signal")
+	}
+	v := r.b.HerRoom()
+	if v.TV == nil || v.Clarke.Activity != "watching" || (v.Clarke.At != "bed" && v.Clarke.At != "tv") {
+		t.Fatalf("she watches: %+v", v.Clarke)
+	}
+	if note := r.b.roomNote(); !strings.Contains(note, "You put Blade Runner (1982) on your TV") {
+		t.Errorf("note: %s", note)
+	}
+	// The app reports the end of some other item: ignored. Then of this.
+	r.b.TVEnded(jfMkv)
+	if r.b.currentTV() == nil {
+		t.Fatal("another item's end must not stop this one")
+	}
+	r.b.TVEnded(jfMovie)
+	if r.b.currentTV() != nil || r.b.HerRoom().Clarke.Activity == "watching" {
+		t.Fatal("the end puts the camera back")
+	}
+	// A vague ask picks at random, an episode names its show.
+	res, err = r.b.runTool(ctx, StepCall{Tool: "tv.play", Query: "put something on"})
+	if err != nil || r.b.currentTV().Series != "Severance S1E1" {
+		t.Fatalf("%v %+v", err, r.b.currentTV())
+	}
+	if res, _ = r.b.runTool(ctx, StepCall{Tool: "tv.stop"}); res.(map[string]any)["stopped"] != "Pilot" || r.b.currentTV() != nil {
+		t.Fatalf("stop: %v", res)
+	}
+	if _, err := r.b.runTool(ctx, StepCall{Tool: "tv.play", Query: "zzzz"}); err == nil {
+		t.Fatal("nothing matches: say so")
+	}
+}
+
+func TestThomasPuttingSomethingOnIsToldToHer(t *testing.T) {
+	r := newRig(t)
+	f := newFakeJellyfin(t)
+	r.connectJellyfin(t, f)
+	if _, err := r.b.TVPlay(context.Background(), jfMovie, "thomas"); err != nil {
+		t.Fatal(err)
+	}
+	if note := r.b.roomNote(); !strings.Contains(note, "Thomas put Blade Runner (1982) on your TV for you") {
+		t.Errorf("note: %s", note)
+	}
+	if r.b.currentTV().By != "thomas" {
+		t.Fatal("by")
+	}
+	if _, err := r.b.TVPlay(context.Background(), "../etc", "thomas"); err == nil {
+		t.Fatal("ids are checked")
+	}
+}
+
+func TestPlayingEndsWhenItWasNeverReportedFinished(t *testing.T) {
+	r := newRig(t)
+	f := newFakeJellyfin(t)
+	r.connectJellyfin(t, f)
+	r.b.TVPlay(context.Background(), jfMovie, "clarke")
+	r.now = r.now.Add(7140*time.Second + 11*time.Minute)
+	if r.b.currentTV() != nil {
+		t.Fatal("it should have run out")
+	}
+}
+
+func TestStreamDirectOrTranscodedAndRangePassesThrough(t *testing.T) {
+	r := newRig(t)
+	f := newFakeJellyfin(t)
+	r.connectJellyfin(t, f)
+	h := http.Header{"Range": {"bytes=0-3"}}
+	res, err := r.b.JellyfinStream(context.Background(), jfMovie, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 206 || string(body) != "abcd" || f.lastRange != "bytes=0-3" || f.lastPath != "/Videos/"+jfMovie+"/stream" || !strings.Contains(f.lastQuery, "static=true") {
+		t.Fatalf("direct: %d %s %q %s %s", res.StatusCode, body, f.lastRange, f.lastPath, f.lastQuery)
+	}
+	res, err = r.b.JellyfinStream(context.Background(), jfMkv, http.Header{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if f.lastPath != "/Videos/"+jfMkv+"/stream.mp4" || !strings.Contains(f.lastQuery, "VideoCodec=h264") || !strings.Contains(f.lastQuery, "AudioCodec=aac") {
+		t.Fatalf("transcode: %s %s", f.lastPath, f.lastQuery)
+	}
+	if _, err := r.b.JellyfinStream(context.Background(), "x/../y", h); err == nil {
+		t.Fatal("ids are checked")
+	}
+}
+
+func TestPlayOnHerOwnOnlyWhenAllowedAndQuiet(t *testing.T) {
+	r := newRig(t)
+	f := newFakeJellyfin(t)
+	r.connectJellyfin(t, f)
+	r.b.Rand = func(int) int { return 0 }
+	r.now = time.Date(2026, 11, 20, 15, 0, 0, 0, time.Local)
+	try := func() bool {
+		r.b.S.Set("tv_last_try", "")
+		r.b.tvOwnChoice(r.b.Cfg.Get(), r.now)
+		for i := 0; i < 100 && r.b.tv.auto.Load(); i++ {
+			time.Sleep(10 * time.Millisecond)
+		}
+		time.Sleep(50 * time.Millisecond)
+		return r.b.currentTV() != nil
+	}
+	if try() {
+		t.Fatal("off by default: only when asked")
+	}
+	c := r.b.Cfg.Get()
+	c.Jellyfin.PlayOnHerOwn = true
+	r.b.Cfg.Set(c)
+	r.b.S.AddEvent(store.Event{At: r.now.Add(-5 * time.Minute), Kind: "user_msg", Text: "hi"})
+	if try() {
+		t.Fatal("not while he has just talked to her")
+	}
+	r.now = r.now.Add(25 * time.Minute)
+	if !try() {
+		t.Fatal("awake, idle and he is quiet: she may")
+	}
+	if r.b.currentTV().By != "clarke" {
+		t.Fatal("by")
+	}
+}

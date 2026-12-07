@@ -84,6 +84,7 @@ func (b *Brain) Tick(ctx context.Context) {
 		return
 	}
 	b.deliverOne(ctx, cfg, now)
+	b.tvOwnChoice(cfg, now)
 }
 
 func (b *Brain) expireIntentions(now time.Time) {

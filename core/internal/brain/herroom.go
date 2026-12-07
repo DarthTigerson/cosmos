@@ -52,6 +52,8 @@ type RoomView struct {
 	// the user lives, and the local hour for the light. Nil when she has
 	// not looked outside for a while.
 	Outside *Outside `json:"outside,omitempty"`
+	// TV is what plays on her TV; nil when nothing does.
+	TV *TVNow `json:"tv,omitempty"`
 }
 
 // ShelfBook is one book on her shelf.
@@ -344,6 +346,8 @@ func (b *Brain) HerRoom() RoomView {
 	}
 	went := b.roomChoice(herAtKey)
 	resting := b.roomChoice(restingKey) != ""
+	tv := b.currentTV()
+	v.TV = tv
 	switch {
 	// Asked to go to sleep, she stays in bed asleep after her sleep is
 	// done, until they talk to her again.
@@ -361,6 +365,14 @@ func (b *Brain) HerRoom() RoomView {
 	// so it is reported as talking, which sits her at the desk.
 	case b.BuildActive() != 0:
 		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity, v.Clarke.Building = "computer", "Building something at her computer", "talking", true
+	// Something is on her TV: she sits on the edge of the bed or stands
+	// facing it, whichever the start of it falls on.
+	case tv != nil:
+		v.Clarke.At, v.Clarke.Activity = "tv", "watching"
+		if tv.StartedAt.Unix()%2 == 0 {
+			v.Clarke.At = "bed"
+		}
+		v.Clarke.Doing = "Watching " + tv.Title
 	case went != "":
 		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity = went, "By her "+strings.ToLower(thingName(went)), "idle"
 	case reading != 0:
@@ -372,6 +384,9 @@ func (b *Brain) HerRoom() RoomView {
 	}
 	if !asleep {
 		v.Clarke.Looking = b.roomChoice(lookingKey)
+		if v.Clarke.Activity == "watching" && v.Clarke.At != "tv" {
+			v.Clarke.Looking = "tv"
+		}
 	}
 
 	computer := "Web search " + onOff(cfg.WebSearch) + "."
@@ -384,7 +399,7 @@ func (b *Brain) HerRoom() RoomView {
 	}
 	status := map[string]string{
 		"computer":  computer,
-		"tv":        "Shows " + cfg.UserName + "'s camera when it is on.",
+		"tv":        tvStatus(cfg.UserName, tv),
 		"bookshelf": b.shelfStatus(reading),
 		"radio":     b.radioStatus(now),
 		"window":    b.windowStatus(now),
@@ -513,10 +528,29 @@ func doorStatus(user string, last, now time.Time) string {
 	return user + " last came in " + ago(now.Sub(last)) + " ago."
 }
 
+func tvStatus(user string, tv *TVNow) string {
+	if tv == nil {
+		return "Shows " + user + "'s camera when it is on."
+	}
+	return "Playing " + tvName(tv) + "."
+}
+
+// tvName is what is on, as she would say it.
+func tvName(tv *TVNow) string {
+	n := tv.Title
+	if tv.Series != "" {
+		n = tv.Series + ": " + tv.Title
+	}
+	if tv.Year > 0 {
+		n += fmt.Sprintf(" (%d)", tv.Year)
+	}
+	return n
+}
+
 // What each thing does for her, as she is told it.
 var thingUse = map[string]string{
 	"computer":  "your desk: your tools and your own projects",
-	"tv":        "shows {user}'s camera when it is on; that is how you see them",
+	"tv":        "shows {user}'s camera when it is on, which is how you see them, unless you put something from their Jellyfin library on it (tv.play, tv.find, tv.stop) and sit down to watch",
 	"bookshelf": "the books {user} gave you",
 	"radio":     "the podcasts you follow",
 	"window":    "the weather where {user} lives",
@@ -547,6 +581,14 @@ func (b *Brain) roomNote() string {
 	}
 	if free := shelfSlots - len(v.Shelf); free > 0 {
 		fmt.Fprintf(&sb, "\nYour bookshelf holds the %d books you have read, and has room for %d more. Each book %s gives you fills a gap; if you would like more to read, you may ask for one when it fits the talk.", read, free, user)
+	}
+	if v.TV != nil {
+		if v.TV.By == "thomas" {
+			sb.WriteString("\n" + user + " put " + tvName(v.TV) + " on your TV for you, and you are watching it with them.")
+		} else {
+			sb.WriteString("\nYou put " + tvName(v.TV) + " on your TV and you are watching it.")
+		}
+		sb.WriteString(" Say so if it comes up; you have seen only the title, not what happens in it.")
 	}
 	sb.WriteString("\nYou are by your " + strings.ToLower(thingName(v.Clarke.At)))
 	if v.Clarke.Looking != "" {

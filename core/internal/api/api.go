@@ -179,6 +179,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/config", s.auth(s.putConfig))
 	mux.HandleFunc("GET /api/models", s.auth(s.models))
 	mux.HandleFunc("POST /api/models/{tier}/{action}", s.auth(s.modelAction))
+	mux.HandleFunc("GET /api/jellyfin", s.auth(s.jellyfin))
+	mux.HandleFunc("PUT /api/jellyfin", s.auth(s.putJellyfin))
+	mux.HandleFunc("POST /api/jellyfin/connect", s.auth(s.jellyfinConnect))
+	mux.HandleFunc("POST /api/jellyfin/disconnect", s.auth(s.jellyfinDisconnect))
+	mux.HandleFunc("GET /api/jellyfin/search", s.auth(s.jellyfinSearch))
+	mux.HandleFunc("GET /api/jellyfin/image/{itemId}", s.auth(s.jellyfinImage))
+	mux.HandleFunc("GET /api/tv", s.auth(s.tvNow))
+	mux.HandleFunc("POST /api/tv/play", s.auth(s.tvPlay))
+	mux.HandleFunc("POST /api/tv/stop", s.auth(s.tvStop))
+	mux.HandleFunc("POST /api/tv/ended", s.auth(s.tvEnded))
+	mux.HandleFunc("GET /api/tv/stream/{itemId}", s.auth(s.tvStream))
 	mux.HandleFunc("GET /api/events", s.auth(s.events))
 	return cors(mux)
 }
@@ -188,7 +199,8 @@ func (s *Server) Handler() http.Handler {
 func cors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Range")
+		w.Header().Set("Access-Control-Expose-Headers", "Content-Range, Content-Length, Accept-Ranges")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
@@ -1445,7 +1457,11 @@ func (s *Server) deleteListItem(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getConfig(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, s.B.Cfg.Get())
+	// The Jellyfin login is the app's to set by its own routes, and its
+	// token is never sent out.
+	c := s.B.Cfg.Get()
+	c.Jellyfin = config.Jellyfin{}
+	writeJSON(w, 200, c)
 }
 
 func (s *Server) putConfig(w http.ResponseWriter, r *http.Request) {
@@ -1477,6 +1493,7 @@ func (s *Server) putConfig(w http.ResponseWriter, r *http.Request) {
 	// The Bridge's key is only changed from the Connect screen, so a
 	// settings page opened before it was renewed cannot bring the old one back.
 	c.BridgeKey = s.B.Cfg.Get().BridgeKey
+	c.Jellyfin = s.B.Cfg.Get().Jellyfin
 	if strings.TrimSpace(c.PracticeServer) == "" {
 		c.PracticeServer = "universe"
 	}
@@ -1485,6 +1502,7 @@ func (s *Server) putConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.ApplyBridgeListener()
+	c.Jellyfin = config.Jellyfin{}
 	writeJSON(w, 200, c)
 }
 

@@ -18,6 +18,9 @@ import { type Navigator, type Pt } from './paths'
 //   asleep      bed                    sleep, eyes closed, slow breath
 //   resting     bed, awake             lie-idle; lie-nod while he types or she
 //                                      replies; lie-talk while she speaks
+//   watching    bed edge, or at the   something plays on her TV (ROOM-22): sits on
+//               TV                    the edge of the bed facing it (at = bed) or
+//                                     stands in front of it (at = tv), no outings
 //   idle        standing near her      idle variants; every 30-90 s a small
 //               object                 outing (window, mirror, stretch, yawn,
 //                                      look around, a while at the desk), never
@@ -115,6 +118,7 @@ export class Behaviour {
   private goal(): { key: string; posture: Posture } {
     const a = this.activity()
     if (a === 'talking') return { key: 'chair', posture: 'chair' }
+    if (a === 'watching' && this.inp.at === 'bed') return { key: 'watchbed', posture: 'bedsit' }
     if (a === 'asleep' || a === 'resting') return { key: 'bed', posture: 'lie' }
     if (a === 'reading') return { key: this.shelfVisited ? 'bed' : 'shelf', posture: this.shelfVisited ? 'lie' : 'stand' }
     return { key: 'stand', posture: 'stand' }
@@ -182,6 +186,25 @@ export class Behaviour {
     ]
   }
 
+  // The way round to face the TV from where she sits on the bed.
+  private tvYaw(t: number) {
+    const tv = this.world.spot('tv').pos
+    const sit = this.world.bedNow(t).sit
+    return Math.atan2(tv.x - sit.x, tv.z - sit.z)
+  }
+
+  // Sits on the edge of the bed, turned to the TV.
+  private watchSteps(): Step[] {
+    const t = this.travelOf('sit-down', 0.4)
+    const bed = this.world.bed(t)
+    const sitNow = (): Root => ({ x: this.world.bedNow(t).sit.x, z: this.world.bedNow(t).sit.z, yaw: this.tvYaw(t) })
+    return [
+      { k: 'walk', to: bed.stand, yaw: bed.out, ry: 0 },
+      { k: 'trans', clip: 'sit-down', from: () => this.body.here, to: sitNow, swivel: [0.4, 1], ry: [0, this.sitYBed()], posture: 'bedsit' },
+      { k: 'loop', clip: 'sit-idle', ry: this.sitYBed(), yaw: this.tvYaw(t) },
+    ]
+  }
+
   private standSteps(): Step[] {
     const s = this.world.spot(this.inp.at)
     return [{ k: 'walk', to: s.pos, yaw: s.face, ry: 0 }, { k: 'loop', clip: this.lastIdle, secs: rand(8, 14), ry: 0, yaw: s.face }]
@@ -192,6 +215,7 @@ export class Behaviour {
     const i = this.inp
     const busy = i.typing || i.replying || !!i.building
     if (posture === 'chair') return this.speakingFor > 0 ? 'sit-talk' : busy ? 'typing' : 'sit-idle'
+    if (posture === 'bedsit') return 'sit-idle'
     if (posture === 'lie') {
       if (a === 'asleep') return 'sleep'
       if (a === 'reading') return 'lie-read'
@@ -246,6 +270,11 @@ export class Behaviour {
       const s = this.world.spot(this.inp.at)
       b.place(s.pos.x, s.pos.z, s.face, 'stand')
       b.run([{ k: 'loop', clip: this.lastIdle, secs: rand(8, 14), ry: 0, yaw: s.face }])
+    } else if (g.key === 'watchbed') {
+      const t = this.travelOf('sit-down', 0.4)
+      const sit = this.world.bedNow(t).sit
+      b.place(sit.x, sit.z, this.tvYaw(t), 'bedsit')
+      b.run([{ k: 'loop', clip: 'sit-idle', ry: this.sitYBed(), yaw: this.tvYaw(t) }])
     } else {
       const bed = this.world.bed(0.4)
       const first = this.restFor('lie')
@@ -260,7 +289,7 @@ export class Behaviour {
     const b = this.body
     if (this.goalKey === 'stand' && b.posture === 'stand' && !b.locked) b.run(this.standSteps())
     // On her way to the bed or the desk, which has moved: plan the way again.
-    else if ((this.goalKey === 'bed' || this.goalKey === 'chair') && b.posture === 'stand' && !b.locked) this.goalKey = ''
+    else if ((this.goalKey === 'bed' || this.goalKey === 'chair' || this.goalKey === 'watchbed') && b.posture === 'stand' && !b.locked) this.goalKey = ''
   }
 
   private replan(g: { key: string; posture: Posture }) {
@@ -280,6 +309,10 @@ export class Behaviour {
       steps = [...this.getUp(), ...this.lieSteps(this.restFor('lie'))]
       // The book is already in her hand when she sits on the bed.
       if (this.activity() === 'reading') steps.splice(steps.length - 1, 0, { k: 'call', fn: () => this.onBook(true) })
+      this.wavePending = false
+    } else if (g.key === 'watchbed') {
+      if (b.endPosture === 'bedsit') { this.rest = ''; return }
+      steps = [...this.getUp(), ...this.watchSteps()]
       this.wavePending = false
     } else if (g.key === 'shelf') {
       const s = this.world.spot('bookshelf')
@@ -367,6 +400,8 @@ export class Behaviour {
   private liveStanding(dt: number) {
     const b = this.body
     if (b.locked || this.onOuting) return
+    // Watching the TV she stays where she is.
+    if (this.activity() === 'watching') this.nextOuting = rand(30, 90)
     this.nextOuting -= dt
     // An idle chunk is on: let it run, until time for an outing.
     if (b.busy && this.nextOuting > 0) return

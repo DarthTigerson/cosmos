@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api, assetUrl, useLoad, useSignals } from '../api'
 import { RoomStage, type RoomId } from './roomStage'
@@ -7,6 +7,7 @@ import { herSpeaking, onHerSpeaking } from '../avatar/herVoice'
 import type { MonitorData } from './monitor'
 import { onRoomShared, roomShared, setRoomReady, setRoomSlot, setRoomStage } from './shared'
 import { SHELF_CAPACITY } from './shelf'
+import { TvCard } from './TvCard'
 import type { RoomView } from '../types'
 
 // Her room, shown in the chat's side rail so the user can keep talking to
@@ -32,7 +33,7 @@ export function HerRoom({ attending, typing = false, replying = false, screen, m
   const view = useLoad<RoomView>('/api/room')
   const stage = useRef<RoomStage | null>(null)
   useSignals((s) => {
-    if (s.kind === 'room') view.reload()
+    if (s.kind === 'room' || s.kind === 'tv') view.reload()
     // Her eyes: the core asks for a still of what she sees of an object.
     if (s.kind === 'room_look') {
       const d = s.data as { id?: number; object?: string }
@@ -83,6 +84,10 @@ export function HerRoom({ attending, typing = false, replying = false, screen, m
         return null
       }
     })
+    // The video on her TV ends: the core puts his camera back.
+    s.onTvEnded = (id) => {
+      api('/api/tv/ended', { method: 'POST', body: { item_id: id } }).catch((e) => console.warn(`Her room: could not report the end of the video: ${(e as Error).message}`))
+    }
     void s.load('./nova.vrm')
     return () => {
       off()
@@ -112,6 +117,25 @@ export function HerRoom({ attending, typing = false, replying = false, screen, m
     return onHerSpeaking((on) => stage.current?.setSpeaking(on))
   }, [])
   useEffect(() => stage.current?.setActivity(live?.clarke.activity), [live?.clarke.activity])
+  // Something from Jellyfin plays on her TV: the stream comes through the
+  // core, so the app never holds the Jellyfin key.
+  const tv = live?.tv
+  const tvId = tv?.item_id
+  const tvSound = tv?.sound
+  useEffect(() => {
+    let current = true
+    if (!tv) {
+      stage.current?.setTv(null, null)
+      return
+    }
+    void assetUrl(`/api/tv/stream/${tv.item_id}`).then((url) => current && stage.current?.setTv(tv, url))
+    return () => {
+      current = false
+    }
+    // Only a new item or the sound setting changes what the TV plays.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tvId, tvSound])
+  const tvProgress = useCallback(() => stage.current?.tvProgress() ?? null, [])
   useEffect(() => stage.current?.setBuilding(live?.clarke.building === true), [live?.clarke.building])
   useEffect(() => stage.current?.setShelf(live?.shelf ?? null), [live?.shelf])
   useEffect(() => stage.current?.setOutside(live?.outside ?? null), [live?.outside])
@@ -138,12 +162,18 @@ export function HerRoom({ attending, typing = false, replying = false, screen, m
       <div className="room-top">
         {live?.clarke.doing && <span className="room-doing">{live.clarke.doing}</span>}
       </div>
-      <aside className="room-card" aria-live="polite">
-        <span className="eyebrow">{item.ability}</span>
-        <b>{item.name}</b>
-        {status ? <p className="room-status">{status}</p> : <p className="sub">Live status unavailable</p>}
-        <p className="room-about">{item.about}</p>
-        {item.id === 'bookshelf' && live?.shelf && <ShelfList books={live.shelf} />}
+      <aside className={item.id === 'tv' ? 'room-card tv' : 'room-card'} aria-live="polite">
+        {item.id === 'tv' ? (
+          <TvCard now={tv} progress={tvProgress} />
+        ) : (
+          <>
+            <span className="eyebrow">{item.ability}</span>
+            <b>{item.name}</b>
+            {status ? <p className="room-status">{status}</p> : <p className="sub">Live status unavailable</p>}
+            <p className="room-about">{item.about}</p>
+            {item.id === 'bookshelf' && live?.shelf && <ShelfList books={live.shelf} />}
+          </>
+        )}
       </aside>
     </>
   )

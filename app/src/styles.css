@@ -586,7 +586,7 @@ code { font: 400 13px/1.4 var(--mono); background: var(--raised); border-radius:
   .set-scroll { overflow: visible; padding: 22px 0 120px; }
   .set-main { position: static; }
   .set-savebar { position: sticky; left: auto; right: auto; bottom: 18px; }
-  .set-grid, .set-choices, .set-two { grid-template-columns: minmax(0, 1fr); }
+  .set-grid, .set-choices, .set-two, .jf-grid { grid-template-columns: minmax(0, 1fr); }
   .set-day-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .set-conn { grid-template-columns: minmax(0, 1fr); gap: 10px; }
 }
@@ -601,6 +601,17 @@ legend { font: 600 16px/1.3 var(--display); padding: 0 8px; }
 .field label { font-size: 13px; color: var(--muted); }
 .field.check { flex-direction: row; align-items: center; gap: 10px; min-height: 44px; }
 .field.check label { font-size: 14px; color: var(--text); }
+
+/* her TV in settings */
+.jf-grid { grid-template-columns: 2fr 1fr 1fr; }
+.jf-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
+.jf-hint { font-size: 13px; color: var(--dim); }
+.jf-err { font-size: 13px; color: var(--danger); }
+.jf-linked { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; }
+.jf-who { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.jf-who b { font-weight: 500; }
+.jf-who span { font: 400 13px var(--mono); color: var(--dim); overflow-wrap: anywhere; }
+.jf-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ok, #7fcf9a); margin-right: 8px; vertical-align: 1px; }
 
 /* ---------- narrow windows ---------- */
 @media (max-width: 1000px) {
@@ -1208,6 +1219,23 @@ button.face-pic:disabled { cursor: default; }
 .room-card p { margin: 0; }
 .room-status { color: var(--text); font-size: 13px; line-height: 1.5; }
 .room-about { color: var(--muted); font-size: 12px; line-height: 1.5; }
+.room-card.tv { width: min(380px, calc(100% - 28px)); gap: 12px; max-height: calc(100% - 28px); overflow-y: auto; }
+.room-card.tv .secondary { min-height: 34px; padding: 0 12px; font-size: 13px; }
+.room-card.tv input { min-height: 40px; }
+.room-card a { color: var(--sys); }
+.tv-now { display: flex; flex-direction: column; gap: 10px; }
+.tv-playing { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 12px; align-items: center; }
+.tv-playing b, .tv-result b { display: block; font: 500 14px/1.35 var(--body); overflow-wrap: anywhere; }
+.tv-playing span, .tv-result span { display: block; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.tv-poster { width: 52px; aspect-ratio: 2 / 3; border-radius: 6px; background: linear-gradient(160deg, #2b4a66, #6b3f5e); overflow: hidden; }
+.tv-poster.small { width: 34px; }
+.tv-poster img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.tv-bar { height: 3px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.tv-bar i { display: block; height: 100%; background: var(--nova); }
+.tv-results { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; max-height: 240px; overflow-y: auto; }
+.tv-result { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 8px 10px; background: var(--panel); }
+.tv-result + .tv-result { border-top: 1px solid var(--line); }
+.tv-err { color: var(--danger); font-size: 13px; }
 .room-books { margin: 0; padding: 0; list-style: none; max-height: 120px; overflow-y: auto; font-size: 12px; line-height: 1.45; color: var(--text); }
 .room-books li { padding: 2px 0; }
 .room-books b { font: inherit; font-weight: 600; }

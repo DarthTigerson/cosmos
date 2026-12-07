@@ -15,7 +15,7 @@ import { SmartCamera, type ShotName, type Subject } from './camera'
 import { BookProp } from './book'
 import { ClipBank, type ClipName, SPECS } from './clips'
 import { Navigator, type Pt, type Rect } from './paths'
-import type { RoomActivity, ShelfBook } from '../types'
+import type { RoomActivity, ShelfBook, TVNow } from '../types'
 import { DEFAULT_PLACE, PLACES, type Place, frameOf, sideOf, spotOf } from './places'
 import { type Falling, type Outside, type SkyKind, coverOf, makeRain, makeSnow, paintSky, phaseAt } from './weather'
 
@@ -122,6 +122,14 @@ export class RoomStage {
   // The user's camera on her TV.
   private video: HTMLVideoElement | null = null
   private feedTex: THREE.VideoTexture | null = null
+  // Something from Jellyfin plays on the TV instead of his camera
+  // (ROOM-22): its own video element, picture and material.
+  private tvVideo: HTMLVideoElement | null = null
+  private tvTex: THREE.VideoTexture | null = null
+  private tvMat: THREE.MeshStandardMaterial | null = null
+  private tvId = ''
+  // Told when the video reaches its end (or cannot play), with its item id.
+  onTvEnded: (itemId: string) => void = () => {}
   // A build is on her monitor (monitor.ts), so his camera keeps to the TV.
   private building = false
   private down = { x: 0, y: 0 }
@@ -702,7 +710,7 @@ export class RoomStage {
   }
 
   private get looksAtTv() {
-    return this.inputs.attending && !!this.video
+    return this.inputs.attending && !!this.video && !this.tvTex
   }
 
   // ---------- the TV ----------
@@ -750,6 +758,86 @@ export class RoomStage {
     this.applyScreens()
   }
 
+  // Plays something on the TV, from the url of the core's stream (with the
+  // token), or puts his camera back when there is nothing. Sound follows the
+  // setting; the picture fills the screen.
+  setTv(now: TVNow | null, src: string | null) {
+    if (!now || !src) {
+      if (this.tvVideo) {
+        this.dropTv()
+        this.applyScreens()
+      }
+      return
+    }
+    if (this.tvVideo && this.tvId === now.item_id) {
+      this.tvVideo.muted = !now.sound
+      return
+    }
+    this.dropTv()
+    const id = now.item_id
+    const video = document.createElement('video')
+    video.crossOrigin = 'anonymous'
+    video.playsInline = true
+    video.autoplay = true
+    video.preload = 'auto'
+    video.volume = 0.6
+    video.muted = !now.sound
+    video.addEventListener('ended', () => this.onTvEnded(id))
+    video.addEventListener('error', () => {
+      console.warn(`Her room: the TV cannot play ${now.title}: ${video.error?.message || 'the stream failed'}`)
+      this.onTvEnded(id)
+    })
+    video.src = src
+    void video.play().catch((e) => {
+      // Sound may need a click first; play on, silent, rather than stall.
+      console.warn(`Her room: the TV could not start with sound: ${(e as Error).message}`)
+      video.muted = true
+      void video.play().catch(() => {})
+    })
+    const tex = new THREE.VideoTexture(video)
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping
+    const fit = () => {
+      const va = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : SCREEN_ASPECT
+      // Filled to the screen, the overflow cropped, as his camera is.
+      const rx = va > SCREEN_ASPECT ? SCREEN_ASPECT / va : 1
+      const ry = va > SCREEN_ASPECT ? 1 : va / SCREEN_ASPECT
+      tex.repeat.set(rx, ry)
+      tex.offset.set((1 - rx) / 2, (1 - ry) / 2)
+    }
+    fit()
+    video.addEventListener('loadedmetadata', fit)
+    const mat = this.built.feedMat.clone()
+    mat.emissiveMap = tex
+    mat.needsUpdate = true
+    this.tvVideo = video
+    this.tvTex = tex
+    this.tvMat = mat
+    this.tvId = id
+    this.applyScreens()
+  }
+
+  // How far the film has played, for the TV card; null when nothing plays.
+  tvProgress(): { t: number; d: number } | null {
+    const v = this.tvVideo
+    if (!v) return null
+    return { t: v.currentTime, d: Number.isFinite(v.duration) ? v.duration : 0 }
+  }
+
+  private dropTv() {
+    if (this.tvVideo) {
+      this.tvVideo.pause()
+      this.tvVideo.removeAttribute('src')
+      this.tvVideo.load()
+      this.tvVideo = null
+    }
+    this.tvTex?.dispose()
+    this.tvTex = null
+    this.tvMat?.dispose()
+    this.tvMat = null
+    this.tvId = ''
+  }
+
   // Thomas's camera always shows on the TV, and on her desk monitor too in
   // the desk shot (a video call); with no camera both keep their usual look.
   private applyScreens() {
@@ -758,8 +846,9 @@ export class RoomStage {
     // His camera is always on the TV; her monitor also shows it in the desk
     // shot, unless she is building.
     const tvFeed = on
-    b.tvGlass.material = tvFeed ? b.feedMat : b.tvGlassMat
-    this.tvBase = tvFeed ? 0.9 : 0
+    // Something playing takes the TV; his camera comes back when it stops.
+    b.tvGlass.material = this.tvMat ?? (tvFeed ? b.feedMat : b.tvGlassMat)
+    this.tvBase = tvFeed || this.tvMat ? 0.9 : 0
     b.deskScreen.material = on && this.deskShot && !this.building ? b.feedMat : this.deskScreenMat
   }
 
@@ -1014,6 +1103,7 @@ export class RoomStage {
     if (this.screenBase < 0) this.screenBase = (this.deskScreenMat as THREE.MeshStandardMaterial).emissiveIntensity
     ;(this.deskScreenMat as THREE.MeshStandardMaterial).emissiveIntensity = this.screenBase * lit
     b.feedMat.emissiveIntensity = this.feedBase * lit
+    if (this.tvMat) this.tvMat.emissiveIntensity = this.feedBase * lit
     // A little more exposure in the dark so the bed is not black.
     this.renderer.toneMappingExposure += 0.35 * (1 - lit) * (1 - day)
   }
@@ -1242,6 +1332,7 @@ export class RoomStage {
     el.removeEventListener('pointermove', this.onMove)
     this.controls.dispose()
     this.dropFeed()
+    this.dropTv()
     this.book?.dispose()
     this.body?.dispose()
     if (this.vrm) VRMUtils.deepDispose(this.vrm.scene)

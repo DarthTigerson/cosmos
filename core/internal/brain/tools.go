@@ -38,7 +38,7 @@ type StepCall struct {
 	Items []string        `json:"items,omitempty"`
 }
 
-var toolNames = []string{"weather.now", "memory.search", "people.find", "calendar.list", "calendar.find", "calendar.add", "calendar.remove", "web.search", "web.read", "lists.add", "lists.show", "lists.done", "lists.remove", "podcasts.heard", "podcasts.listen", "podcasts.find", "books.read", "self.check", "room.go", "room.look", "room.move", "room.rest", "sleep.now", "workshop.build"}
+var toolNames = []string{"weather.now", "memory.search", "people.find", "calendar.list", "calendar.find", "calendar.add", "calendar.remove", "web.search", "web.read", "lists.add", "lists.show", "lists.done", "lists.remove", "podcasts.heard", "podcasts.listen", "podcasts.find", "books.read", "self.check", "room.go", "room.look", "room.move", "room.rest", "tv.play", "tv.stop", "tv.find", "sleep.now", "workshop.build"}
 
 const toolHelp = `- weather.now: the weather now, today and tomorrow for a place, compared with her own log of recent days. Args: place (leave empty for the home location).
 - memory.search: look up what she remembers. Args: query.
@@ -57,6 +57,9 @@ const toolHelp = `- weather.now: the weather now, today and tomorrow for a place
 - room.go: walk over to something in her room. Args: name (computer, tv, bookshelf, radio, window, mirror, bed or door).
 - room.look: look at something in her room through her own eyes, and see it. Use it when they ask her to look at, or what she sees in, her room or something in it. Args: name (as for room.go).
 - room.rest: lie down on her bed for a while, awake, and keep talking from there. Use it when they ask her to lie down or rest without sleeping. No args.
+- tv.play: put something on her TV from the Jellyfin library of films and shows, and watch it. Use it when they ask her to put something on, play or watch a film, show or episode. Args: query (the title, or a few words of it; leave empty for "put something on" to pick any).
+- tv.stop: turn off what is playing on her TV, when they ask her to stop it or turn it off. No args.
+- tv.find: list what the library has that matches, without playing it, when they ask what there is to watch or whether something is there. Args: query.
 - sleep.now: go to bed and sleep now, when they ask her to go to sleep or say goodnight and tell her to sleep. After this reply she walks to bed, sleeps, and stays asleep until they talk to her again. No args.
 - workshop.build: build something for them (a web page, a small game, a tool) in a sealed universe, on her computer, in the background. It takes a while: she says she has started and will show it in this chat when it is done. Use it when they ask her to build, make or code something. Args: brief (what to build, in their words, with what they said about how it should look and work).
 - room.move: move a piece of furniture in her room to another place. It is her room: she may rearrange it when she wants or when asked. Args: name (computer, tv, bookshelf, radio, mirror or bed), place (back-left, back-middle, under-window, back-right, left-wall, by-door, front-middle, front-right or right-side).
@@ -221,6 +224,21 @@ func (b *Brain) runTool(ctx context.Context, c StepCall) (any, error) {
 		b.setRoomChoice(restingKey, "bed", 20*time.Minute)
 		b.setRoomChoice(herAtKey, "", 0)
 		return map[string]any{"lying_on": "bed", "awake": true}, nil
+
+	case "tv.play":
+		return b.TVPlayQuery(ctx, c.Query, "clarke")
+
+	case "tv.find":
+		return b.TVFind(ctx, c.Query)
+
+	case "tv.stop":
+		if !jfConnected(b.Cfg.Get().Jellyfin) {
+			return nil, errors.New(errNoJellyfin)
+		}
+		if n := b.TVStop(); n != nil {
+			return map[string]any{"stopped": n.Title}, nil
+		}
+		return map[string]any{"stopped": nil, "note": "Nothing was playing."}, nil
 
 	case "sleep.now":
 		b.goToSleep()
