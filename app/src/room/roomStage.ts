@@ -55,6 +55,8 @@ const SLIDE = 1.2
 
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t
+// Steps a value toward a target by at most `by`.
+const move = (v: number, to: number, by: number) => (v < to ? Math.min(to, v + by) : Math.max(to, v - by))
 
 export class RoomStage {
   private renderer: THREE.WebGLRenderer
@@ -130,6 +132,12 @@ export class RoomStage {
   private outside: Outside | null = null
   private outsideAt = 0
   private shown = { day: 0, warm: 0, cover: 0 }
+  // How much of the room's own light is on: fades to 0 while she sleeps (ROOM-21), 1 otherwise.
+  private lit = 1
+  private bedLit = 1
+  private screenBase = -1
+  private tvBase = 0
+  private feedBase = 0.9
   private skyKey = ''
   private fallKey = ''
   private falling: Falling | null = null
@@ -739,7 +747,7 @@ export class RoomStage {
     const b = this.built
     const on = !!this.video
     b.tvGlass.material = on && !this.seated ? b.feedMat : b.tvGlassMat
-    b.tvLight.intensity = on && !this.seated ? 0.9 : 0
+    this.tvBase = on && !this.seated ? 0.9 : 0
     b.deskScreen.material = on && this.deskShot ? b.feedMat : this.deskScreenMat
   }
 
@@ -975,6 +983,27 @@ export class RoomStage {
     L.bed.intensity = lerp(0.4, 3.2, lamp)
     L.desk.intensity = lerp(0.8, 6, lamp)
     for (const s of b.shades) s.emissiveIntensity = 0.1 + 0.5 * lamp
+
+    // While she sleeps the lamps, fairy lights and screens fade off over about
+    // three seconds, leaving the window's light; the bedside lamp is on while
+    // she reads and dim while she rests. They come back when she wakes.
+    const act = this.inputs.activity
+    const step = first ? 1 : dt / 3
+    this.lit = move(this.lit, act === 'asleep' ? 0 : 1, step)
+    this.bedLit = move(this.bedLit, act === 'asleep' ? 0 : act === 'resting' ? 0.4 : 1, step)
+    const lit = this.lit
+    L.floor.intensity *= lit
+    L.desk.intensity *= lit
+    L.monitor.intensity = 0.8 * lit
+    L.bed.intensity *= this.bedLit
+    b.tvLight.intensity = this.tvBase * lit
+    for (const s of b.shades) s.emissiveIntensity *= lit
+    b.glow.emissiveIntensity = (this.reduced ? 2 : 2 + Math.sin(this.t * 2) * 0.25) * lit
+    if (this.screenBase < 0) this.screenBase = (this.deskScreenMat as THREE.MeshStandardMaterial).emissiveIntensity
+    ;(this.deskScreenMat as THREE.MeshStandardMaterial).emissiveIntensity = this.screenBase * lit
+    b.feedMat.emissiveIntensity = this.feedBase * lit
+    // A little more exposure in the dark so the bed is not black.
+    this.renderer.toneMappingExposure += 0.35 * (1 - lit) * (1 - day)
   }
 
   // Rain or snow, in a small box just outside the glass.
@@ -1022,7 +1051,6 @@ export class RoomStage {
       b.curtains.forEach((c, i) => {
         c.rotation.x = Math.sin(t * 0.7 + i * 1.3) * (0.006 + wind * 0.05) + wind * 0.02
       })
-      b.glow.emissiveIntensity = 2 + Math.sin(t * 2) * 0.25
     }
 
     this.slide(dt)

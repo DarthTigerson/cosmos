@@ -24,6 +24,8 @@ import { SPECS, type ClipName } from './clips'
 //   walls     a grid of rays at the back and left walls: every one outside the
 //             window's opening hits a wall (or something in front of it)
 //   view      no opaque wall between the camera and her head
+//   lights    a few seconds after she is told to sleep every lamp, the fairy
+//             lights and screen glow are off; a few seconds after, back on
 //   bodies    few actions alive; none left running that she has let go
 //
 // Run it from the lab (the Self test button, or __lab.selfTest()), or
@@ -139,7 +141,7 @@ export async function runSelfTest(stage: RoomStage, drive: Drive, opts: Options 
   const stats: Record<string, number | string> = {
     minWeightSum: 9, maxWeightSum: 0, maxLive: 0, maxRootStep: 0, maxYawStep: 0, maxCamStep: 0, maxCamTurn: 0, cuts: 0,
     minLieAbove: 9, maxLieAbove: -9, minSitAbove: 9, maxSitAbove: -9, minLowestVsSurface: 9, maxLowestVsSurface: -9,
-    skyMargin: 0, minToeY: 9, maxToeY: -9, walkFrames: 0, plantedFootMean: 0, maxSpeedErr: 0, shotChanges: 0, minShotDwell: 99,
+    skyMargin: 0, minToeY: 9, maxToeY: -9, walkFrames: 0, plantedFootMean: 0, maxSpeedErr: 0, shotChanges: 0, minShotDwell: 99, lightsOffMax: 0, lightsOnMin: 9,
   }
 
   const body = S.body
@@ -246,6 +248,8 @@ export async function runSelfTest(stage: RoomStage, drive: Drive, opts: Options 
   const groupPrev: Record<string, { x: number; z: number; yaw: number } | undefined> = {}
   let lastSlide = -99
   let screenWatchFrames = 0
+  let lightsAsleep = false
+  let lightsSince = 0
   let cutUntil = -1
   let lastShot = ''
   let shotSince = 0
@@ -288,6 +292,22 @@ export async function runSelfTest(stage: RoomStage, drive: Drive, opts: Options 
           const m = h.object as THREE.Mesh
           if (m.visible && (m.material as THREE.Material).opacity > 0.5) flag('wall blocks the view', `${(m.material as THREE.Material).name || 'a wall'} at ${h.point.x.toFixed(2)},${h.point.z.toFixed(2)} (shot ${S.smart.shot})`)
         }
+      }
+    }
+    // The room's lights follow her sleep (ROOM-21): off a few seconds after
+    // she is told to sleep, back a few seconds after anything else.
+    {
+      const asleepNow = S.inputs.activity === 'asleep'
+      if (asleepNow !== lightsAsleep) { lightsAsleep = asleepNow; lightsSince = simT }
+      const L = S.built.lights
+      const bright = [L.floor.intensity, L.desk.intensity, L.monitor.intensity, S.built.glow.emissiveIntensity]
+      const settled = simT - lightsSince > 5
+      if (asleepNow && settled) {
+        stats.lightsOffMax = Math.max(stats.lightsOffMax as number, L.floor.intensity, L.desk.intensity, L.monitor.intensity, L.bed.intensity, S.built.tvLight.intensity, S.built.glow.emissiveIntensity)
+        if (Math.max(...bright, L.bed.intensity) > 0.03) flag('lights on while asleep', `floor ${bright[0].toFixed(2)} desk ${bright[1].toFixed(2)} monitor ${bright[2].toFixed(2)} glow ${bright[3].toFixed(2)} bed ${L.bed.intensity.toFixed(2)}`)
+      } else if (!asleepNow && settled) {
+        stats.lightsOnMin = Math.min(stats.lightsOnMin as number, L.floor.intensity, L.desk.intensity)
+        if (L.floor.intensity < 0.5 || L.desk.intensity < 0.7 || L.monitor.intensity < 0.7 || bright[3] < 1.5) flag('lights not restored', `floor ${bright[0].toFixed(2)} desk ${bright[1].toFixed(2)} monitor ${bright[2].toFixed(2)} glow ${bright[3].toFixed(2)}`)
       }
     }
     const where = `${beh.state} yaw ${body.yaw.toFixed(2)}`
@@ -463,7 +483,8 @@ export async function runSelfTest(stage: RoomStage, drive: Drive, opts: Options 
       const hd = head.getWorldPosition(v1).project(cam)
       const hp = hips.getWorldPosition(v2).project(cam)
       if (Math.abs(hd.x) > 0.6 || Math.abs(hd.y) > 0.6) flag('head out of the bed shot', `head at ${hd.x.toFixed(2)},${hd.y.toFixed(2)} of the frame (${clip})`)
-      if (hd.y < hp.y + 0.15 || hd.y < 0.15) flag('bed shot aimed at the hips', `hips ${hp.x.toFixed(2)},${hp.y.toFixed(2)} head ${hd.x.toFixed(2)},${hd.y.toFixed(2)}: the face should be in the upper part, above the hips`)
+      // Lying on her side, seen from the bed's side, head and hips sit at about the same height: the head must be in the upper part and not below the hips.
+      if (hd.y < hp.y - 0.1 || hd.y < 0.15) flag('bed shot aimed at the hips', `hips ${hp.x.toFixed(2)},${hp.y.toFixed(2)} head ${hd.x.toFixed(2)},${hd.y.toFixed(2)}: the face should be in the upper part, not below the hips`)
     }
 
     // Walking: the clip's speed against the ground speed, the planted foot.
