@@ -216,7 +216,7 @@ export class RoomStage {
     const aspect = box.width / box.height
     this.camera.aspect = aspect
     // Pull back on narrow rails so the whole room still fits.
-    this.camera.fov = this.view === 'laptop' ? (this.close ? 24 : 42) : aspect < 0.9 ? 62 : aspect < 1.3 ? 52 : 46
+    this.camera.fov = this.view === 'laptop' ? (this.close ? 34 : 58) : aspect < 0.9 ? 72 : aspect < 1.3 ? 62 : 56
     this.camera.updateProjectionMatrix()
   }
 
@@ -1019,8 +1019,10 @@ export class RoomStage {
     const px = body ? body.x : fig.position.x
     const pz = body ? body.z : fig.position.z
     const toTv = Math.atan2(tvPos.x - px, tvPos.z - pz)
-    // In her laptop's view, sitting at the desk, she looks into the camera.
-    const viewer = this.view === 'laptop' && body?.posture === 'chair' && !away
+    // Sitting at the desk, in her laptop's view or the room's desk shot
+    // (the user's face is on her monitor then), she looks into the camera,
+    // never off at the TV.
+    const viewer = (this.view === 'laptop' || this.shot() === 'desk') && body?.posture === 'chair' && !away
     const tv = (this.looksAtTv || (beh?.glanceTv ?? false)) && !away && !viewer
     const watch = tv || viewer
     const cam = this.camera.position
