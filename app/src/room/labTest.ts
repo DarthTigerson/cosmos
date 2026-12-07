@@ -128,6 +128,7 @@ export async function runSelfTest(stage: RoomStage, drive: Drive, opts: Options 
   }
 
   const issues: Record<string, Bucket> = {}
+  // Every clip is scaled to her by the same hip height (read at rest, whatever she was doing when the clip came in).
   const flag = (kind: string, msg: string) => {
     const b = (issues[kind] ??= { count: 0, samples: [] })
     b.count++
@@ -142,6 +143,11 @@ export async function runSelfTest(stage: RoomStage, drive: Drive, opts: Options 
   }
 
   const body = S.body
+  {
+    const scales = (Object.keys(SPECS) as ClipName[]).map((n) => [n, body.bank.get(n)?.scale as number] as const)
+    const ref = scales[0][1]
+    for (const [n, sc] of scales) if (Math.abs(sc - ref) > ref * 0.01) flag('clip scaled wrong', `${n} scale ${sc} against ${ref}`)
+  }
   const vrm = S.vrm
   const beh = S.behaviour
   const bed = S.built.groups.bed as THREE.Object3D
