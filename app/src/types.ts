@@ -670,7 +670,7 @@ export interface ShelfBook {
 export interface RoomView {
   // looking: the object she has turned to look at, or empty.
   // activity: what she is up to, which drives how she moves about the room.
-  clarke: { at: string; doing: string; looking: string; activity?: RoomActivity }
+  clarke: { at: string; doing: string; looking: string; activity?: RoomActivity; building?: boolean }
   // All her books in arrival order; the one she is reading is not on the shelf.
   shelf?: ShelfBook[]
   // What her window shows; missing when she has not looked outside lately.

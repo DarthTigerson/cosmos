@@ -1,5 +1,7 @@
 import type { RoomActivity, ShelfBook } from '../types'
 import { RoomStage, type RoomId } from './roomStage'
+import { tuning } from './body'
+import { advance, runSelfTest, type Options } from './labTest'
 
 // A test bench for her room that needs neither Electron nor the core (dev
 // only: room-lab.html is not part of the production build). It mounts the
@@ -77,13 +79,14 @@ const sky = () => stage.setOutside({ sky: 'clear', code: 0, temp_c: 18, wind_kph
 sky()
 
 // ---- state and switches ----
-const state = { activity: 'idle' as RoomActivity, attending: false, typing: false, replying: false, speaking: false, looking: null as RoomId | null }
+const state = { activity: 'idle' as RoomActivity, attending: false, typing: false, replying: false, speaking: false, building: false, looking: null as RoomId | null }
 const apply = () => {
   stage.setActivity(state.activity)
   stage.setAttending(state.attending || state.typing || state.replying)
   stage.setTyping(state.typing)
   stage.setReplying(state.replying)
   stage.setSpeaking(state.speaking)
+  stage.setBuilding(state.building)
   stage.setLooking(state.looking)
   paint()
 }
@@ -197,6 +200,7 @@ const rIn = row('Inputs')
 button(rIn, 'attending', () => { state.attending = !state.attending; apply() }, () => state.attending)
 button(rIn, 'typing', () => { state.typing = !state.typing; apply() }, () => state.typing)
 button(rIn, 'replying', () => { state.replying = !state.replying; apply() }, () => state.replying)
+button(rIn, 'building', () => { state.building = !state.building; apply() }, () => state.building)
 button(rIn, 'speaking', () => { state.speaking = !state.speaking; apply() }, () => state.speaking)
 const rLook = row('Looking at')
 button(rLook, 'nothing', () => { state.looking = null; apply() }, () => state.looking === null)
@@ -227,6 +231,12 @@ rTime.append(slider)
 for (const [label, h] of [['morning', 8], ['noon', 13], ['evening', 21], ['night', 2]] as [string, number][]) button(rTime, label, () => { hour = h; slider.value = String(h); sky() })
 const rCam = row('Camera')
 button(rCam, 'auto camera', () => stage.setAutoCamera(!stage.autoCamera()), () => stage.autoCamera())
+const rTest = row('Self test (simulated, a few minutes)')
+const testOut = document.createElement('div')
+testOut.style.cssText = 'font:11px/1.4 ui-monospace,monospace;white-space:pre-wrap;color:#b9c3e6'
+button(rTest, 'run self test', () => { void selfTest().then((r) => { testOut.textContent = `${r.pass ? 'PASS' : 'FAIL'} seed ${r.seed}, ${r.frames} frames\n${Object.entries(r.issues).map(([k, v]) => `${k} x${v.count}`).join('\n')}` }) })
+button(rTest, 'quick (x0.2)', () => { void selfTest({ scale: 0.2 }).then((r) => { testOut.textContent = `${r.pass ? 'PASS' : 'FAIL'} seed ${r.seed}, ${r.frames} frames\n${Object.entries(r.issues).map(([k, v]) => `${k} x${v.count}`).join('\n')}` }) })
+panel.append(testOut)
 const rRun = row('Script')
 button(rRun, 'run script', () => runScript(1), () => scriptOn)
 button(rRun, 'run script x3', () => runScript(3), () => false)
@@ -238,6 +248,20 @@ setInterval(() => {
   readout.textContent = `${s.fps} fps  avg ${s.avgMs} ms  worst ${s.worstMs} ms\nclip ${s.clip || '-'}\n${s.state}\npos ${s.position.x}, ${s.position.z}  y ${s.position.y}  yaw ${s.position.yaw}\nspeed ${s.speed} m/s  book ${s.book}\nshot ${s.shot}`
 }, 250)
 
+// The motion test (labTest.ts) drives the same switches as the panel.
+function selfTest(o: Options = {}) {
+  stopScript()
+  return runSelfTest(
+    stage,
+    {
+      set: (p) => { Object.assign(state, p); apply() },
+      move: (id, place) => { places[id] = place; sendPlaces() },
+      at: (id) => stage.setAt(id),
+    },
+    { ...o, onProgress: (m) => { testOut.textContent = m; console.log(`[selftest] ${m}`) } },
+  )
+}
+
 declare global {
   interface Window { __lab: unknown }
 }
@@ -248,6 +272,7 @@ window.__lab = {
   setTyping: (on: boolean) => { state.typing = on; apply() },
   setReplying: (on: boolean) => { state.replying = on; apply() },
   setSpeaking: (on: boolean) => { state.speaking = on; apply() },
+  setBuilding: (on: boolean) => { state.building = on; apply() },
   look: (id: RoomId | null) => { state.looking = id; apply() },
   at: (id: RoomId) => stage.setAt(id),
   movePlace: (id: string, place: string) => { places[id] = place; sendPlaces() },
@@ -256,6 +281,9 @@ window.__lab = {
   clearShelf: () => { books = null; stage.setShelf(null) },
   runScript,
   stopScript,
+  selfTest,
+  tuning,
+  advance: (secs: number) => advance(stage, secs),
   shot: () => stage.shot(),
   route: (x: number, z: number) => stage.routeTo(x, z),
   stage,

@@ -112,6 +112,7 @@ export function HerRoom({ attending, typing = false, replying = false, screen, m
     return onHerSpeaking((on) => stage.current?.setSpeaking(on))
   }, [])
   useEffect(() => stage.current?.setActivity(live?.clarke.activity), [live?.clarke.activity])
+  useEffect(() => stage.current?.setBuilding(live?.clarke.building === true), [live?.clarke.building])
   useEffect(() => stage.current?.setShelf(live?.shelf ?? null), [live?.shelf])
   useEffect(() => stage.current?.setOutside(live?.outside ?? null), [live?.outside])
   // Where the movable things stand, and what she has turned to look at.

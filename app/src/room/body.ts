@@ -27,7 +27,7 @@ export type Step =
   | { k: 'loop'; clip: ClipName; secs?: number; speed?: number; ry?: number; yaw?: number; fade?: number }
   | { k: 'once'; clip: ClipName; secs?: number; speed?: number; ry?: number; yaw?: number; fade?: number }
   | { k: 'walk'; to: Pt; yaw?: number; ry?: number }
-  | { k: 'trans'; clip: ClipName; from: Root; to: Root; reverse?: boolean; swivel?: [number, number]; ry: [number, number]; posture: Posture; fade?: number }
+  | { k: 'trans'; clip: ClipName; from: Root | (() => Root); to: Root | (() => Root); follow?: boolean; reverse?: boolean; swivel?: [number, number]; ry: [number, number]; posture: Posture; fade?: number }
   | { k: 'call'; fn: () => void }
 
 type Act = Exclude<Step, { k: 'call' }>
@@ -35,8 +35,9 @@ type Act = Exclude<Step, { k: 'call' }>
 export const FADE = 0.45
 const WALK_SPEED = 0.9
 const ACCEL = 1.6
-// Mixamo's walk, in centimetres a second of ground the feet cover.
-const WALK_NATIVE_CM = 95
+// Her walk clip, in centimetres a second of ground the feet cover: measured with the self test (labTest.ts), the planted foot slides least at 123.
+// (An object so the self test can try others.)
+export const tuning = { walkNativeCm: 123 }
 
 export const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
@@ -46,6 +47,12 @@ interface Live {
   loaded: Loaded
   // Her root height while this clip plays, from how far along it is.
   ry: (time: number) => number
+  // How much of her pose it is, 0..1, and how long it takes to fade in.
+  w: number
+  fade: number
+  // Where the clip was at the last frame, kept for the tail of a transition
+  // after the action is let go.
+  t: number
 }
 
 export class Body {
@@ -64,7 +71,13 @@ export class Body {
   private queue: Step[] = []
   private cur: Act | null = null
   private curLive: Live | null = null
-  private tail: { step: Extract<Step, { k: 'trans' }>; live: Live; until: number } | null = null
+  // The clip she is fading into (or is in): its weight rises to 1 and the
+  // others share what is left, so the weights always add up to 1.
+  private target: Live | null = null
+  private tail: { step: Extract<Step, { k: 'trans' }>; live: Live; until: number; from: Root } | null = null
+  // Where the transition on now began: a start given as a function is asked
+  // once, when the clip starts, the end each frame (a bed that slides takes her with it).
+  private transFrom: Root = { x: 0, z: 0, yaw: 0 }
   private rest: Extract<Step, { k: 'loop' }> | null = null
   private elapsed = 0
   private waited = 0
@@ -92,6 +105,17 @@ export class Body {
   // True while a transition clip is playing that must not be cut short.
   get locked() {
     return this.cur?.k === 'trans'
+  }
+
+  // Where she stands and faces this moment.
+  get here(): Root {
+    return { x: this.x, z: this.z, yaw: this.yaw }
+  }
+
+  // The posture she will be in when what she is doing now is done: a
+  // transition in progress cannot be cut short, so plans start from its end.
+  get endPosture(): Posture {
+    return this.cur?.k === 'trans' ? this.cur.posture : this.posture
   }
 
   get pos(): Pt {
@@ -135,7 +159,7 @@ export class Body {
     const prev = this.cur
     if (prev?.k === 'trans' && this.curLive) {
       this.posture = prev.posture
-      this.tail = { step: prev, live: this.curLive, until: this.clock + (prev.fade ?? FADE) + 0.05 }
+      this.tail = { step: prev, live: this.curLive, until: this.clock + (prev.fade ?? FADE) + 0.05, from: this.transFrom }
     }
     this.cur = null
     this.curLive = null
@@ -181,6 +205,7 @@ export class Body {
     if (step.k === 'trans') {
       const ld = this.bank.get(step.clip)
       if (!ld) return
+      this.transFrom = typeof step.from === 'function' ? step.from() : step.from
       const r = (time: number) => {
         const p = ld.progress(time)
         return step.ry[0] + (step.ry[1] - step.ry[0]) * p
@@ -203,7 +228,10 @@ export class Body {
     return false
   }
 
-  // Plays a clip with a crossfade from whatever is playing.
+  // Plays a clip with a crossfade from whatever is playing. The weights are
+  // her own (see blend): three's fades start from 0 whatever the action was
+  // at, which left gaps where the weights added up to less than 1 and showed
+  // the bare T-pose.
   private fadeTo(name: ClipName, o: { loop: boolean; fade: number; why: string; ry: (t: number) => number; reverse?: boolean; speed: number }): Live | null {
     const ld = this.bank.get(name)
     if (!ld) return null
@@ -212,28 +240,62 @@ export class Body {
       action = this.mixer.clipAction(ld.clip)
       this.actions.set(name, action)
     }
-    const fresh = !(action.isRunning() && action.getEffectiveWeight() > 0.02 && o.loop)
-    // Already playing at full strength: nothing to fade, only new settings.
-    const same = !fresh && action.getEffectiveWeight() > 0.98
-    for (const [other] of this.live) {
-      if (other !== action) other.fadeOut(o.fade)
+    let live = this.live.get(action)
+    // A loop already playing carries on where it is; anything else starts over.
+    const fresh = !(live && live.w > 0.02 && o.loop && action.isRunning())
+    if (!live) {
+      live = { action, loaded: ld, ry: o.ry, w: 0, fade: o.fade, t: 0 }
+      this.live.set(action, live)
     }
     if (fresh) action.reset()
     action.setLoop(o.loop ? THREE.LoopRepeat : THREE.LoopOnce, o.loop ? Infinity : 1)
     action.clampWhenFinished = !o.loop
     action.timeScale = (o.reverse ? -1 : 1) * o.speed
     if (o.reverse && fresh) action.time = ld.clip.duration
-    // A fade-out still scheduled from a moment ago would empty her pose:
-    // cancel it, or she drops to the bare T-pose.
-    if (same) action.stopFading().setEffectiveWeight(1).play()
-    else action.fadeIn(o.fade).play()
-    const live: Live = { action, loaded: ld, ry: o.ry }
-    this.live.set(action, live)
+    action.play()
+    live.loaded = ld
+    live.ry = o.ry
+    live.fade = o.fade
+    this.target = live
     if (this.clip !== name) {
       this.clip = name
       this.onChange(name, o.why)
     }
     return live
+  }
+
+  // Her weights: the clip she is going to rises to 1 over its fade and the
+  // others share the rest by what they had, so the sum is always 1.
+  private blend(dt: number) {
+    const t = this.target
+    if (!t) return
+    let others = 0
+    for (const l of this.live.values()) if (l !== t) others += l.w
+    t.w = Math.max(Math.min(1, t.w + dt / Math.max(t.fade, 0.02)), 1 - others)
+    const room = Math.max(0, 1 - t.w)
+    for (const [a, l] of this.live) {
+      if (l === t) continue
+      l.w = others > 1e-6 ? l.w * Math.min(1, room / others) : 0
+      if (l.w < 0.002) {
+        // Let go: stopped, so it costs nothing, and started over when wanted.
+        l.t = a.time
+        a.stop()
+        this.live.delete(a)
+      }
+    }
+    for (const [a, l] of this.live) a.setEffectiveWeight(l.w)
+  }
+
+  // Whatever clip that is in and fits where she is, held until her own comes.
+  private standIn() {
+    const by: Record<Posture, ClipName[]> = {
+      stand: ['idle-female', 'happy-idle', 'idle', 'thinking'],
+      chair: ['sit-idle', 'typing', 'sit-talk'],
+      bedsit: ['sit-idle', 'lie-idle'],
+      lie: ['lie-idle', 'sleep', 'lie-read', 'lie-talk'],
+    }
+    const name = [...by[this.posture], 'idle-female' as ClipName, 'walk' as ClipName].find((n) => this.bank.has(n))
+    if (name) this.fadeTo(name, { loop: true, fade: 0.1, why: 'stand-in', ry: () => this.y, speed: 1 })
   }
 
   // ---- the frame ----
@@ -242,7 +304,9 @@ export class Body {
     this.clock += dt
     if (!this.cur) {
       this.startNext('idle')
-    } else if (!this.ready(this.cur) ) {
+    } else if (!this.ready(this.cur)) {
+      // Nothing is playing yet and her clip is not in: a stand-in, never the bare pose.
+      if (!this.target) this.standIn()
       // The clip is still loading: stay as she is, but never for long.
       this.waited += dt
       if (this.waited > 8) {
@@ -256,14 +320,8 @@ export class Body {
 
     const step = this.cur
     if (step && this.curLive) this.stepFrame(step, dt)
+    this.blend(dt)
     this.mixer.update(dt)
-    // A safety net: if every clip has faded out, hold the current one at
-    // full strength rather than show the T-pose.
-    if (this.curLive) {
-      let sum = 0
-      for (const [a] of this.live) if (a.isRunning() || a.clampWhenFinished) sum += a.getEffectiveWeight()
-      if (sum < 0.3) this.curLive.action.stopFading().setEffectiveWeight(1).play()
-    }
     this.settleRoot(step)
     this.apply()
   }
@@ -285,7 +343,7 @@ export class Body {
       const dur = live.loaded.clip.duration
       const fade = step.fade ?? FADE
       const t = live.action.time
-      this.rootFrom(step, live.loaded.progress(t))
+      this.rootFrom(step, this.transFrom, live.loaded.progress(t))
       if (step.reverse ? t <= fade : t >= dur - fade) this.advance('transition ended')
     } else if (step.k === 'walk') {
       this.walkFrame(step, dt)
@@ -294,7 +352,7 @@ export class Body {
     if (this.tail && step?.k !== 'trans' && step?.k !== 'walk') {
       const tl = this.tail
       if (this.clock > tl.until) this.tail = null
-      else this.rootFrom(tl.step, tl.live.loaded.progress(tl.live.action.time))
+      else this.rootFrom(tl.step, tl.from, tl.live.loaded.progress(this.live.get(tl.live.action) === tl.live ? tl.live.action.time : tl.live.t))
     } else if (this.tail && this.clock > this.tail.until) this.tail = null
   }
 
@@ -311,14 +369,17 @@ export class Body {
   }
 
   // Her root along a transition: from one pose to another by `p`, swivelling.
-  private rootFrom(step: Extract<Step, { k: 'trans' }>, p: number) {
+  private rootFrom(step: Extract<Step, { k: 'trans' }>, latched: Root, p: number) {
     const k = clamp(p, 0, 1)
-    this.x = step.from.x + (step.to.x - step.from.x) * k
-    this.z = step.from.z + (step.to.z - step.from.z) * k
+    // `follow`: the start is something that moves too (the bed she sits on).
+    const from = step.follow && typeof step.from === 'function' ? step.from() : latched
+    const to = typeof step.to === 'function' ? step.to() : step.to
+    this.x = from.x + (to.x - from.x) * k
+    this.z = from.z + (to.z - from.z) * k
     const [a, b] = step.swivel ?? [0, 0]
     const u = b > a ? clamp((k - a) / (b - a), 0, 1) : k >= 1 ? 1 : 0
     const e = u * u * (3 - 2 * u)
-    this.yaw = wrap(step.from.yaw + wrap(step.to.yaw - step.from.yaw) * e)
+    this.yaw = wrap(from.yaw + wrap(to.yaw - from.yaw) * e)
     this.yawV = 0
   }
 
@@ -327,14 +388,10 @@ export class Body {
     let sum = 0
     let wsum = 0
     for (const [action, l] of this.live) {
-      const w = action.getEffectiveWeight()
-      if (!action.isRunning() && w < 0.01 || !action.enabled) {
-        this.live.delete(action)
-        continue
-      }
-      if (w <= 0) continue
-      sum += w * l.ry(action.time)
-      wsum += w
+      l.t = action.time
+      if (l.w <= 0) continue
+      sum += l.w * l.ry(action.time)
+      wsum += l.w
     }
     if (wsum > 0) this.y = sum / wsum
     else if (step && step.k !== 'trans' && step.ry !== undefined) this.y = step.ry
@@ -374,7 +431,7 @@ export class Body {
     const len = this.cum[this.cum.length - 1]
     const remaining = len - this.s
     const walk = this.bank.get('walk')
-    const native = walk ? WALK_NATIVE_CM * walk.scale : 0.78
+    const native = walk ? tuning.walkNativeCm * walk.scale : 1.02
     const act = this.actions.get('walk')
     const arrived = remaining < 0.03 && this.v < 0.25
     // The heading she wants: along the path ahead, and at the end the one asked.

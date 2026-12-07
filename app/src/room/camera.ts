@@ -7,8 +7,9 @@ import * as THREE from 'three'
 //   ------   ---------------------------   -------------------------------------
 //   walk     she is walking                third person, 1.6 m behind, 1.5 m up,
 //                                          a little over her shoulder
-//   desk     she sits at the desk          in front of her, to one side, at eye
-//                                          level, her face over the monitor
+//   desk     she sits at the desk          over her shoulder, from behind and beside
+//                                          her, a little above her head, with the
+//                                          monitor she looks at in frame
 //   bed      she lies or sits on the bed   from the foot and side of the bed,
 //                                          her whole body in frame
 //   window   she stands at the window      over her shoulder, to see what she sees
@@ -34,6 +35,8 @@ export interface Subject {
   place: 'window' | 'mirror' | null
   // The side of the bed, from where her whole body shows.
   bedCam: { pos: THREE.Vector3; target: THREE.Vector3 }
+  // Her desk monitor's middle, in the world: what she looks at while she works.
+  screen: THREE.Vector3
   // Her laptop's camera: on top of the desk monitor, looking at the chair.
   laptopCam: { pos: THREE.Vector3; target: THREE.Vector3 }
 }
@@ -43,6 +46,9 @@ const MAX = new THREE.Vector3(5.7, 2.25, 4.3)
 const GIVE_BACK = 20
 const CUT_DIST = 2
 const FADE_MS = 150
+// The nearest, across the floor, the gliding camera comes to what it looks at.
+const MIN_AWAY = 0.95
+const v1 = new THREE.Vector3()
 const IDLE_SIDES = [0, 0.9, -0.9, 1.8, -1.8, Math.PI]
 
 // A critically damped spring step: no overshoot, settles in about 4 / omega s.
@@ -76,6 +82,13 @@ export class SmartCamera {
   private cand: ShotName = 'idle'
   private candFor = 0
   private idleSide = 0
+  // Her heading as the camera sees it: eased, so a quick turn on the spot
+  // swings the view round her instead of whipping it.
+  private yawS = 0
+  // The idle shot's side as an angle, eased toward the chosen one so a change
+  // of side swings round her instead of cutting across.
+  private sideS = 0
+  private lastT = 0
   private ray = new THREE.Raycaster()
   private occAt = -1
   private occ: { pos: THREE.Vector3; key: string } = { pos: new THREE.Vector3(), key: '' }
@@ -132,7 +145,10 @@ export class SmartCamera {
       return
     }
     this.choose(s, dt)
-    const want = this.compute(s)
+    this.lastT = this.t - dt
+    if (!this.started || this.snapNext) this.yawS = s.yaw
+    else this.yawS += Math.atan2(Math.sin(s.yaw - this.yawS), Math.cos(s.yaw - this.yawS)) * (1 - Math.exp(-3 * dt))
+    const want = this.compute({ ...s, yaw: this.yawS })
     if (!this.started) {
       this.snap(want)
       this.started = true
@@ -148,6 +164,20 @@ export class SmartCamera {
     } else {
       spring(this.pos, this.vPos, want.pos, 3.4, dt)
       spring(this.tgt, this.vTgt, want.target, 5, dt)
+    }
+    // Gliding from one side of her to the other must go round, not through
+    // her head: the view would spin in a frame as the camera passes.
+    const off = v1.copy(this.pos).sub(this.tgt)
+    off.y = 0
+    const d = off.length()
+    if (d < MIN_AWAY && this.shot !== 'laptop') {
+      if (d < 1e-3) off.set(Math.sin(s.yaw), 0, Math.cos(s.yaw))
+      const y = this.pos.y
+      this.pos.copy(this.tgt).addScaledVector(off.normalize(), MIN_AWAY)
+      this.pos.y = y
+      // Never through a wall.
+      this.pos.x = Math.min(MAX.x, Math.max(MIN.x, this.pos.x))
+      this.pos.z = Math.min(MAX.z, Math.max(MIN.z, this.pos.z))
     }
     camera.position.copy(this.pos)
     camera.lookAt(this.tgt)
@@ -198,7 +228,7 @@ export class SmartCamera {
       this.candFor = 0
     }
     // A change must hold for a moment so a step or a turn does not flicker it.
-    if (want !== this.shot && (this.candFor > 0.35 || !this.started)) {
+    if (want !== this.shot && (this.candFor > 0.6 || !this.started)) {
       const was = this.shot
       this.shot = want
       this.occAt = -1
@@ -236,8 +266,12 @@ export class SmartCamera {
         pos.y = 1.5 + (head.y - 1.4) * 0.3
         break
       case 'desk':
-        pos.copy(head).addScaledVector(fwd, 1.1).addScaledVector(right, -0.42)
-        pos.y = head.y + 0.02
+        // Third person, from behind and beside her, a little above her head:
+        // her head and shoulder and the monitor she looks at in the picture.
+        // `fwd` is her eased heading, so the view follows where she looks.
+        pos.copy(head).addScaledVector(fwd, -0.95).addScaledVector(right, 0.42)
+        pos.y = head.y + 0.28
+        target.lerp(s.screen, 0.7)
         ignore = this.chair
         break
       case 'bed':
@@ -267,7 +301,10 @@ export class SmartCamera {
           const i = IDLE_SIDES.findIndex((_, k) => ok(IDLE_SIDES[k]))
           if (i >= 0) this.idleSide = i
         }
-        pos = at(IDLE_SIDES[this.idleSide])
+        const dt = Math.min(0.1, this.t - this.lastT)
+        const to = IDLE_SIDES[this.idleSide]
+        this.sideS += Math.atan2(Math.sin(to - this.sideS), Math.cos(to - this.sideS)) * (1 - Math.exp(-2 * dt))
+        pos = at(this.sideS)
       }
     }
     // The webcam is where it is: nothing is checked or pushed.

@@ -33,6 +33,10 @@ export interface ClipSpec {
   y?: 'first' | 'last'
   // The hips' horizontal travel is root motion (see above).
   motion?: boolean
+  // Hips' height above the surface in cm, where the pose is not flat on the
+  // back (measured by the room self test: the lowest part of her against
+  // the bed's surface, labTest.ts); LIE_CM when not given.
+  cm?: number
 }
 
 export const SPECS = {
@@ -59,10 +63,10 @@ export const SPECS = {
   'type-to-sit': { file: 'type-to-sit', loop: false },
   'sit-talk': { file: 'sit-talk', loop: true },
   'lie-down': { file: 'lie-down', loop: false, motion: true, y: 'last' },
-  'lie-idle': { file: 'lie-idle', loop: true, y: 'first' },
+  'lie-idle': { file: 'lie-idle', loop: true, y: 'first', cm: 6 },
   'lie-nod': { file: 'lie-nod', loop: false, y: 'first' },
-  'lie-talk': { file: 'lie-talk', loop: true, y: 'first' },
-  'lie-read': { file: 'lie-read', loop: true, y: 'first' },
+  'lie-talk': { file: 'lie-talk', loop: true, y: 'first', cm: 15.5 },
+  'lie-read': { file: 'lie-read', loop: true, y: 'first', cm: 6.5 },
   sleep: { file: 'sleep', loop: true, y: 'first' },
 } satisfies Record<string, ClipSpec>
 
@@ -118,7 +122,7 @@ function build(clip: THREE.AnimationClip, spec: ClipSpec): Loaded {
     }
     // Height: kept, or shifted so the lying frame has the hips at LIE_CM.
     const ref = spec.y === 'last' ? (n - 1) * 3 + 1 : 1
-    const shift = spec.y ? LIE_CM * scale - v[ref] : 0
+    const shift = spec.y ? (spec.cm ?? LIE_CM) * scale - v[ref] : 0
     for (let i = 0; i < n; i++) {
       v[i * 3] = 0
       v[i * 3 + 1] += shift

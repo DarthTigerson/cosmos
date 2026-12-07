@@ -140,7 +140,7 @@ export class RoomStage {
   onReady: () => void = () => {}
 
   constructor(private host: HTMLElement, items: RoomLabel[]) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'low-power' })
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'low-power', stencil: true })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
@@ -436,7 +436,15 @@ export class RoomStage {
   // The user is typing; she is writing a reply; her voice is playing.
   setTyping(on: boolean) { this.inputs.typing = on; this.behaviour?.set({ typing: on }) }
   setReplying(on: boolean) { this.inputs.replying = on; this.behaviour?.set({ replying: on }) }
-  setSpeaking(on: boolean) { this.inputs.speaking = on; this.behaviour?.set({ speaking: on }) }
+  setSpeaking(on: boolean) {
+    if (on && !this.inputs.speaking) this.glanceUntil = this.t + 1.8
+    this.inputs.speaking = on
+    this.behaviour?.set({ speaking: on })
+  }
+  // A workshop build under way: she is at the desk working, as if typing.
+  setBuilding(on: boolean) { this.inputs.building = on; this.behaviour?.set({ building: on }) }
+  // The time until which she looks at the TV (at him) before going back to her monitor.
+  private glanceUntil = 0
 
   // Her books, as the core lists them, and where their covers come from (a
   // URL an <img> can load without a taint: the lab and the room give blob
@@ -555,8 +563,12 @@ export class RoomStage {
     return { seat, yaw: Math.atan2(F.x, F.z), stand: spotOf(sd), out: Math.atan2(sd.x, sd.z) }
   }
 
+  // The side of the bed she goes in by, held while she is on it: if the bed
+  // is moved to a place that faces the other way, she stays where she sits.
+  private bedSideHeld = 1
+
   private bedPose(travel: number, live: boolean) {
-    const side = this.side('bed')
+    const side = live ? this.bedSideHeld : this.side('bed')
     const L = (x: number, z: number) => this.toWorld('bed', new THREE.Vector3(x, 0, z), live).p
     const p = this.toWorld('bed', new THREE.Vector3(0, 0, 0), live)
     const dir = (v: THREE.Vector3) => v.applyQuaternion(p.q)
@@ -599,6 +611,8 @@ export class RoomStage {
       seatNow: () => this.chairPose(0.4, true).seat,
       lieNow: () => this.bedPose(0.4, true).lie,
       bed: (t) => this.bedPose(t, false),
+      bedNow: (t) => this.bedPose(t, true),
+      chairNow: (t) => this.chairPose(t, true),
       spot: (id) => {
         const s = this.spot(id)
         return { pos: { x: s.pos.x, z: s.pos.z }, face: s.face }
@@ -669,6 +683,7 @@ export class RoomStage {
   // Thomas is talking to her: she turns to the TV to look at him, if his
   // camera is on it.
   setAttending(on: boolean) {
+    if (on && !this.inputs.attending) this.glanceUntil = this.t + 1.8
     this.inputs.attending = on
     this.behaviour?.set({ attending: on })
   }
@@ -766,21 +781,27 @@ export class RoomStage {
     const side = this.side('bed')
     const screen = this.built.deskScreen
     screen.updateWorldMatrix(true, false)
+    const screenAt = screen.localToWorld(new THREE.Vector3(0, 0, 0))
     const laptopCam = {
       pos: screen.localToWorld(new THREE.Vector3(0, 0.2, 0.06)),
       target: head.clone().sub(new THREE.Vector3(0, 0.06, 0)),
     }
     return {
       head,
+      screen: screenAt,
       laptopCam,
       yaw: body ? body.yaw : this.yaw,
       speed: body?.speed ?? 0,
       posture,
       place,
+      // From the side of the bed toward the room, by the pillow end, above the
+      // mattress; aimed at her head (a little lower, so her face is in the
+      // upper part of the picture), never at the middle of the bed.
       bedCam: {
-        pos: new THREE.Vector3(side * 1.9, 1.7, 2.7).applyMatrix4(bed.matrixWorld),
-        target: new THREE.Vector3(0, 0.55, 1.0).applyMatrix4(bed.matrixWorld),
+        pos: new THREE.Vector3(side * 1.55, 1.3, 1.0).applyMatrix4(bed.matrixWorld),
+        target: head.clone().add(new THREE.Vector3(0, -0.2, 0)),
       },
+
     }
   }
 
@@ -1009,6 +1030,7 @@ export class RoomStage {
     const body = this.body
     const beh = this.behaviour
     const standing = !body || body.posture === 'stand'
+    if (standing && !body?.locked) this.bedSideHeld = this.side('bed')
     // At her object she faces it; told to look at another, or glancing at one
     // for a still, she turns to that instead. Looking at Thomas on the TV her
     // body turns part of the way and her head all of it. Sitting or lying
@@ -1019,11 +1041,15 @@ export class RoomStage {
     const px = body ? body.x : fig.position.x
     const pz = body ? body.z : fig.position.z
     const toTv = Math.atan2(tvPos.x - px, tvPos.z - pz)
-    // Sitting at the desk, in her laptop's view or the room's desk shot
-    // (the user's face is on her monitor then), she looks into the camera,
-    // never off at the TV.
-    const viewer = (this.view === 'laptop' || this.shot() === 'desk') && body?.posture === 'chair' && !away
-    const tv = (this.looksAtTv || (beh?.glanceTv ?? false)) && !away && !viewer
+    // Sitting at the desk in her laptop's view she looks into the camera. In
+    // the room she looks at her monitor while she works (typing, replying,
+    // building) and at the TV, where he is, only for a moment when he sends a
+    // message or she starts to speak.
+    const seated = body?.posture === 'chair'
+    const viewer = this.view === 'laptop' && seated && !away
+    const working = this.inputs.typing || this.inputs.replying || this.inputs.building
+    const glancing = this.t < this.glanceUntil
+    const tv = !away && !viewer && (seated ? glancing || ((beh?.glanceTv ?? false) && !working) : this.looksAtTv || (beh?.glanceTv ?? false))
     const watch = tv || viewer
     const cam = this.camera.position
     const aim = this.liveLook(focus, this.aimAt)
@@ -1086,6 +1112,27 @@ export class RoomStage {
     this.labels.render(this.scene, this.camera)
   }
 
+  // A wall the camera is outside of (so it would stand between the camera and
+  // her) fades away, the others stay solid. Gone, it does not cast a shadow.
+  private fadeWalls(dt: number) {
+    const c = this.camera.position
+    for (const w of this.built.walls) {
+      const out = ((w.axis === 'x' ? c.x : c.z) - w.at) * w.inner < 0.02
+      w.show += ((out ? 0 : 1) - w.show) * (1 - Math.exp(-14 * dt))
+      if (Math.abs(w.show - (out ? 0 : 1)) < 0.01) w.show = out ? 0 : 1
+      const solid = w.show > 0.99
+      for (const m of w.mats) {
+        m.opacity = w.show
+        m.transparent = !solid
+        m.depthWrite = solid
+      }
+      for (const m of w.meshes) {
+        m.visible = w.show > 0.02
+        m.castShadow = w.show > 0.5
+      }
+    }
+  }
+
   private updateCamera(dt: number) {
     const seated = this.body?.posture === 'chair'
     // Your camera takes the monitor only while she is at the desk and the
@@ -1098,6 +1145,7 @@ export class RoomStage {
     }
     this.monitor.update(dt)
     this.smart.update(dt, this.subject(), this.camera, this.controls.target)
+    this.fadeWalls(dt)
     if (!this.smart.driving) {
       this.controls.update()
       this.smart.clampManual(this.camera)

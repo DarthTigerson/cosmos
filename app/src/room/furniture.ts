@@ -19,7 +19,21 @@ export const ROOM_H = 2.5
 export const DESK_DROP = 0.14
 export const WINDOW = { x0: 3.15, x1: 4.55, y0: 0.95, y1: 2.05 }
 
+// A wall of the room: it fades out when the camera is on its outer side, so
+// it never stands between the camera and her. `at` is where its inner face is
+// along `axis`, `inner` which way the room lies from it.
+export interface Wall {
+  axis: 'x' | 'z'
+  at: number
+  inner: 1 | -1
+  meshes: THREE.Mesh[]
+  mats: THREE.Material[]
+  // 1 solid, 0 gone.
+  show: number
+}
+
 export interface Built {
+  walls: Wall[]
   groups: Record<string, THREE.Group>
   // Things the weather and the TV need to reach.
   skyTex: THREE.CanvasTexture
@@ -152,17 +166,46 @@ export function buildRoom(scene: THREE.Scene): Built {
   floor.receiveShadow = true
   scene.add(floor)
   box(W, 0.12, D, mat.walnut, W / 2, -0.061, D / 2, scene, false)
-  // The back wall has a real hole for the window: four panels around it.
-  box(win.x0, H, 0.1, mat.wall, win.x0 / 2, H / 2, -0.05)
-  box(W - win.x1, H, 0.1, mat.wall, (win.x1 + W) / 2, H / 2, -0.05)
-  box(win.x1 - win.x0, win.y0, 0.1, mat.wall, (win.x0 + win.x1) / 2, win.y0 / 2, -0.05)
-  box(win.x1 - win.x0, H - win.y1, 0.1, mat.wall, (win.x0 + win.x1) / 2, (win.y1 + H) / 2, -0.05)
-  box(0.1, H, D + 0.1, mat.wall2, -0.05, H / 2, D / 2 - 0.05)
-  // Skirting boards and a picture rail.
-  box(W, 0.1, 0.02, mat.trim, W / 2, 0.05, 0.01)
-  box(0.02, 0.1, D, mat.trim, 0.01, 0.05, D / 2)
-  box(W, 0.03, 0.025, mat.trim, W / 2, 2.15, 0.012)
-  box(0.025, 0.03, D, mat.trim, 0.012, 2.15, D / 2)
+  // The four walls, each with its own materials so it can fade alone. The
+  // back wall has a real hole for the window: four panels around it.
+  const walls: Wall[] = []
+  const makeWall = (axis: 'x' | 'z', at: number, inner: 1 | -1, base: THREE.Material) => {
+    const wall: Wall = { axis, at, inner, meshes: [], mats: [], show: 1 }
+    const solid = base.clone()
+    const trim = mat.trim.clone()
+    wall.mats.push(solid, trim)
+    walls.push(wall)
+    return {
+      wall,
+      panel: (w: number, h: number, d: number, x: number, y: number, z: number) => wall.meshes.push(box(w, h, d, solid, x, y, z)),
+      trim: (w: number, h: number, d: number, x: number, y: number, z: number) => wall.meshes.push(box(w, h, d, trim, x, y, z)),
+    }
+  }
+  const back = makeWall('z', 0, 1, mat.wall)
+  back.panel(win.x0, H, 0.1, win.x0 / 2, H / 2, -0.05)
+  back.panel(W - win.x1, H, 0.1, (win.x1 + W) / 2, H / 2, -0.05)
+  back.panel(win.x1 - win.x0, win.y0, 0.1, (win.x0 + win.x1) / 2, win.y0 / 2, -0.05)
+  back.panel(win.x1 - win.x0, H - win.y1, 0.1, (win.x0 + win.x1) / 2, (win.y1 + H) / 2, -0.05)
+  const left = makeWall('x', 0, 1, mat.wall2)
+  left.panel(0.1, H, D + 0.1, -0.05, H / 2, D / 2 - 0.05)
+  // The front and the right wall: they fade whenever the camera leaves the room.
+  const front = makeWall('z', D, -1, mat.wall2)
+  front.panel(W + 0.1, H, 0.1, W / 2 + 0.05, H / 2, D + 0.05)
+  const right = makeWall('x', W, -1, mat.wall)
+  right.panel(0.1, H, D, W + 0.05, H / 2, D / 2)
+  // Skirting boards, a picture rail and a cornice along the top of each.
+  back.trim(W, 0.1, 0.02, W / 2, 0.05, 0.01)
+  left.trim(0.02, 0.1, D, 0.01, 0.05, D / 2)
+  back.trim(W, 0.03, 0.025, W / 2, 2.15, 0.012)
+  left.trim(0.025, 0.03, D, 0.012, 2.15, D / 2)
+  front.trim(W, 0.1, 0.02, W / 2, 0.05, D - 0.01)
+  right.trim(0.02, 0.1, D, W - 0.01, 0.05, D / 2)
+  front.trim(W, 0.03, 0.025, W / 2, 2.15, D - 0.012)
+  right.trim(0.025, 0.03, D, W - 0.012, 2.15, D / 2)
+  back.trim(W, 0.07, 0.07, W / 2, H - 0.035, 0.035)
+  left.trim(0.07, 0.07, D, 0.035, H - 0.035, D / 2)
+  front.trim(W, 0.07, 0.07, W / 2, H - 0.035, D - 0.035)
+  right.trim(0.07, 0.07, D, W - 0.035, H - 0.035, D / 2)
   // Rug in the middle of the room.
   const rug = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 1.9), mat.rug)
   rug.rotation.x = -Math.PI / 2
@@ -176,17 +219,55 @@ export function buildRoom(scene: THREE.Scene): Built {
   {
     const g = object('window', (win.x0 + win.x1) / 2, 0)
     const w = win.x1 - win.x0, h = win.y1 - win.y0, cy = (win.y0 + win.y1) / 2
-    // The sky is set well back so rain and snow can fall between it and the glass.
-    const sky = new THREE.Mesh(new THREE.PlaneGeometry(w + 1.2, h + 0.9), mat.sky)
+    // The sky is set well back so rain and snow can fall between it and the
+    // glass. It is far larger than the opening (the texture is clamped at its
+    // edges, so only the middle shows the picture) so no view through the
+    // window, however oblique, ever sees past its edge.
+    const SKY_W = 40, SKY_H = 16
+    const skyGeo = new THREE.PlaneGeometry(SKY_W, SKY_H)
+    const uv = skyGeo.attributes.uv as THREE.BufferAttribute
+    const pos = skyGeo.attributes.position as THREE.BufferAttribute
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, (pos.getX(i) + (w + 1.2) / 2) / (w + 1.2), (pos.getY(i) + (h + 0.9) / 2) / (h + 0.9))
+    const sky = new THREE.Mesh(skyGeo, mat.sky)
     sky.position.set(0, cy, -0.7)
+    sky.name = 'sky'
+    // Only the part that was always there can be clicked, not the whole backdrop.
+    const base = THREE.Mesh.prototype.raycast
+    sky.raycast = function (rc, hits) {
+      const n = hits.length
+      base.call(this, rc, hits)
+      for (let i = hits.length - 1; i >= n; i--) {
+        const l = this.worldToLocal(hits[i].point.clone())
+        if (Math.abs(l.x) > (w + 1.2) / 2 || Math.abs(l.y) > (h + 0.9) / 2) hits.splice(i, 1)
+      }
+    }
+    // The backdrop shows only through the opening: a mask in the hole writes
+    // the stencil (and nothing else), the sky and the flash draw only where
+    // it did. Seen from outside the room it is therefore never there.
+    const mask = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp }))
+    mask.position.set(0, cy, -0.05)
+    mask.renderOrder = 1
+    mask.raycast = () => {}
+    g.add(mask)
+    for (const m of [mat.sky, flash]) {
+      m.stencilWrite = true
+      m.stencilRef = 1
+      m.stencilFunc = THREE.EqualStencilFunc
+      m.stencilFail = m.stencilZFail = m.stencilZPass = THREE.KeepStencilOp
+    }
+    sky.renderOrder = 2
     g.add(sky)
-    const lightning = new THREE.Mesh(new THREE.PlaneGeometry(w + 1.2, h + 0.9), flash)
+    const lightning = new THREE.Mesh(new THREE.PlaneGeometry(SKY_W, SKY_H), flash)
     lightning.position.set(0, cy, -0.69)
+    lightning.raycast = () => {}
+    lightning.renderOrder = 3
     g.add(lightning)
-    box(w + 0.12, 0.06, 0.16, mat.trim, 0, win.y0 - 0.03, 0.02, g)
-    box(w + 0.12, 0.06, 0.12, mat.trim, 0, win.y1 + 0.03, 0, g)
-    box(0.06, h + 0.12, 0.12, mat.trim, -w / 2 - 0.03, cy, 0, g)
-    box(0.06, h + 0.12, 0.12, mat.trim, w / 2 + 0.03, cy, 0, g)
+    // The frame pieces sit 2 mm into the opening, so their faces never lie in
+    // the same plane as the wall's reveal (that flickered as dark stripes).
+    box(w + 0.12, 0.064, 0.16, mat.trim, 0, win.y0 - 0.028, 0.02, g)
+    box(w + 0.12, 0.064, 0.12, mat.trim, 0, win.y1 + 0.028, 0, g)
+    box(0.064, h + 0.12, 0.12, mat.trim, -w / 2 - 0.028, cy, 0, g)
+    box(0.064, h + 0.12, 0.12, mat.trim, w / 2 + 0.028, cy, 0, g)
     box(0.035, h, 0.05, mat.trim, 0, cy, -0.02, g)
     box(w, 0.035, 0.05, mat.trim, 0, cy + 0.12, -0.02, g)
     box(w + 0.3, 0.04, 0.24, mat.trim, 0, win.y0 - 0.06, 0.1, g) // sill
@@ -392,6 +473,7 @@ export function buildRoom(scene: THREE.Scene): Built {
     bedLamp.castShadow = true
     bedLamp.shadow.mapSize.set(1024, 1024)
     bedLamp.shadow.bias = -0.004
+    bedLamp.shadow.normalBias = 0.02
     n.add(bedLamp)
     // A string of fairy lights across the corner above the bed.
     bulbs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.018, 8, 6), mat.glow, 30)
@@ -458,16 +540,18 @@ export function buildRoom(scene: THREE.Scene): Built {
   sun.castShadow = true
   sun.shadow.mapSize.set(2048, 2048)
   sun.shadow.bias = -0.0008
+  sun.shadow.normalBias = 0.03
   Object.assign(sun.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 0.5, far: 14 })
   const floorLamp = new THREE.PointLight(0xffb870, 3.4, 6, 1.5)
   floorLamp.position.set(0.32, 1.55, 0.34)
   floorLamp.castShadow = true
   floorLamp.shadow.mapSize.set(1024, 1024)
   floorLamp.shadow.bias = -0.004
+  floorLamp.shadow.normalBias = 0.02
   scene.add(floorLamp)
 
   return {
-    groups, deskScreen, skyTex, skyMat: mat.sky, flash, curtains, glow: mat.glow, feedMat,
+    walls, groups, deskScreen, skyTex, skyMat: mat.sky, flash, curtains, glow: mat.glow, feedMat,
     tvGlassMat: mat.tvGlass, tvGlass, tvLight, shades,
     lights: { floor: floorLamp, bed: bedLamp, desk: deskLamp, monitor: monitorLight, sun, hemi },
     textures, reflector, bulbs,
