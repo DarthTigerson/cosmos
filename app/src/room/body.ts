@@ -223,7 +223,9 @@ export class Body {
     action.clampWhenFinished = !o.loop
     action.timeScale = (o.reverse ? -1 : 1) * o.speed
     if (o.reverse && fresh) action.time = ld.clip.duration
-    if (same) action.play()
+    // A fade-out still scheduled from a moment ago would empty her pose:
+    // cancel it, or she drops to the bare T-pose.
+    if (same) action.stopFading().setEffectiveWeight(1).play()
     else action.fadeIn(o.fade).play()
     const live: Live = { action, loaded: ld, ry: o.ry }
     this.live.set(action, live)
@@ -255,6 +257,13 @@ export class Body {
     const step = this.cur
     if (step && this.curLive) this.stepFrame(step, dt)
     this.mixer.update(dt)
+    // A safety net: if every clip has faded out, hold the current one at
+    // full strength rather than show the T-pose.
+    if (this.curLive) {
+      let sum = 0
+      for (const [a] of this.live) if (a.isRunning() || a.clampWhenFinished) sum += a.getEffectiveWeight()
+      if (sum < 0.3) this.curLive.action.stopFading().setEffectiveWeight(1).play()
+    }
     this.settleRoot(step)
     this.apply()
   }
