@@ -413,12 +413,16 @@ type outcome struct {
 	text   string
 	exit   *int
 	images []mcp.Image
+	// lost says the universe itself is gone (the server restarted).
+	lost bool
 }
 
 // act does one tool call in the universe and says what came of it.
 func (p *practiceRunner) act(ctx context.Context, a practiceAction) outcome {
 	u := p.b.Univ
-	fail := func(err error) outcome { return outcome{text: "error: " + err.Error()} }
+	fail := func(err error) outcome {
+		return outcome{text: "error: " + err.Error(), lost: errors.Is(err, ErrNoUniverse)}
+	}
 	switch a.Tool {
 	case "list_files":
 		out, err := u.ListFiles(ctx, p.name, a.Path)

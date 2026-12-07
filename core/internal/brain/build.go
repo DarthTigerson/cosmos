@@ -289,6 +289,16 @@ func (b *Brain) runBuild(ctx context.Context, run Build) {
 	}
 	// The files so far, whatever happened: they are what there is to show.
 	files := b.buildFiles(context.WithoutCancel(ctx), run.Universe)
+	if status == "done" {
+		// Saying it is finished is only honest if there is something made.
+		cur, _ := b.BuildByID(run.ID)
+		switch {
+		case len(files) == 0:
+			status, msg = "failed", "nothing was built: the universe has no files in it"
+		case buildEndedInErrors(cur.Steps):
+			status, msg = "failed", fmt.Sprintf("the last %d steps all went wrong, so it is not working", buildErrorRun)
+		}
+	}
 	done := b.updateBuild(run.ID, func(x *Build) {
 		x.Status, x.Error, x.Files, x.FinishedAt = status, msg, files, b.Now()
 	})
@@ -300,13 +310,19 @@ func (b *Brain) runBuild(ctx context.Context, run Build) {
 func (b *Brain) buildWork(ctx context.Context, pr *practiceRunner, run Build) error {
 	u := b.Univ
 	var steps []store.PracticeStep
+	restarted := false
 	if len(run.Steps) > 0 {
 		// Taken up again: its universe and its steps so far are kept,
-		// unless the universe went away meanwhile.
+		// unless the universe went away meanwhile (the server that held it
+		// restarted with the core).
 		if _, err := u.ListFiles(ctx, run.Universe, "."); err == nil {
 			steps = append(steps, run.Steps...)
 		} else {
-			b.updateBuild(run.ID, func(x *Build) { x.Steps, x.StepCount = nil, 0 })
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			restarted = true
+			b.updateBuild(run.ID, func(x *Build) { x.Steps, x.StepCount, x.Pictures = nil, 0, []int64{} })
 		}
 	}
 	if len(steps) == 0 {
@@ -316,7 +332,12 @@ func (b *Brain) buildWork(ctx context.Context, pr *practiceRunner, run Build) er
 			}
 			return fmt.Errorf("the universe could not be set up: %w", err)
 		}
+		if restarted {
+			b.recordBuildStep(run.ID, &steps, store.PracticeStep{Phase: "build", N: 1, Tool: "restart", Decision: -1,
+				Result: "The app restarted and the universe I was building in was gone, so the build started again from nothing. No files exist yet."})
+		}
 	}
+	lostBefore := false
 	cfg := pr.cfg
 	system := fmt.Sprintf(`You are %s, building something for %s in a universe: a sealed box with an empty /workspace. It has no network, so nothing can be installed or downloaded, and a page may not load anything from the internet (no CDN, no web fonts, no remote images): everything it needs is in its own files. It has Python 3, Node 22, Go, git, make and jq. Paths are relative to /workspace. Reply only with the JSON asked for.`,
 		cfg.CompanionName, cfg.UserName)
@@ -326,7 +347,7 @@ func (b *Brain) buildWork(ctx context.Context, pr *practiceRunner, run Build) er
 		prompt := fmt.Sprintf(`What %s asked for:
 %s
 
-How to work. First make a short plan in your thought and write the files: for a web page use plain index.html, style.css and script.js, so it works when opened from a folder. Make it good-looking: a clear layout, a considered colour palette, readable type, spacing, small transitions; and make it work. Serve it with "nohup python3 -m http.server 8000 > /tmp/serve.log 2>&1 &" followed by "sleep 1", then use screenshot on http://localhost:8000 and look at what it really looks like. Test logic you can run with node or python. When something looks or works wrong, fix it and look again. write_file writes a whole file (append: true adds to the end of one, for long files in parts). A command that runs long becomes a job: wait for it with job. When it is done and you have looked at it, finish with a short plain summary of what you made and how to use it, and anything that does not work yet.
+How to work. First make a short plan in your thought and write the files: for a web page use plain index.html, style.css and script.js, so it works when opened from a folder. Make it good-looking: a clear layout, a considered colour palette, readable type, spacing, small transitions; and make it work. Serve it with "nohup python3 -m http.server 8000 > /tmp/serve.log 2>&1 &" followed by "sleep 1", then use screenshot on http://localhost:8000 and look at what it really looks like. Test logic you can run with node or python. When something looks or works wrong, fix it and look again. Write files with write_file, never with echo, printf or a heredoc in exec: shell quoting breaks on quotes and newlines. Use exec for short plain commands only. If screenshot answers with an error, say in your thought that you cannot look at the page, do not keep retrying it, and judge the page by its code and by testing it. write_file writes a whole file (append: true adds to the end of one, for long files in parts). A command that runs long becomes a job: wait for it with job. When it is done and you have looked at it, finish with a short plain summary of what you made and how to use it, and anything that does not work yet.
 
 You may take at most %d steps; this is step %d.
 
@@ -362,6 +383,21 @@ Choose the next action.`, cfg.UserName, run.Brief, buildMaxSteps, n, practiceHis
 			return ctx.Err()
 		}
 		step.Result, step.Exit = res.text, res.exit
+		if res.lost {
+			// The universe went away under her: make a new empty one once.
+			if lostBefore {
+				return errors.New("the universe was lost twice while building, so I stopped")
+			}
+			lostBefore = true
+			if err := u.Create(ctx, run.Universe, "", ""); err != nil {
+				return fmt.Errorf("the universe was lost and could not be made again: %w", err)
+			}
+			step.Result = "The universe was lost (the server that held it restarted) and every file in it is gone. It is now a new, empty universe: write all the files again from the start, and start any server again."
+			code := 1
+			step.Exit = &code
+			b.recordBuildStep(run.ID, &steps, step)
+			continue
+		}
 		if len(res.images) > 0 {
 			var ids []int64
 			var uris []string
@@ -404,6 +440,31 @@ Choose the next action.`, cfg.UserName, run.Brief, buildMaxSteps, n, practiceHis
 	}
 	b.updateBuild(run.ID, func(x *Build) { x.Summary = strings.TrimSpace(out.Summary) })
 	return nil
+}
+
+// buildErrorRun is how many steps in a row going wrong means the build
+// failed, even if she then said it was finished.
+const buildErrorRun = 5
+
+// buildEndedInErrors says whether the last steps before the end all went
+// wrong: an error, or a command that exited with a failure.
+func buildEndedInErrors(steps []store.PracticeStep) bool {
+	var work []store.PracticeStep
+	for _, s := range steps {
+		if s.Tool != "finish" && s.Tool != "restart" {
+			work = append(work, s)
+		}
+	}
+	if len(work) < buildErrorRun {
+		return false
+	}
+	for _, s := range work[len(work)-buildErrorRun:] {
+		bad := strings.HasPrefix(s.Result, "error") || (s.Exit != nil && *s.Exit != 0)
+		if !bad {
+			return false
+		}
+	}
+	return true
 }
 
 // recordBuildStep adds a step to the build, and tells the app.

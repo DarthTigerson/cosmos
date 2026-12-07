@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('cosmos', {
   memory: () => ipcRenderer.invoke('cosmos:memory'),
   memoryBreakdown: () => ipcRenderer.invoke('cosmos:memory-breakdown'),
   battery: () => ipcRenderer.invoke('cosmos:battery'),
+  renderPage: (req) => ipcRenderer.invoke('cosmos:render-page', req),
   copy: (text) => ipcRenderer.invoke('cosmos:copy', text),
   setZoom: (factor) => webFrame.setZoomFactor(factor),
   onTextSize: (handler) => {

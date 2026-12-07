@@ -95,6 +95,28 @@ func (s *Server) Handler() http.Handler {
 		}
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	}))
+	// The app draws pages she built: it fetches the files, then answers.
+	mux.HandleFunc("GET /api/pageshot/{id}", s.auth(func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		files, ok := s.B.PageShotFiles(id)
+		if !ok {
+			writeJSON(w, 404, map[string]string{"error": "no screenshot is waiting for that page"})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"files": files})
+	}))
+	mux.HandleFunc("POST /api/pageshot", s.auth(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			ID    int64  `json:"id"`
+			Image string `json:"image"`
+			Error string `json:"error"`
+		}
+		if json.NewDecoder(io.LimitReader(r.Body, 16<<20)).Decode(&in) != nil || !s.B.PageShotDone(in.ID, in.Image, in.Error) {
+			writeJSON(w, 400, map[string]string{"error": "no screenshot is waiting for that picture"})
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	}))
 	mux.HandleFunc("GET /api/sleep", s.auth(s.sleepView))
 	mux.HandleFunc("POST /api/sleep", s.auth(s.sleepNow))
 	mux.HandleFunc("POST /api/proposals/{id}", s.auth(s.decide))

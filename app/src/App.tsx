@@ -95,6 +95,19 @@ export function App() {
   }, [])
 
   useSignals((s) => {
+    // A page she built needs a picture: fetch its files, draw them in the
+    // sealed window the app keeps for that, and send the picture back.
+    if (s.kind === 'page_shot') {
+      const d = s.data as { id: number; page: string; width: number; height: number; full_page: boolean; wait_ms: number }
+      const answer = (body: { image?: string; error?: string }) =>
+        api('/api/pageshot', { method: 'POST', body: { id: d.id, ...body } }).catch((e) => console.warn(`Pictures of her pages: ${(e as Error).message}`))
+      if (!window.cosmos?.renderPage) return
+      api<{ files: { path: string; base64: string }[] }>(`/api/pageshot/${d.id}`)
+        .then((v) => window.cosmos!.renderPage!({ files: v.files, page: d.page, width: d.width, height: d.height, full_page: d.full_page, wait_ms: d.wait_ms }))
+        .then(answer)
+        .catch((e) => answer({ error: (e as Error).message }))
+      return
+    }
     if (s.kind === 'mood' || s.kind === 'state' || s.kind === 'proposals' || s.kind === 'sleep') reload()
     if (s.kind === 'sessions' || s.kind === 'state' || s.kind === 'sleep') sessions.reload()
   })

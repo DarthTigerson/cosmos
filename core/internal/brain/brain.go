@@ -72,6 +72,8 @@ type Brain struct {
 	room room
 	// eyes carries stills from her avatar's eyes in her room.
 	eyes roomEyes
+	// shots carries pictures of pages she built, drawn by the app.
+	shots pageShots
 
 	// Prepare starts the model server for a tier when it is not running
 	// and says which tier answers, as the model client's own does. The

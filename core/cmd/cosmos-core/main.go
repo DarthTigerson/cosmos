@@ -96,7 +96,12 @@ func main() {
 	b.BookDir = filepath.Join(*data, "books")
 	b.PracticeDir = filepath.Join(*data, "practice")
 	b.MCP = mcp.NewManager()
-	b.Univ = &brain.MCPUniverse{M: b.MCP, Server: func() string { return cfg.Get().PracticeServer }}
+	univ := &brain.MCPUniverse{M: b.MCP, Server: func() string { return cfg.Get().PracticeServer }}
+	// The vIDE server cannot take screenshots; the app draws the page.
+	univ.Render = func(ctx context.Context, name string, o brain.ShotOptions) (brain.Shot, error) {
+		return b.RenderPage(ctx, univ, name, o)
+	}
+	b.Univ = univ
 	// Her connections start beside everything else: a slow or broken
 	// server must not hold up waking.
 	go func() {

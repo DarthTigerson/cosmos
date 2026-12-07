@@ -3,6 +3,7 @@ package brain
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -32,6 +33,7 @@ type fakeUniverse struct {
 	destroyed []string
 	commands  []string
 	shots     []string
+	lost      bool // the universe is gone until Create makes it again
 	// Run answers commands that are not git's. Nil means exit code 0.
 	Run func(cmd string) ExecResult
 }
@@ -46,12 +48,17 @@ func (f *fakeUniverse) Create(_ context.Context, name, folder, commit string) er
 		return f.createErr
 	}
 	f.created = append(f.created, name)
+	f.lost = false
+	f.files = map[string]string{}
 	f.createdAt = append(f.createdAt, name+"|"+folder+"|"+commit)
 	return nil
 }
 func (f *fakeUniverse) ListFiles(_ context.Context, _, path string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.lost {
+		return "", ErrNoUniverse
+	}
 	names := []string{}
 	for n := range f.files {
 		names = append(names, n)
@@ -62,6 +69,9 @@ func (f *fakeUniverse) ListFiles(_ context.Context, _, path string) (string, err
 func (f *fakeUniverse) ReadFile(_ context.Context, _, path string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.lost {
+		return "", ErrNoUniverse
+	}
 	if c, ok := f.files[path]; ok {
 		return c, nil
 	}
@@ -70,6 +80,9 @@ func (f *fakeUniverse) ReadFile(_ context.Context, _, path string) (string, erro
 func (f *fakeUniverse) WriteFile(_ context.Context, _, path, content string, appendTo bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.lost {
+		return ErrNoUniverse
+	}
 	if appendTo {
 		content = f.files[path] + content
 	}
@@ -79,6 +92,10 @@ func (f *fakeUniverse) WriteFile(_ context.Context, _, path, content string, app
 func (f *fakeUniverse) Exec(_ context.Context, _, cmd string) (ExecResult, error) {
 	f.mu.Lock()
 	f.commands = append(f.commands, cmd)
+	if f.lost {
+		f.mu.Unlock()
+		return ExecResult{}, ErrNoUniverse
+	}
 	run := f.Run
 	var changed []string
 	for n := range f.files {
@@ -1167,5 +1184,28 @@ func TestScreenshotCheckIsLeftToAPerson(t *testing.T) {
 		if c == "screenshot" {
 			t.Error("screenshot was run as a command")
 		}
+	}
+}
+
+func TestUniverseMissingIsARealError(t *testing.T) {
+	srv := universeServer(t, nil, func(map[string]any) string {
+		return `No universe named "build-2". Use universe_list to see what exists, or universe_create to make one.`
+	})
+	u := connect(t, srv)
+	_, err := u.Exec(context.Background(), "build-2", "ls")
+	if !errors.Is(err, ErrNoUniverse) {
+		t.Fatalf("err = %v, want ErrNoUniverse", err)
+	}
+	// There is no screenshot tool on this server and no way to draw one.
+	if _, err := u.Screenshot(context.Background(), "build-2", ShotOptions{URL: "http://localhost:8000"}); err == nil || !strings.Contains(err.Error(), "not available") {
+		t.Errorf("screenshot err = %v", err)
+	}
+	called := false
+	u.Render = func(context.Context, string, ShotOptions) (Shot, error) {
+		called = true
+		return Shot{Text: "drawn"}, nil
+	}
+	if sh, err := u.Screenshot(context.Background(), "build-2", ShotOptions{URL: "http://localhost:8000"}); err != nil || !called || sh.Text != "drawn" {
+		t.Errorf("render path: %+v %v", sh, err)
 	}
 }

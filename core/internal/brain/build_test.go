@@ -268,3 +268,158 @@ func TestBuildToolIsKnownToTheRouter(t *testing.T) {
 		t.Error("workshop.build is missing from the schema or the help")
 	}
 }
+
+// scripted plays the model's steps in order, running a hook before a step.
+func (r *buildRig) scripted(before func(n int), script []string) {
+	var mu sync.Mutex
+	n := 0
+	r.fake.Handlers["build"] = func(llm.Request) (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if n >= len(script) {
+			return "", fmt.Errorf("ran out of script at call %d", n+1)
+		}
+		n++
+		if before != nil {
+			before(n)
+		}
+		return script[n-1], nil
+	}
+}
+
+func (r *buildRig) lose() {
+	r.u.mu.Lock()
+	r.u.lost = true
+	r.u.mu.Unlock()
+}
+
+func TestBuildRecreatesALostUniverseOnce(t *testing.T) {
+	r := newBuildRig(t, nil)
+	r.scripted(func(n int) {
+		if n == 2 {
+			r.lose()
+		}
+	}, []string{buildHappy, buildHappy, buildHappy, `{"thought":"done","action":{"tool":"finish","summary":"A page."}}`})
+	if _, err := r.b.BuildStart(context.Background(), "a page"); err != nil {
+		t.Fatal(err)
+	}
+	r.wait(t)
+	x := r.b.Builds()[0]
+	if x.Status != "done" || len(r.u.created) != 2 {
+		t.Fatalf("build = %+v created %v", x, r.u.created)
+	}
+	if !strings.Contains(x.Steps[1].Result, "every file in it is gone") {
+		t.Errorf("step 2 = %q", x.Steps[1].Result)
+	}
+	if r.u.files["index.html"] == "" {
+		t.Error("the files were not written again")
+	}
+}
+
+func TestBuildFailsPlainlyWhenTheUniverseIsLostTwice(t *testing.T) {
+	r := newBuildRig(t, nil)
+	r.scripted(func(n int) {
+		if n == 2 || n == 4 {
+			r.lose()
+		}
+	}, []string{buildHappy, buildHappy, buildHappy, buildHappy, buildHappy})
+	if _, err := r.b.BuildStart(context.Background(), "a page"); err != nil {
+		t.Fatal(err)
+	}
+	r.wait(t)
+	x := r.b.Builds()[0]
+	if x.Status != "failed" || !strings.Contains(x.Error, "lost twice") {
+		t.Fatalf("build = %+v", x)
+	}
+}
+
+func TestBuildResumeWhenTheUniverseIsGoneStartsFresh(t *testing.T) {
+	r := newBuildRig(t, []string{buildHappy, `{"thought":"done","action":{"tool":"finish","summary":"A page."}}`})
+	r.lose()
+	r.b.S.SetJSON(buildKey, []Build{{ID: 2, Brief: "a game", Status: "running", Universe: "build-2", StepCount: 2, Pictures: []int64{9},
+		Steps: []store.PracticeStep{{Phase: "build", N: 1, Tool: "write_file"}, {Phase: "build", N: 2, Tool: "exec"}}}})
+	r.b.ResumeBuild(context.Background())
+	r.wait(t)
+	x := r.b.Builds()[0]
+	if x.Status != "done" || len(r.u.created) != 1 {
+		t.Fatalf("build = %+v created %v", x, r.u.created)
+	}
+	if x.Steps[0].Tool != "restart" || x.Steps[0].N != 1 || x.Steps[1].N != 2 || len(x.Pictures) != 0 {
+		t.Errorf("steps = %+v pictures %v", x.Steps, x.Pictures)
+	}
+}
+
+func TestBuildWithNoFilesIsFailedEvenIfFinished(t *testing.T) {
+	r := newBuildRig(t, []string{`{"thought":"done","action":{"tool":"finish","summary":"All built."}}`})
+	r.u.Run = func(string) ExecResult { return ExecResult{} }
+	if _, err := r.b.BuildStart(context.Background(), "a page"); err != nil {
+		t.Fatal(err)
+	}
+	r.wait(t)
+	x := r.b.Builds()[0]
+	if x.Status != "failed" || !strings.Contains(x.Error, "no files") {
+		t.Fatalf("build = %+v", x)
+	}
+	evs, _ := r.b.S.RecentEvents(5, "initiative")
+	if len(evs) != 1 || strings.Contains(evs[0].Text, "finished") || !strings.Contains(evs[0].Text, "did not work out") {
+		t.Fatalf("follow-up = %+v", evs)
+	}
+}
+
+func TestBuildWhoseLastStepsAllFailedIsFailed(t *testing.T) {
+	bad := `{"thought":"again","action":{"tool":"read_file","path":"nothing.txt"}}`
+	r := newBuildRig(t, []string{buildHappy, bad, bad, bad, bad, bad, `{"thought":"done","action":{"tool":"finish","summary":"All built."}}`})
+	if _, err := r.b.BuildStart(context.Background(), "a page"); err != nil {
+		t.Fatal(err)
+	}
+	r.wait(t)
+	x := r.b.Builds()[0]
+	if x.Status != "failed" || !strings.Contains(x.Error, "all went wrong") {
+		t.Fatalf("build = %+v", x)
+	}
+}
+
+func TestPageShotRoundTrip(t *testing.T) {
+	r := newBuildRig(t, nil)
+	r.u.files["index.html"] = "<h1>hi</h1>"
+	r.u.files["style.css"] = "h1{color:red}"
+	r.u.Run = func(cmd string) ExecResult {
+		if strings.HasPrefix(cmd, "find ") {
+			return ExecResult{Output: "index.html\nstyle.css\n"}
+		}
+		return ExecResult{}
+	}
+	sub, unsub := r.b.Bus.Subscribe()
+	defer unsub()
+	go func() {
+		for s := range sub {
+			if s.Kind != "page_shot" {
+				continue
+			}
+			d := s.Data.(map[string]any)
+			id := d["id"].(int64)
+			files, ok := r.b.PageShotFiles(id)
+			if !ok || len(files) != 2 || d["page"] != "index.html" || d["width"] != 800 {
+				r.b.PageShotDone(id, "", "unexpected request")
+				return
+			}
+			r.b.PageShotDone(id, "data:image/png;base64,aGVsbG8=", "")
+			return
+		}
+	}()
+	shot, err := r.b.RenderPage(context.Background(), r.u, "build-1", ShotOptions{URL: "http://localhost:8000", Width: 800, Height: 600})
+	if err != nil || len(shot.Images) != 1 || shot.Images[0].MimeType != "image/png" || shot.Images[0].Data != "aGVsbG8=" {
+		t.Fatalf("shot = %+v err %v", shot, err)
+	}
+	if _, err := r.b.RenderPage(context.Background(), r.u, "build-1", ShotOptions{URL: "http://localhost:8000/missing.html"}); err == nil {
+		t.Error("a page that is not there was drawn")
+	}
+}
+
+func TestPageOf(t *testing.T) {
+	for in, want := range map[string]string{"http://localhost:8000": "index.html", "http://localhost:8000/": "index.html", "http://localhost:8000/play.html?x=1": "play.html", "http://localhost:8000/docs/": "docs/index.html", "http://localhost:8000/../etc": "etc/index.html"} {
+		if got := pageOf(in); got != want {
+			t.Errorf("pageOf(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

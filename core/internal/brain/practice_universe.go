@@ -32,6 +32,10 @@ type Universe interface {
 	Destroy(ctx context.Context, name string) error
 }
 
+// ErrNoUniverse says the universe asked for does not exist (any more): the
+// vIDE server that held it restarted, or it was put away.
+var ErrNoUniverse = errors.New("the universe is gone")
+
 // ExecResult is what a command did: it finished with an exit code, or it
 // is still running as a job that can be waited on.
 type ExecResult struct {
@@ -86,6 +90,9 @@ type MCPUniverse struct {
 	Server func() string
 	// Sleep waits between tries while the image downloads. Tests replace it.
 	Sleep func(ctx context.Context, d time.Duration) error
+	// Render takes a screenshot in Cosmos itself, for a server that has no
+	// universe_screenshot tool of its own. Nil means there is no way to.
+	Render func(ctx context.Context, name string, o ShotOptions) (Shot, error)
 }
 
 func sleepFor(ctx context.Context, d time.Duration) error {
@@ -132,10 +139,47 @@ func (u *MCPUniverse) callResult(ctx context.Context, tool string, args map[stri
 		return mcp.Result{}, err
 	}
 	raw, _ := json.Marshal(args)
-	return u.M.CallResult(ctx, "mcp."+u.Server()+"."+tool, raw)
+	res, err := u.M.CallResult(ctx, "mcp."+u.Server()+"."+tool, raw)
+	if err != nil {
+		if noUniverseText(err.Error()) {
+			return res, fmt.Errorf("%w: %s", ErrNoUniverse, err.Error())
+		}
+		return res, err
+	}
+	// The server may answer a missing universe as plain text, not as an
+	// error; that is still an error here.
+	if tool != "universe_list" && tool != "universe_create" && noUniverseText(res.Text) {
+		return mcp.Result{}, fmt.Errorf("%w: %s", ErrNoUniverse, strings.TrimSpace(res.Text))
+	}
+	return res, nil
+}
+
+// noUniverseText recognises the server's words for a universe that does
+// not exist.
+func noUniverseText(s string) bool {
+	return strings.Contains(s, "No universe named")
+}
+
+// hasTool says whether the universe server offers a tool.
+func (u *MCPUniverse) hasTool(tool string) bool {
+	for _, t := range u.M.Status(u.Server()).Tools {
+		if t.Name == tool {
+			return true
+		}
+	}
+	return false
 }
 
 func (u *MCPUniverse) Screenshot(ctx context.Context, name string, o ShotOptions) (Shot, error) {
+	if err := u.Ready(); err != nil {
+		return Shot{}, err
+	}
+	if !u.hasTool("universe_screenshot") {
+		if u.Render == nil {
+			return Shot{}, errors.New("screenshots are not available here: the universe server has no screenshot tool")
+		}
+		return u.Render(ctx, name, o)
+	}
 	args := map[string]any{"name": name, "url": o.URL}
 	if o.Width > 0 {
 		args["width"] = o.Width

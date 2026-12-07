@@ -14,6 +14,7 @@ declare global {
       memoryBreakdown(): Promise<MemoryBreakdown>
       battery(): Promise<BatteryStatus | null>
       copy?(text: string): Promise<void>
+      renderPage?(req: { files: { path: string; base64: string }[]; page: string; width: number; height: number; full_page: boolean; wait_ms: number }): Promise<{ image?: string; error?: string }>
       setZoom(factor: number): void
       onTextSize(handler: (dir: 'larger' | 'smaller' | 'reset') => void): () => void
       onToggleNav?(handler: () => void): () => void

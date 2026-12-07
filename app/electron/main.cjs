@@ -7,6 +7,7 @@ const fs = require('node:fs')
 const net = require('node:net')
 const path = require('node:path')
 const system = require('./system.cjs')
+const pageshot = require('./pageshot.cjs')
 
 let core = null
 let conn = null
@@ -235,6 +236,14 @@ app.whenReady().then(async () => {
   // only ever written, never read.
   ipcMain.handle('cosmos:copy', (_e, text) => {
     if (typeof text === 'string' && text.length <= 1_000_000) clipboard.writeText(text)
+  })
+  // Pictures of pages she built: drawn here in a sealed hidden window.
+  ipcMain.handle('cosmos:render-page', async (_e, req) => {
+    try {
+      return { image: await pageshot.render(req) }
+    } catch (err) {
+      return { error: String((err && err.message) || err) }
+    }
   })
   setMenu()
   const win = createWindow()
