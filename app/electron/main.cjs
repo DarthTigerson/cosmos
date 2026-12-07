@@ -219,7 +219,23 @@ async function screenshots(win, dir) {
   app.quit()
 }
 
+// The first time, macOS asks whether Cosmos may reach devices on the home
+// network (her Jellyfin server, for one). A small hello on the network's
+// own discovery address brings that question up at start, before anything
+// needs the answer; nothing is listening for it and nothing comes back.
+function askForLocalNetwork() {
+  if (process.platform !== 'darwin') return
+  try {
+    const sock = require('node:dgram').createSocket('udp4')
+    sock.on('error', () => sock.close())
+    sock.send(Buffer.from([0]), 5353, '224.0.0.251', () => sock.close())
+  } catch {
+    // Asked again the next time something reaches the network.
+  }
+}
+
 app.whenReady().then(async () => {
+  askForLocalNetwork()
   try {
     conn = await startCore()
   } catch (err) {
