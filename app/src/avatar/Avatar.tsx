@@ -7,7 +7,8 @@ import { watchFrom } from './glance'
 import type { Watching } from './sight'
 import { sentences, Speaker } from './speech'
 import { shownFor } from './feelings'
-import { Stage } from './stage'
+import type { RoomStage } from '../room/roomStage'
+import { setRoomSlot, useRoomShared } from '../room/shared'
 import { setHerSpeaking } from './herVoice'
 
 type Ear = 'off' | 'listening' | 'hearing' | 'writing'
@@ -44,7 +45,9 @@ const keep = (key: string, value: string) => {
   }
 }
 
-// Her figure beside the chat: the 3D model, alive between words. Three
+// Her figure beside the chat: the 3D model, alive between words. It is drawn
+// by the room's one stage (room/HerRoom.tsx), seen from her laptop's camera;
+// this component gives her voice, ears, eyes and face and her actions. Three
 // buttons under her, each on or off by itself:
 //   - voice: she says her replies aloud as she writes them;
 //   - listen: she hears you, knows when you have finished, and stops if
@@ -55,14 +58,17 @@ const keep = (key: string, value: string) => {
 // readOut is a reply the user asked to hear again; onReadOut is told
 // when she has finished saying it, or was stopped.
 export function Avatar({ state, working, onSay, view, mindCount, readOut, onReadOut }: { state: State | null; working: boolean; onSay: (words: string, spoken: boolean, heard?: number) => void; view: HerView; mindCount: number; readOut?: { id: number; text: string } | null; onReadOut?: () => void }) {
-  const canvas = useRef<HTMLCanvasElement>(null)
-  const stage = useRef<Stage | null>(null)
+  // The room's shared stage, once it is up; this feeds it her mouth, her face
+  // and what her camera sees.
+  const roomNow = useRoomShared()
+  const stage = useRef<RoomStage | null>(null)
+  stage.current = roomNow.stage
   const speaker = useRef<Speaker | null>(null)
   // The call: while she listens, the microphone and her voice go over
   // it, and the core decides what was said to her.
   const call = useRef<Call | null>(null)
   const shown = view !== 'text'
-  const [ready, setReady] = useState(false)
+  const ready = roomNow.ready
   const [problem, setProblem] = useState('')
   const [speaking, setSpeaking] = useState(false)
   const [voice, setVoice] = useState(() => kept('cosmos:her-voice') === 'on')
@@ -134,23 +140,6 @@ export function Avatar({ state, working, onSay, view, mindCount, readOut, onRead
     speaker.current = sp
   }
 
-  useEffect(() => {
-    if (!shown || !canvas.current) return
-    const s = new Stage(canvas.current)
-    s.onReady = () => setReady(true)
-    s.onError = setProblem
-    stage.current = s
-    void s.load('./nova.vrm')
-    const move = (e: PointerEvent) => s.look((e.clientX / window.innerWidth) * 2 - 1, (e.clientY / window.innerHeight) * 2 - 1)
-    window.addEventListener('pointermove', move)
-    return () => {
-      window.removeEventListener('pointermove', move)
-      s.dispose()
-      stage.current = null
-      setReady(false)
-    }
-  }, [shown])
-
   // A reply asked for again is read from the start, cutting off whatever
   // she was saying. Taking the request away stops her.
   useEffect(() => {
@@ -177,11 +166,6 @@ export function Avatar({ state, working, onSay, view, mindCount, readOut, onRead
     },
     [],
   )
-
-  const close = view === 'compact'
-  useEffect(() => {
-    stage.current?.setClose(close)
-  }, [close, ready])
 
   const asleep = state?.state === 'asleep'
   const seeing = wantSight && !asleep
@@ -240,9 +224,6 @@ export function Avatar({ state, working, onSay, view, mindCount, readOut, onRead
     }
   }, [seeing, shown])
   const pose = asleep ? 'asleep' : speaking ? 'talking' : working || ear === 'writing' ? 'thinking' : 'idle'
-  useEffect(() => {
-    stage.current?.setPose(pose)
-  }, [pose, ready])
 
   const feeling = state?.feeling ?? 'calm'
   const warmth = state?.mood.warmth ?? 0.6
@@ -258,7 +239,7 @@ export function Avatar({ state, working, onSay, view, mindCount, readOut, onRead
   }, [])
   useEffect(() => {
     const { look, manner } = shownFor(feeling, { warmth, energy, confidence }, since)
-    stage.current?.setFace({ look, manner, energy })
+    roomNow.stage?.setFace({ look, manner, energy })
   })
 
   // Her reply is in (or was cut off). Unless she is about to say it, the
@@ -460,7 +441,7 @@ export function Avatar({ state, working, onSay, view, mindCount, readOut, onRead
       {!shown && seeing && <video ref={video} hidden aria-hidden="true" />}
       {shown && (
         <div className="avatar-stage">
-          <canvas ref={canvas} role="img" aria-label={`${state?.name ?? 'She'}, ${word}`} />
+          <div className="room-slot" ref={setRoomSlot} role="img" aria-label={`${state?.name ?? 'She'}, ${word}`} />
           {!ready && !problem && <span className="avatar-wait">She is arriving…</span>}
           {/* What she sees, small, mirrored as a mirror would show you. */}
           <div className="her-sight" hidden={!seeing || !preview}>

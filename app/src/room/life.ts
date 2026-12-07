@@ -2,6 +2,8 @@ import * as THREE from 'three'
 import type { VRM, VRMHumanBoneName } from '@pixiv/three-vrm'
 import { ease, rand, spring, type Spring } from '../avatar/stage'
 
+type V3 = { x: number; y: number; z: number }
+
 // The light layer of life on top of her idle clip, borrowed from the stage
 // of her portrait (avatar/stage.ts): breathing, blinks, a head that drifts,
 // and small nods while she listens to Thomas. The clip sets the pose; each
@@ -53,7 +55,7 @@ export class Life {
   // much of the head's slow wander is kept (less while a clip moves the head
   // itself, or while she lies), breath the speed of breathing (slower asleep)
   // and closed how shut her eyes are held.
-  apply(dt: number, yaw: number, attending: boolean, mood: { drift: number; breath: number; closed: number } = { drift: 1, breath: 1, closed: 0 }) {
+  apply(dt: number, yaw: number, attending: boolean, mood: { drift: number; breath: number; closed: number } = { drift: 1, breath: 1, closed: 0 }, extra?: { head: V3; neck: V3 }) {
     this.t += dt
     const t = this.t
     this.drift = ease(this.drift, mood.drift, 3, dt)
@@ -80,8 +82,10 @@ export class Life {
     const driftY = (Math.sin(t * 0.37) * 0.04 + Math.sin(t * 0.91) * 0.015) * k
     const driftX = (Math.sin(t * 0.29 + 1) * 0.02) * k
     const driftZ = Math.sin(t * 0.45) * 0.025 * k
-    this.turn('neck', driftX * 0.4 + nod * 0.4 + hp, hy * 0.35 + driftY * 0.4, driftZ * 0.4)
-    this.turn('head', driftX + nod * 0.6 + hp, hy * 0.65 + driftY, driftZ)
+    const nk = extra?.neck
+    const hd = extra?.head
+    this.turn('neck', driftX * 0.4 + nod * 0.4 + hp + (nk?.x ?? 0), hy * 0.35 + driftY * 0.4 + (nk?.y ?? 0), driftZ * 0.4 + (nk?.z ?? 0))
+    this.turn('head', driftX + nod * 0.6 + hp + (hd?.x ?? 0), hy * 0.65 + driftY + (hd?.y ?? 0), driftZ + (hd?.z ?? 0))
 
     const em = this.vrm.expressionManager
     if (em) {

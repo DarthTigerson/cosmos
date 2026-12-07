@@ -14,6 +14,8 @@ import * as THREE from 'three'
 //   window   she stands at the window      over her shoulder, to see what she sees
 //   mirror   she stands at the mirror      over her shoulder: her reflection
 //   idle     anything else                 a medium shot, drifting +-10 degrees
+//   laptop   mode 'laptop', she sits at    fixed webcam framing from the top of
+//            the desk                      the desk monitor, facing her (ROOM-18)
 //
 // The camera glides on a critically damped spring. When the place being
 // framed jumps more than 2 m, or the shot changes to somewhere far, it cuts
@@ -21,7 +23,7 @@ import * as THREE from 'three'
 // her when a wall or a piece of furniture is in the way. Dragging or zooming
 // takes over; after 20 s of no input it eases back.
 
-export type ShotName = 'walk' | 'desk' | 'bed' | 'window' | 'mirror' | 'idle'
+export type ShotName = 'walk' | 'desk' | 'bed' | 'window' | 'mirror' | 'idle' | 'laptop'
 
 export interface Subject {
   head: THREE.Vector3
@@ -32,6 +34,8 @@ export interface Subject {
   place: 'window' | 'mirror' | null
   // The side of the bed, from where her whole body shows.
   bedCam: { pos: THREE.Vector3; target: THREE.Vector3 }
+  // Her laptop's camera: on top of the desk monitor, looking at the chair.
+  laptopCam: { pos: THREE.Vector3; target: THREE.Vector3 }
 }
 
 const MIN = new THREE.Vector3(0.3, 0.3, 0.3)
@@ -54,6 +58,9 @@ function spring(x: THREE.Vector3, v: THREE.Vector3, to: THREE.Vector3, omega: nu
 
 export class SmartCamera {
   enabled = true
+  // 'laptop': while she sits at the desk the camera is fixed there as her
+  // webcam; away from it, and in 'smart', she is framed as above.
+  private mode: 'smart' | 'laptop' = 'smart'
   shot: ShotName = 'idle'
   reduced = false
   private manual = false
@@ -81,6 +88,14 @@ export class SmartCamera {
     this.overlay.style.cssText = `position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;z-index:1;transition:opacity ${FADE_MS / 2}ms linear`
     if (getComputedStyle(host).position === 'static') host.style.position = 'relative'
     host.appendChild(this.overlay)
+  }
+
+  setMode(mode: 'smart' | 'laptop') {
+    if (mode === this.mode) return
+    this.mode = mode
+    this.manual = false
+    this.snapNext = true
+    this.occAt = -1
   }
 
   // True while the smart camera, not the user, is moving the camera.
@@ -173,7 +188,7 @@ export class SmartCamera {
 
   private choose(s: Subject, dt: number) {
     let want: ShotName
-    if (s.posture === 'chair') want = 'desk'
+    if (s.posture === 'chair') want = this.mode === 'laptop' ? 'laptop' : 'desk'
     else if (s.posture === 'lie' || s.posture === 'bedsit') want = 'bed'
     else if (s.speed > 0.25) want = 'walk'
     else want = s.place ?? 'idle'
@@ -211,6 +226,11 @@ export class SmartCamera {
     let pos = new THREE.Vector3()
     let ignore: THREE.Object3D | null = null
     switch (this.shot) {
+      case 'laptop':
+        pos.copy(s.laptopCam.pos)
+        target.copy(s.laptopCam.target)
+        ignore = this.chair
+        break
       case 'walk':
         pos.copy(head).addScaledVector(fwd, -1.6).addScaledVector(right, 0.3)
         pos.y = 1.5 + (head.y - 1.4) * 0.3
@@ -250,6 +270,8 @@ export class SmartCamera {
         pos = at(IDLE_SIDES[this.idleSide])
       }
     }
+    // The webcam is where it is: nothing is checked or pushed.
+    if (this.shot === 'laptop') return { pos, target }
     this.clampIn(pos)
     // Pushed toward her when something stands in the way; checked ten times a second.
     const key = `${this.shot}`

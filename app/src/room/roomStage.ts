@@ -4,7 +4,8 @@ import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRe
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { type VRM, VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm'
-import { ease } from '../avatar/stage'
+import { ease, type Face, FaceLayer, type Mouth } from '../avatar/stage'
+import type { Seen } from '../avatar/sight'
 import { type Built, WINDOW, buildRoom } from './furniture'
 import { Life, Saccades } from './life'
 import { Behaviour, type Inputs, type World } from './behaviour'
@@ -65,6 +66,11 @@ export class RoomStage {
   private deskScreenMat: THREE.Material
   private seated = false
   private deskShot = false
+  // Her face: mood, lip-sync and the face she copies (avatar/stage.ts).
+  private fl = new FaceLayer()
+  // 'room' keeps the smart camera; 'laptop' is her webcam on the desk monitor.
+  private view: 'room' | 'laptop' = 'room'
+  private close = false
   private monitor = new Monitor()
   private built: Built
   private pmrem: THREE.PMREMGenerator
@@ -130,6 +136,8 @@ export class RoomStage {
   private flashT = 0
   private nextFlash = 8 + Math.random() * 12
   onPick: (id: RoomId) => void = () => {}
+  // Told when her model is in.
+  onReady: () => void = () => {}
 
   constructor(private host: HTMLElement, items: RoomLabel[]) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'low-power' })
@@ -208,8 +216,28 @@ export class RoomStage {
     const aspect = box.width / box.height
     this.camera.aspect = aspect
     // Pull back on narrow rails so the whole room still fits.
-    this.camera.fov = aspect < 0.9 ? 62 : aspect < 1.3 ? 52 : 46
+    this.camera.fov = this.view === 'laptop' ? (this.close ? 24 : 42) : aspect < 0.9 ? 62 : aspect < 1.3 ? 52 : 46
     this.camera.updateProjectionMatrix()
+  }
+
+  // ---------- her face and the view ----------
+
+  // The same face as her portrait had: feelings, her mouth with her speech and
+  // the face she copies from your camera.
+  setFace(face: Face) { this.fl.face = face }
+  setMouth(mouth: Mouth) { this.fl.mouth = mouth }
+  see(seen: Seen | null) { this.fl.seen = seen }
+
+  // 'laptop' shows her from her own laptop's camera, fixed on the desk (close:
+  // the face only), with no labels and no orbiting; 'room' is the smart camera.
+  setView(view: 'room' | 'laptop', close = false) {
+    this.view = view
+    this.close = close
+    this.smart.setMode(view === 'laptop' ? 'laptop' : 'smart')
+    this.controls.enabled = view === 'room'
+    this.labels.domElement.style.display = view === 'room' ? '' : 'none'
+    this.renderer.domElement.style.cursor = ''
+    this.fit()
   }
 
   // ---------- labels and picking ----------
@@ -289,13 +317,13 @@ export class RoomStage {
 
   // A click is a press and release that did not travel; a drag is an orbit.
   private onUp = (e: PointerEvent) => {
-    if (Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) > 5) return
+    if (this.view !== 'room' || Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) > 5) return
     const id = this.idAt(e)
     if (id) this.onPick(id)
   }
 
   private onMove = (e: PointerEvent) => {
-    const over = e.buttons ? false : this.idAt(e) !== null
+    const over = e.buttons || this.view !== 'room' ? false : this.idAt(e) !== null
     if (over !== this.hovered) {
       this.hovered = over
       this.renderer.domElement.style.cursor = over ? 'pointer' : ''
@@ -617,8 +645,10 @@ export class RoomStage {
       this.scene.remove(this.stand)
       if (vrm.lookAt) vrm.lookAt.target = this.gaze
       this.life = new Life(vrm, this.reduced)
+      this.fl.addParts(vrm)
       this.vrm = vrm
       this.dressBook()
+      this.onReady()
     } catch (e) {
       // The capsule stays; the room still works without her model.
       console.warn(`Her room: her model or idle clip could not be loaded, a capsule stands in. ${(e as Error).message}`)
@@ -734,8 +764,15 @@ export class RoomStage {
     const bed = this.built.groups.bed
     bed.updateWorldMatrix(true, false)
     const side = this.side('bed')
+    const screen = this.built.deskScreen
+    screen.updateWorldMatrix(true, false)
+    const laptopCam = {
+      pos: screen.localToWorld(new THREE.Vector3(0, 0.2, 0.06)),
+      target: head.clone().sub(new THREE.Vector3(0, 0.06, 0)),
+    }
     return {
       head,
+      laptopCam,
       yaw: body ? body.yaw : this.yaw,
       speed: body?.speed ?? 0,
       posture,
@@ -982,7 +1019,11 @@ export class RoomStage {
     const px = body ? body.x : fig.position.x
     const pz = body ? body.z : fig.position.z
     const toTv = Math.atan2(tvPos.x - px, tvPos.z - pz)
-    const tv = (this.looksAtTv || (beh?.glanceTv ?? false)) && !away
+    // In her laptop's view, sitting at the desk, she looks into the camera.
+    const viewer = this.view === 'laptop' && body?.posture === 'chair' && !away
+    const tv = (this.looksAtTv || (beh?.glanceTv ?? false)) && !away && !viewer
+    const watch = tv || viewer
+    const cam = this.camera.position
     const aim = this.liveLook(focus, this.aimAt)
     const toFocus = Math.atan2(aim.x - px, aim.z - pz)
     const base = this.spot(this.at).face
@@ -995,8 +1036,8 @@ export class RoomStage {
 
     // Her eyes: the TV when he is there, else what she works at or has
     // turned to, with the small jumps living eyes make; lying, up or at her book.
-    this.saccades.update(dt, !tv, this.reduced ? 0.25 : 1)
-    let eyes: THREE.Vector3 = tv ? tvPos : aim
+    this.saccades.update(dt, !watch, this.reduced ? 0.25 : 1)
+    let eyes: THREE.Vector3 = viewer ? cam : tv ? tvPos : aim
     const lying = body?.posture === 'lie'
     if (lying && !tv && !away && this.vrm) {
       const head = this.vrm.humanoid?.getRawBoneNode('head')
@@ -1011,9 +1052,9 @@ export class RoomStage {
     )
 
     // The head, relative to a body that is not turning with it.
-    const headAim = tv ? toTv : away ? toFocus : this.yaw
+    const headAim = viewer ? Math.atan2(cam.x - px, cam.z - pz) : tv ? toTv : away ? toFocus : this.yaw
     let headTurn = 0
-    if (tv || away) {
+    if (watch || away) {
       if (lying && body) {
         // Her spine lies along the bed: the head turns about it, left or
         // right of the bed's length by which side the thing is on.
@@ -1033,7 +1074,9 @@ export class RoomStage {
     beh?.update(dt)
     body?.update(dt)
     if (!body) fig.rotation.y = this.yaw + this.modelYaw
-    this.life?.apply(dt, headTurn, tv, mood)
+    this.life?.apply(dt, headTurn, watch, mood, { head: this.fl.head, neck: this.fl.neck })
+    this.fl.step(dt, !!beh?.asleep)
+    if (this.vrm?.expressionManager) this.fl.express(this.vrm.expressionManager, dt)
     this.vrm?.update(dt)
     this.book?.update(dt)
     this.updateCamera(dt)

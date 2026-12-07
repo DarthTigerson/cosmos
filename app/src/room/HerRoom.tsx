@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { api, assetUrl, useLoad, useSignals } from '../api'
 import { RoomStage, type RoomId } from './roomStage'
 import { onSightStream, sightStream } from '../avatar/sightStream'
 import { herSpeaking, onHerSpeaking } from '../avatar/herVoice'
 import type { MonitorData } from './monitor'
+import { onRoomShared, roomShared, setRoomReady, setRoomSlot, setRoomStage } from './shared'
 import { SHELF_CAPACITY } from './shelf'
 import type { RoomView } from '../types'
 
@@ -23,7 +25,10 @@ const OBJECTS: { id: RoomId; name: string; ability: string; about: string }[] = 
   { id: 'door', name: 'Door', ability: 'Conversation', about: 'A conversation is you stepping into her room.' },
 ]
 
-export function HerRoom({ attending, typing = false, replying = false, screen }: { name?: string; attending: boolean; typing?: boolean; replying?: boolean; screen?: MonitorData }) {
+// mode 'room' fills the rail with the room and the smart camera; 'laptop' only
+// keeps the one room alive and puts its canvas where the avatar's stage is,
+// seen from her laptop's camera (close: the face only).
+export function HerRoom({ attending, typing = false, replying = false, screen, mode = 'room', close = false }: { name?: string; attending: boolean; typing?: boolean; replying?: boolean; screen?: MonitorData; mode?: 'room' | 'laptop'; close?: boolean }) {
   const view = useLoad<RoomView>('/api/room')
   const stage = useRef<RoomStage | null>(null)
   useSignals((s) => {
@@ -49,10 +54,23 @@ export function HerRoom({ attending, typing = false, replying = false, screen }:
   const [picked, setPicked] = useState<RoomId | null>(null)
   const selected = picked ?? at
 
-  const host = useRef<HTMLDivElement>(null)
+  // The canvas lives in an element of its own, moved to whichever slot is on
+  // screen (shared.ts), so the room and the model are never loaded twice.
+  const [host] = useState(() => {
+    const el = document.createElement('div')
+    el.className = 'room-host'
+    return el
+  })
   useEffect(() => {
-    if (!host.current) return
-    const s = new RoomStage(host.current, OBJECTS)
+    const attach = () => {
+      const slot = roomShared().slot
+      if (slot && host.parentElement !== slot) slot.appendChild(host)
+    }
+    attach()
+    const off = onRoomShared(attach)
+    const s = new RoomStage(host, OBJECTS)
+    s.onReady = () => setRoomReady(true)
+    setRoomStage(s)
     s.onPick = (id) => setPicked((cur) => (cur === id ? null : id))
     stage.current = s
     // Covers come from the core with the token; they are fetched here and
@@ -67,10 +85,14 @@ export function HerRoom({ attending, typing = false, replying = false, screen }:
     })
     void s.load('./nova.vrm')
     return () => {
+      off()
+      setRoomStage(null)
       s.dispose()
+      host.remove()
       stage.current = null
     }
-  }, [])
+  }, [host])
+  useEffect(() => stage.current?.setView(mode, close), [mode, close, host])
   // Her TV shows the camera the avatar already has open; this never opens
   // a second one.
   const [feed, setFeed] = useState<MediaStream | null>(sightStream)
@@ -110,21 +132,29 @@ export function HerRoom({ attending, typing = false, replying = false, screen }:
       ? feed ? 'Showing your camera. This is how she sees you.' : 'Your camera is off. The screen is dark.'
       : live?.objects.find((o) => o.id === item.id)?.status
 
-  return (
-    <div className="her-room">
-      <div className="room-canvas" ref={host}>
-        <div className="room-top">
-          {live?.clarke.doing && <span className="room-doing">{live.clarke.doing}</span>}
-        </div>
-        <aside className="room-card" aria-live="polite">
-          <span className="eyebrow">{item.ability}</span>
-          <b>{item.name}</b>
-          {status ? <p className="room-status">{status}</p> : <p className="sub">Live status unavailable</p>}
-          <p className="room-about">{item.about}</p>
-          {item.id === 'bookshelf' && live?.shelf && <ShelfList books={live.shelf} />}
-        </aside>
+  const overlay = mode === 'room' && (
+    <>
+      <div className="room-top">
+        {live?.clarke.doing && <span className="room-doing">{live.clarke.doing}</span>}
       </div>
-    </div>
+      <aside className="room-card" aria-live="polite">
+        <span className="eyebrow">{item.ability}</span>
+        <b>{item.name}</b>
+        {status ? <p className="room-status">{status}</p> : <p className="sub">Live status unavailable</p>}
+        <p className="room-about">{item.about}</p>
+        {item.id === 'bookshelf' && live?.shelf && <ShelfList books={live.shelf} />}
+      </aside>
+    </>
+  )
+  return (
+    <>
+      {overlay && createPortal(overlay, host)}
+      {mode === 'room' && (
+        <div className="her-room">
+          <div className="room-canvas" ref={setRoomSlot} />
+        </div>
+      )}
+    </>
   )
 }
 

@@ -721,7 +721,8 @@ export function Nova({ state }: { state: State | null }) {
             ))}
           </div>
         </div>
-        {view === 'room' && <HerRoom name={name} attending={attending} typing={text.trim().length > 0} replying={sending} screen={screen} />}
+        {/* One room for every view but Text; the rail's views only change where she is seen from. */}
+        {view !== 'text' && <HerRoom name={name} attending={attending} typing={text.trim().length > 0} replying={sending} screen={screen} mode={view === 'room' ? 'room' : 'laptop'} close={view === 'compact'} />}
         {state && (
           <Avatar
             state={state}
