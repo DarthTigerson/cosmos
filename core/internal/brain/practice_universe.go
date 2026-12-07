@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -257,4 +258,36 @@ func runToEnd(ctx context.Context, u Universe, name, command string, limit time.
 		}
 	}
 	return res, false, nil
+}
+
+// vIDEApps is where the vIDE app keeps the server that serves universes.
+var vIDEApps = struct{ App, Script string }{
+	App:    "/Applications/vIDE.app/Contents/MacOS/vIDE",
+	Script: "/Applications/vIDE.app/Contents/Resources/app.asar/out/main/appsMcpServer.js",
+}
+
+// WithUniverse adds the universe server to her connections when none by
+// that name is set up and the vIDE app is installed, so building and
+// practice work without a trip to the Connect screen. A universe is
+// sealed, so she may use all of its tools.
+func WithUniverse(servers []mcp.Server, name string) []mcp.Server {
+	if name == "" {
+		return servers
+	}
+	for _, s := range servers {
+		if s.Name == name {
+			return servers
+		}
+	}
+	if _, err := os.Stat(vIDEApps.App); err != nil {
+		return servers
+	}
+	return append(append([]mcp.Server(nil), servers...), mcp.Server{
+		Name:         name,
+		Command:      vIDEApps.App,
+		Args:         []string{vIDEApps.Script},
+		Env:          map[string]string{"ELECTRON_RUN_AS_NODE": "1"},
+		Enabled:      true,
+		AllowChanges: true,
+	})
 }

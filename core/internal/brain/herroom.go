@@ -105,7 +105,10 @@ func skyOf(code int) string {
 
 // The places things can stand, in the order she reads them, and how she
 // says each. The app knows where each one is on the floor.
-var places = []struct{ ID, Words string; Big bool }{
+var places = []struct {
+	ID, Words string
+	Big       bool
+}{
 	{"back-left", "against the back wall, on the left", true},
 	{"back-middle", "against the back wall, in the middle", true},
 	{"under-window", "under the window", false},
@@ -118,7 +121,10 @@ var places = []struct{ ID, Words string; Big bool }{
 }
 
 // The things in her room. The window and the door are part of the walls.
-var roomThings = []struct{ ID, Name, Ability, Home string; Big bool }{
+var roomThings = []struct {
+	ID, Name, Ability, Home string
+	Big                     bool
+}{
 	{"computer", "Computer", "Workshop + tools", "back-middle", true},
 	{"tv", "TV", "Shows + videos", "back-left", false},
 	{"bookshelf", "Bookshelf", "Books", "left-wall", true},
@@ -150,8 +156,8 @@ const (
 	turnedInKey = "room_turned_in"
 	restingKey  = "room_resting"
 	layoutKey   = "room_layout"
-	herAtKey   = "room_her_at"
-	lookingKey = "room_looking"
+	herAtKey    = "room_her_at"
+	lookingKey  = "room_looking"
 )
 
 // layout is where each movable thing stands now: her own arrangement over
@@ -178,7 +184,10 @@ func (b *Brain) layout() map[string]string {
 // nothing ends up on top of something else; big things only go where
 // they fit.
 func (b *Brain) moveThing(id, place string) (map[string]any, error) {
-	var thing *struct{ ID, Name, Ability, Home string; Big bool }
+	var thing *struct {
+		ID, Name, Ability, Home string
+		Big                     bool
+	}
 	for i := range roomThings {
 		if roomThings[i].ID == id {
 			thing = &roomThings[i]

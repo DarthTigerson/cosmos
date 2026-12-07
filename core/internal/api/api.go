@@ -1160,7 +1160,7 @@ func (s *Server) putConnections(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.B.MCP != nil {
-		s.B.MCP.Sync(kept)
+		s.B.MCP.Sync(brain.WithUniverse(kept, s.B.Cfg.Get().PracticeServer))
 	}
 	s.connections(w, r)
 }
@@ -1200,7 +1200,7 @@ func (s *Server) addHTTPConnection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.B.MCP != nil {
-		s.B.MCP.Sync(cfg.MCPServers)
+		s.B.MCP.Sync(brain.WithUniverse(cfg.MCPServers, cfg.PracticeServer))
 	}
 	s.connections(w, r)
 }

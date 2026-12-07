@@ -99,7 +99,7 @@ func main() {
 	b.Univ = &brain.MCPUniverse{M: b.MCP, Server: func() string { return cfg.Get().PracticeServer }}
 	// Her connections start beside everything else: a slow or broken
 	// server must not hold up waking.
-	go b.MCP.Sync(cfg.Get().MCPServers)
+	go b.MCP.Sync(brain.WithUniverse(cfg.Get().MCPServers, cfg.Get().PracticeServer))
 
 	// The token is kept in the data folder, readable only by this user.
 	// The app reads it from there, and so can any local tool that should

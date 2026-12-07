@@ -513,7 +513,7 @@ func (s *Server) saveUniverse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.B.MCP != nil {
-		s.B.MCP.Sync(cfg.MCPServers)
+		s.B.MCP.Sync(brain.WithUniverse(cfg.MCPServers, cfg.PracticeServer))
 	}
 	writeJSON(w, 200, s.universeView())
 }

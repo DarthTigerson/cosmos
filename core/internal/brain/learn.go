@@ -84,8 +84,8 @@ func (b *Brain) learnAsleep(ctx context.Context) {
 		}
 		res, err := b.L.Complete(ctx, llm.Request{
 			Tier: "sleeper", Role: "learn",
-			System:   "You are looking something up for yourself. From the search results only, write up to three plain facts that answer the question, one sentence each, one per line, no numbering. Nothing that is not in the results. If they do not answer it, write nothing.",
-			Messages: []llm.Message{{Role: "user", Content: "Question: " + topic + "\n\nResults:\n" + results.String()}},
+			System:    "You are looking something up for yourself. From the search results only, write up to three plain facts that answer the question, one sentence each, one per line, no numbering. Nothing that is not in the results. If they do not answer it, write nothing.",
+			Messages:  []llm.Message{{Role: "user", Content: "Question: " + topic + "\n\nResults:\n" + results.String()}},
 			MaxTokens: 300, Temperature: 0.2,
 		})
 		if err != nil {
