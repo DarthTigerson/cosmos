@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -271,9 +272,12 @@ func runToEnd(ctx context.Context, u Universe, name, command string, limit time.
 }
 
 // vIDEApps is where the vIDE app keeps the server that serves universes.
-var vIDEApps = struct{ App, Script string }{
+var vIDEApps = struct{ App, Script, Sock string }{
 	App:    "/Applications/vIDE.app/Contents/MacOS/vIDE",
 	Script: "/Applications/vIDE.app/Contents/Resources/app.asar/out/main/appsMcpServer.js",
+	// The server offers universes only to programs that can reach the
+	// running vIDE app; Thomas chose to let Cosmos in this way.
+	Sock: "Library/Application Support/vIDE/browser-shim.sock",
 }
 
 // WithUniverse adds the universe server to her connections when none by
@@ -296,8 +300,17 @@ func WithUniverse(servers []mcp.Server, name string) []mcp.Server {
 		Name:         name,
 		Command:      vIDEApps.App,
 		Args:         []string{vIDEApps.Script},
-		Env:          map[string]string{"ELECTRON_RUN_AS_NODE": "1"},
+		Env:          vIDEEnv(),
 		Enabled:      true,
 		AllowChanges: true,
 	})
+}
+
+// vIDEEnv is what the vIDE server needs to reach the running vIDE app.
+func vIDEEnv() map[string]string {
+	env := map[string]string{"ELECTRON_RUN_AS_NODE": "1", "VIDE_WINDOW_ID": "1"}
+	if home, err := os.UserHomeDir(); err == nil {
+		env["VIDE_BROWSER_SHIM_SOCK"] = filepath.Join(home, vIDEApps.Sock)
+	}
+	return env
 }
