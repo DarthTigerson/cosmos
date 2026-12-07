@@ -3,6 +3,7 @@ import { api, assetUrl, useLoad, useSignals } from '../api'
 import { RoomStage, type RoomId } from './roomStage'
 import { onSightStream, sightStream } from '../avatar/sightStream'
 import { herSpeaking, onHerSpeaking } from '../avatar/herVoice'
+import type { MonitorData } from './monitor'
 import { SHELF_CAPACITY } from './shelf'
 import type { RoomView } from '../types'
 
@@ -22,7 +23,7 @@ const OBJECTS: { id: RoomId; name: string; ability: string; about: string }[] = 
   { id: 'door', name: 'Door', ability: 'Conversation', about: 'A conversation is you stepping into her room.' },
 ]
 
-export function HerRoom({ attending, typing = false, replying = false }: { name?: string; attending: boolean; typing?: boolean; replying?: boolean }) {
+export function HerRoom({ attending, typing = false, replying = false, screen }: { name?: string; attending: boolean; typing?: boolean; replying?: boolean; screen?: MonitorData }) {
   const view = useLoad<RoomView>('/api/room')
   const stage = useRef<RoomStage | null>(null)
   useSignals((s) => {
@@ -77,6 +78,11 @@ export function HerRoom({ attending, typing = false, replying = false }: { name?
   useEffect(() => stage.current?.setFeed(feed), [feed])
   useEffect(() => stage.current?.setAttending(attending), [attending])
   useEffect(() => stage.current?.setTyping(typing), [typing])
+  // Her desk monitor: the chat, or her tools while a reply runs. The monitor
+  // itself redraws only when this changes, and at most four times a second.
+  useEffect(() => {
+    if (screen) stage.current?.setScreen(screen)
+  })
   useEffect(() => stage.current?.setReplying(replying), [replying])
   // Whether her voice is playing, from the one Speaker (avatar/herVoice.ts).
   useEffect(() => {

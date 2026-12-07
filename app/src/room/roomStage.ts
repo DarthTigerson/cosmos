@@ -9,6 +9,7 @@ import { type Built, WINDOW, buildRoom } from './furniture'
 import { Life, Saccades } from './life'
 import { Behaviour, type Inputs, type World } from './behaviour'
 import { Body } from './body'
+import { Monitor, type MonitorData } from './monitor'
 import { SmartCamera, type ShotName, type Subject } from './camera'
 import { BookProp } from './book'
 import { ClipBank, type ClipName, SPECS } from './clips'
@@ -63,6 +64,8 @@ export class RoomStage {
   private smart: SmartCamera
   private deskScreenMat: THREE.Material
   private seated = false
+  private deskShot = false
+  private monitor = new Monitor()
   private built: Built
   private pmrem: THREE.PMREMGenerator
   private envTarget: THREE.WebGLRenderTarget
@@ -179,6 +182,8 @@ export class RoomStage {
     this.controls.maxDistance = 13
     this.controls.maxPolarAngle = Math.PI / 2 + 0.25
     this.deskScreenMat = this.built.deskScreen.material as THREE.Material
+    ;(this.deskScreenMat as THREE.MeshStandardMaterial).emissiveMap = this.monitor.texture
+    this.deskScreenMat.needsUpdate = true
     const furniture = Object.entries(this.built.groups).filter(([id]) => id !== 'window').map(([, g]) => g)
     this.smart = new SmartCamera(host, furniture, this.built.chair, this.built.groups.bed)
     this.smart.reduced = this.reduced
@@ -644,6 +649,11 @@ export class RoomStage {
 
   // ---------- the TV ----------
 
+  // What her desk monitor shows: the chat or her tools (monitor.ts).
+  setScreen(data: MonitorData) {
+    this.monitor.set(data)
+  }
+
   setFeed(stream: MediaStream | null) {
     const b = this.built
     this.dropFeed()
@@ -685,7 +695,7 @@ export class RoomStage {
     const on = !!this.video
     b.tvGlass.material = on && !this.seated ? b.feedMat : b.tvGlassMat
     b.tvLight.intensity = on && !this.seated ? 0.9 : 0
-    b.deskScreen.material = on && this.seated ? b.feedMat : this.deskScreenMat
+    b.deskScreen.material = on && this.deskShot ? b.feedMat : this.deskScreenMat
   }
 
   // ---------- the camera ----------
@@ -1033,10 +1043,15 @@ export class RoomStage {
 
   private updateCamera(dt: number) {
     const seated = this.body?.posture === 'chair'
-    if (seated !== this.seated) {
+    // Your camera takes the monitor only while she is at the desk and the
+    // smart camera is in its desk shot; otherwise the monitor shows chat/tools.
+    const deskShot = seated && this.smart.shot === 'desk'
+    if (seated !== this.seated || deskShot !== this.deskShot) {
       this.seated = seated
+      this.deskShot = deskShot
       this.applyScreens()
     }
+    this.monitor.update(dt)
     this.smart.update(dt, this.subject(), this.camera, this.controls.target)
     if (!this.smart.driving) {
       this.controls.update()
@@ -1047,6 +1062,7 @@ export class RoomStage {
   dispose() {
     this.disposed = true
     this.smart.dispose()
+    this.monitor.dispose()
     cancelAnimationFrame(this.raf)
     this.resize.disconnect()
     const el = this.renderer.domElement

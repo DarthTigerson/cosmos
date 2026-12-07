@@ -2,6 +2,7 @@ import { type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent
 import { api, copyText, useLoad, useSignals } from '../api'
 import { Avatar, type HerView } from '../avatar/Avatar'
 import { HerRoom } from '../room/HerRoom'
+import type { MonitorData } from '../room/monitor'
 import { asksToLook, glance } from '../avatar/glance'
 import { FaceAsk, FacePicture } from '../faces'
 import { clock, longDate, when } from '../format'
@@ -422,6 +423,16 @@ export function Nova({ state }: { state: State | null }) {
   const current = live?.find((s) => s.running)
   const steps: LiveStep[] = sending && live ? live : (data?.last_run?.steps ?? []).map((s) => ({ ...s, running: false }))
 
+  // What her desk monitor shows: the last messages and her reply as it is
+  // written, and her steps while a reply runs.
+  const screen: MonitorData = {
+    name,
+    messages: messages.filter((m) => m.kind === 'user_msg' || m.kind === 'nova_msg').map((m) => ({ mine: m.kind === 'user_msg', text: m.text })),
+    writing,
+    steps: steps.map((s) => ({ name: s.name, running: s.running, ok: s.ok, ms: s.ms })),
+    running: sending,
+  }
+
   const mind = data?.intentions ?? []
   const sidePanelSections = (
     <>
@@ -710,7 +721,7 @@ export function Nova({ state }: { state: State | null }) {
             ))}
           </div>
         </div>
-        {view === 'room' && <HerRoom name={name} attending={attending} typing={text.trim().length > 0} replying={sending} />}
+        {view === 'room' && <HerRoom name={name} attending={attending} typing={text.trim().length > 0} replying={sending} screen={screen} />}
         {state && (
           <Avatar
             state={state}
