@@ -383,6 +383,14 @@ func (s *Server) universeView() universeView {
 	}
 	if s.B.MCP != nil {
 		st := s.B.MCP.Status(cfg.PracticeServer)
+		if st.Running && len(st.Tools) == 0 {
+			// Asked while it was waking: ask again before saying so.
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			if s.B.MCP.Refresh(ctx, cfg.PracticeServer) == nil {
+				st = s.B.MCP.Status(cfg.PracticeServer)
+			}
+			cancel()
+		}
 		v.Connected, v.Error, v.Tools = st.Running, st.Error, len(st.Tools)
 	}
 	return v

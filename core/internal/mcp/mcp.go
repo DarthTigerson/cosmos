@@ -370,6 +370,18 @@ func (m *Manager) Status(name string) Status {
 	return st
 }
 
+// Refresh asks a running server for its tools again: one asked while it
+// was still waking may have offered none.
+func (m *Manager) Refresh(ctx context.Context, name string) error {
+	m.mu.Lock()
+	c := m.clients[name]
+	m.mu.Unlock()
+	if c == nil {
+		return fmt.Errorf("the %s server is not running", name)
+	}
+	return c.list(ctx)
+}
+
 // Image is a picture a tool returned, base64 as the server sent it.
 type Image struct {
 	Data     string `json:"data"`

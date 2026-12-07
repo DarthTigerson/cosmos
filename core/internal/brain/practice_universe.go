@@ -108,6 +108,16 @@ func (u *MCPUniverse) Ready() error {
 		}
 		return fmt.Errorf("the %s server is not connected; add it on the Connect screen", name)
 	}
+	if len(st.Tools) == 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := u.M.Refresh(ctx, name); err != nil {
+			return fmt.Errorf("the %s server would not list its tools: %w", name, err)
+		}
+		if len(u.M.Status(name).Tools) == 0 {
+			return fmt.Errorf("the %s server is connected but offers no tools yet", name)
+		}
+	}
 	return nil
 }
 
