@@ -429,7 +429,7 @@ export interface ModelsView {
 }
 
 export interface Signal {
-  kind: 'step' | 'message' | 'mood' | 'state' | 'proposals' | 'sleep' | 'sessions' | 'lists' | 'podcasts' | 'books' | 'practice' | 'writing' | 'memories' | 'people' | 'interrupted'
+  kind: 'step' | 'message' | 'mood' | 'state' | 'proposals' | 'sleep' | 'sessions' | 'lists' | 'podcasts' | 'books' | 'practice' | 'writing' | 'room' | 'room_look' | 'memories' | 'people' | 'interrupted'
   data: unknown
 }
 
@@ -639,4 +639,49 @@ export interface UniverseTest {
   error: string
   tools: number
   missing: string[]
+}
+
+// ---------- Room ----------
+
+export interface RoomObject {
+  id: string
+  name: string
+  ability: string
+  status: string
+  // Where it stands, empty for what is fixed in a wall (window, door).
+  place: string
+  movable: boolean
+}
+
+export type RoomActivity = 'asleep' | 'reading' | 'talking' | 'idle' | 'resting'
+
+export interface ShelfBook {
+  id: number
+  title: string
+  author: string
+  // 'done' is read; anything else is not read yet.
+  status: string
+  has_cover: boolean
+  part: number
+  parts: number
+  reading: boolean
+}
+
+export interface RoomView {
+  // looking: the object she has turned to look at, or empty.
+  // activity: what she is up to, which drives how she moves about the room.
+  clarke: { at: string; doing: string; looking: string; activity?: RoomActivity }
+  // All her books in arrival order; the one she is reading is not on the shelf.
+  shelf?: ShelfBook[]
+  // What her window shows; missing when she has not looked outside lately.
+  outside?: {
+    sky: 'clear' | 'cloudy' | 'overcast' | 'fog' | 'drizzle' | 'rain' | 'snow' | 'storm'
+    code: number
+    temp_c: number
+    wind_kph: number
+    rain_mm: number
+    at: string
+    hour: number
+  }
+  objects: RoomObject[]
 }

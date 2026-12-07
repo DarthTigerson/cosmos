@@ -131,6 +131,12 @@ export function useAsset(path: string): string {
   return url
 }
 
+// assetUrl is useAsset for code that is not a component (a texture loader).
+export async function assetUrl(path: string): Promise<string> {
+  const c = await conn()
+  return `${c.baseUrl}${path}?token=${encodeURIComponent(c.token)}`
+}
+
 type Listener = (s: Signal) => void
 const listeners = new Set<Listener>()
 let opened = false

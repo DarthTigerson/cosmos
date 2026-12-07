@@ -1,0 +1,420 @@
+import type { RoomActivity } from '../types'
+import type { RoomId } from './roomStage'
+import { type Body, FADE, type Posture, type Root, type Step, wrap } from './body'
+import type { ClipName } from './clips'
+import { type Navigator, type Pt } from './paths'
+
+// What she does in her room, and why (ROOM-12). The core says what she is up
+// to (`activity`), the user's presence adds who is typing, replying or being
+// spoken to; this module turns that into a plan of steps for body.ts.
+//
+//   activity    where she is           what she does there
+//   ---------   --------------------   --------------------------------------
+//   talking     desk chair             sit-idle; typing while he types or she
+//                                      replies; sit-talk while she speaks
+//   reading     shelf, then bed        stands at the shelf, takes a book, lies
+//                                      down and reads (lie-read), now and then
+//                                      a lie-idle or lie-nod
+//   asleep      bed                    sleep, eyes closed, slow breath
+//   resting     bed, awake             lie-idle; lie-nod while he types or she
+//                                      replies; lie-talk while she speaks
+//   idle        standing near her      idle variants; every 30-90 s a small
+//               object                 outing (window, mirror, stretch, yawn,
+//                                      look around, a while at the desk), never
+//                                      the same one twice in a row
+//
+// Between them she goes through the postures (stand, chair, bedsit, lie) by
+// the transition clips: to sit she steps in beside the chair and sits down
+// into it, turning to the desk; to lie down she sits on the edge of the bed
+// and lies back, turning along it; to get up it is the same backwards.
+
+export interface Inputs {
+  activity: RoomActivity
+  // The user is typing, or a message was just sent or answered.
+  attending: boolean
+  typing: boolean
+  replying: boolean
+  speaking: boolean
+  looking: RoomId | null
+  at: RoomId
+}
+
+export interface World {
+  nav: Navigator
+  chair: (travel: number) => { seat: Pt; yaw: number; stand: Pt; out: number }
+  bed: (sitTravel: number) => { stand: Pt; sit: Pt; lie: Pt; out: number; yaw: number; readYaw: number }
+  spot: (id: RoomId) => { pos: Pt; face: number }
+  hour: () => number
+  // Where the seat and the mattress are this moment (they slide when moved).
+  seatNow: () => Pt
+  lieNow: () => Pt
+}
+
+// How high the mattress surface is, and how far above it the hips are sitting.
+export const BED_TOP = 0.68
+const SIT_HIP = 0.11
+const rand = (a: number, b: number) => a + Math.random() * (b - a)
+
+export class Behaviour {
+  private inp: Inputs = { activity: 'idle', attending: false, typing: false, replying: false, speaking: false, looking: null, at: 'computer' }
+  private goalKey = ''
+  private rest: ClipName | '' = ''
+  private dwell = 0
+  private speakingFor = 0
+  private lastActive = -1e9
+  private clockT = 0
+  private wavePending = false
+  private nextOuting = rand(20, 50)
+  private lastOuting = ''
+  private lastIdle: ClipName = 'idle-female'
+  private nextVariation = rand(20, 40)
+  private started = false
+  private lastAt: RoomId | '' = ''
+  private shelfVisited = false
+  private glanceFor = 0
+  private nextGlance = rand(8, 20)
+  // Her book, told when she takes and puts it down.
+  onBook: (on: boolean) => void = () => {}
+  onReach: () => void = () => {}
+  // What she is doing, for the lab and for the life layer.
+  state = 'idle'
+  // Looks at the TV for a moment now and then while sitting.
+  glanceTv = false
+  asleep = false
+
+  constructor(private body: Body, private world: World) {}
+
+  get inputs() {
+    return this.inp
+  }
+
+  set(i: Partial<Inputs>) {
+    const was = this.activity()
+    Object.assign(this.inp, i)
+    const now = this.activity()
+    if (now !== 'reading') {
+      this.shelfVisited = false
+      this.onBook(false)
+    }
+    if (now === 'talking' && was !== 'talking' && this.clockT - this.lastActive > 600) this.wavePending = true
+    if (now === 'talking') this.lastActive = this.clockT
+    else if (was === 'talking') this.lastActive = this.clockT
+  }
+
+  // The activity as acted on: when the core does not say, being spoken to
+  // means talking.
+  activity(): RoomActivity {
+    return this.inp.activity ?? (this.inp.attending ? 'talking' : 'idle')
+  }
+
+  private goal(): { key: string; posture: Posture } {
+    const a = this.activity()
+    if (a === 'talking') return { key: 'chair', posture: 'chair' }
+    if (a === 'asleep' || a === 'resting') return { key: 'bed', posture: 'lie' }
+    if (a === 'reading') return { key: this.shelfVisited ? 'bed' : 'shelf', posture: this.shelfVisited ? 'lie' : 'stand' }
+    return { key: 'stand', posture: 'stand' }
+  }
+
+  // ---- geometry helpers ----
+
+  private travelOf(clip: ClipName, fallback: number) {
+    return this.body.bank.get(clip)?.travel || fallback
+  }
+
+  private sitYBed() {
+    const sd = this.body.bank.get('sit-down')
+    return BED_TOP + SIT_HIP - (sd?.y1 ?? 0.476)
+  }
+
+  // Steps from where she is to standing, off the chair or the bed.
+  private getUp(): Step[] {
+    const b = this.body
+    const out: Step[] = []
+    if (b.posture === 'lie') {
+      const bed = this.world.bed(this.travelOf('stand-up', 0.4))
+      const from: Root = { x: bed.sit.x, z: bed.sit.z, yaw: bed.out }
+      const to: Root = { x: bed.lie.x, z: bed.lie.z, yaw: bed.yaw }
+      out.push({ k: 'trans', clip: 'lie-down', from, to, reverse: true, swivel: [0.1, 0.9], ry: [BED_TOP, BED_TOP], posture: 'bedsit' })
+    }
+    if (b.posture === 'lie' || b.posture === 'bedsit') {
+      const bed = this.world.bed(this.travelOf('stand-up', 0.4))
+      out.push({ k: 'trans', clip: 'stand-up', from: { x: bed.sit.x, z: bed.sit.z, yaw: bed.out }, to: { x: bed.stand.x, z: bed.stand.z, yaw: bed.out }, ry: [this.sitYBed(), 0], posture: 'stand' })
+    } else if (b.posture === 'chair') {
+      const c = this.world.chair(this.travelOf('stand-up', 0.4))
+      out.push({
+        k: 'trans', clip: 'stand-up',
+        from: { x: c.seat.x, z: c.seat.z, yaw: c.yaw }, to: { x: c.stand.x, z: c.stand.z, yaw: c.out },
+        swivel: [0, 0.45], ry: [0, 0], posture: 'stand',
+      })
+    }
+    return out
+  }
+
+  private sitSteps(first: ClipName = 'sit-idle', secs?: number): Step[] {
+    const c = this.world.chair(this.travelOf('sit-down', 0.4))
+    return [
+      { k: 'walk', to: c.stand, yaw: c.out, ry: 0 },
+      { k: 'trans', clip: 'sit-down', from: { x: c.stand.x, z: c.stand.z, yaw: c.out }, to: { x: c.seat.x, z: c.seat.z, yaw: c.yaw }, swivel: [0.4, 1], ry: [0, 0], posture: 'chair' },
+      { k: 'loop', clip: first, secs, ry: 0, yaw: c.yaw },
+    ]
+  }
+
+  private lieSteps(first: ClipName): Step[] {
+    const bed = this.world.bed(this.travelOf('sit-down', 0.4))
+    const yawOf = (c: ClipName) => (c === 'lie-read' ? bed.readYaw : bed.yaw)
+    return [
+      { k: 'walk', to: bed.stand, yaw: bed.out, ry: 0 },
+      { k: 'trans', clip: 'sit-down', from: { x: bed.stand.x, z: bed.stand.z, yaw: bed.out }, to: { x: bed.sit.x, z: bed.sit.z, yaw: bed.out }, ry: [0, this.sitYBed()], posture: 'bedsit' },
+      { k: 'trans', clip: 'lie-down', from: { x: bed.sit.x, z: bed.sit.z, yaw: bed.out }, to: { x: bed.lie.x, z: bed.lie.z, yaw: bed.yaw }, swivel: [0.1, 0.9], ry: [BED_TOP, BED_TOP], posture: 'lie' },
+      { k: 'loop', clip: first, ry: BED_TOP, yaw: yawOf(first), fade: 0.6 },
+    ]
+  }
+
+  private standSteps(): Step[] {
+    const s = this.world.spot(this.inp.at)
+    return [{ k: 'walk', to: s.pos, yaw: s.face, ry: 0 }, { k: 'loop', clip: this.lastIdle, secs: rand(8, 14), ry: 0, yaw: s.face }]
+  }
+
+  private restFor(posture: Posture): ClipName {
+    const a = this.activity()
+    const i = this.inp
+    const busy = i.typing || i.replying
+    if (posture === 'chair') return this.speakingFor > 0 ? 'sit-talk' : busy ? 'typing' : 'sit-idle'
+    if (posture === 'lie') {
+      if (a === 'asleep') return 'sleep'
+      if (a === 'reading') return 'lie-read'
+      return this.speakingFor > 0 ? 'lie-talk' : busy || i.attending ? 'lie-nod' : 'lie-idle'
+    }
+    return this.lastIdle
+  }
+
+  // ---- the frame ----
+
+  update(dt: number) {
+    this.clockT += dt
+    this.dwell += dt
+    this.speakingFor = this.inp.speaking ? 1 : Math.max(0, this.speakingFor - dt)
+    const g = this.goal()
+    const b = this.body
+    if (!this.started) {
+      this.started = true
+      this.snap(g)
+      return
+    }
+    // Told to be at another thing while standing about: go there.
+    if (g.key === 'stand' && b.posture === 'stand' && this.lastAt && this.lastAt !== this.inp.at && !b.locked) b.run(this.standSteps())
+    this.lastAt = this.inp.at
+
+    // Sitting or lying, she stays on the chair or the bed as it slides.
+    if (b.posture === 'chair') b.snapRoot(this.world.seatNow())
+    else if (b.posture === 'lie') b.snapRoot(this.world.lieNow())
+
+    // A new goal: plan the way there.
+    if (g.key !== this.goalKey) {
+      this.goalKey = g.key
+      this.replan(g)
+    }
+    // Arrived (nothing planned): live there.
+    if (b.pending === 0 && !b.locked) this.live(g, dt)
+    this.asleep = this.activity() === 'asleep' && b.posture === 'lie' && b.clip === 'sleep'
+    this.glanceTv = this.glanceFor > 0
+    this.state = `${this.activity()} / ${b.posture} / ${b.clip}`
+  }
+
+  // The first moment: she is already where the activity puts her.
+  private snap(g: { key: string; posture: Posture }) {
+    const b = this.body
+    this.lastAt = this.inp.at
+    this.goalKey = g.key === 'shelf' ? 'bed' : g.key
+    if (g.key === 'chair') {
+      const c = this.world.chair(0.4)
+      b.place(c.seat.x, c.seat.z, c.yaw, 'chair')
+      b.run([{ k: 'loop', clip: this.restFor('chair'), ry: 0, yaw: c.yaw }])
+    } else if (g.key === 'stand') {
+      const s = this.world.spot(this.inp.at)
+      b.place(s.pos.x, s.pos.z, s.face, 'stand')
+      b.run([{ k: 'loop', clip: this.lastIdle, secs: rand(8, 14), ry: 0, yaw: s.face }])
+    } else {
+      const bed = this.world.bed(0.4)
+      const first = this.restFor('lie')
+      b.place(bed.lie.x, bed.lie.z, first === 'lie-read' ? bed.readYaw : bed.yaw, 'lie')
+      b.run([{ k: 'loop', clip: first, ry: BED_TOP, yaw: first === 'lie-read' ? bed.readYaw : bed.yaw, fade: 0.2 }])
+      if (this.activity() === 'reading') { this.shelfVisited = true; this.onBook(true) }
+    }
+  }
+
+  // Moved furniture takes her with it while she sits or lies on it.
+  retarget() {
+    const b = this.body
+    if (this.goalKey === 'stand' && b.posture === 'stand' && !b.locked) b.run(this.standSteps())
+  }
+
+  private replan(g: { key: string; posture: Posture }) {
+    const b = this.body
+    this.nextVariation = rand(20, 40)
+    let steps: Step[] = []
+    const wave: Step[] = this.wavePending ? [{ k: 'once', clip: 'wave', ry: 0, fade: 0.35 }] : []
+    if (g.key === 'chair') {
+      if (b.posture === 'chair') { this.rest = ''; return }
+      const up = this.getUp()
+      if (this.wavePending && (up.length || b.posture === 'stand')) steps = [...up, ...wave, ...this.sitSteps()]
+      else steps = [...up, ...this.sitSteps()]
+      this.wavePending = false
+    } else if (g.key === 'bed') {
+      if (b.posture === 'lie') { this.rest = ''; return }
+      steps = [...this.getUp(), ...this.lieSteps(this.restFor('lie'))]
+      // The book is already in her hand when she sits on the bed.
+      if (this.activity() === 'reading') steps.splice(steps.length - 1, 0, { k: 'call', fn: () => this.onBook(true) })
+      this.wavePending = false
+    } else if (g.key === 'shelf') {
+      const s = this.world.spot('bookshelf')
+      steps = [
+        ...this.getUp(),
+        { k: 'walk', to: s.pos, yaw: s.face, ry: 0 },
+        { k: 'loop', clip: 'idle-female', secs: 0.6, ry: 0, yaw: s.face },
+        { k: 'once', clip: 'look-around', secs: 1.6, ry: 0, yaw: s.face, fade: 0.4 },
+        { k: 'call', fn: () => { this.onBook(true); this.shelfVisited = true } },
+        { k: 'loop', clip: 'idle-female', secs: 0.8, ry: 0, yaw: s.face },
+      ]
+    } else {
+      if (b.posture !== 'stand') steps = [...this.getUp(), ...this.standSteps()]
+      else steps = this.standSteps()
+      this.wavePending = false
+      this.nextOuting = rand(15, 40)
+    }
+    if (this.activity() !== 'reading') steps.unshift({ k: 'call', fn: () => this.onBook(false) })
+    this.rest = ''
+    b.run(steps)
+    // A shelf visit leads on to the bed once it is done.
+    if (g.key === 'shelf') {
+      b.append([{ k: 'call', fn: () => { this.goalKey = '' } }])
+    }
+  }
+
+  // At the goal and idle: choose the loop that fits what is going on.
+  private live(g: { key: string; posture: Posture }, dt: number) {
+    const b = this.body
+    if (g.key === 'shelf') return
+    if (b.posture === 'stand') return this.liveStanding(dt)
+    if (b.posture !== g.posture) return
+    const want = this.restFor(g.posture)
+    if (this.rest === '') this.rest = b.clip as ClipName
+    if (want !== this.rest && this.dwell > 1.4) {
+      this.rest = want
+      this.dwell = 0
+      this.switchRest(want, g.posture)
+    }
+    // The reading ones now and then lift their eyes.
+    if (g.posture === 'lie' && this.activity() === 'reading' && this.rest === 'lie-read') {
+      this.nextVariation -= dt
+      if (this.nextVariation <= 0) {
+        this.nextVariation = rand(20, 40)
+        const bed = this.world.bed(0.4)
+        const v: ClipName = Math.random() < 0.5 ? 'lie-idle' : 'lie-nod'
+        b.run([
+          { k: 'loop', clip: v, secs: v === 'lie-idle' ? rand(3, 5) : 2.8, ry: BED_TOP, yaw: bed.yaw, fade: 0.7 },
+          { k: 'loop', clip: 'lie-read', ry: BED_TOP, yaw: bed.readYaw, fade: 0.7 },
+        ])
+        this.dwell = 0
+      }
+    }
+    // Sitting, she looks at the TV now and then.
+    if (g.posture === 'chair') {
+      if (this.glanceFor > 0) this.glanceFor -= dt
+      else {
+        this.nextGlance -= dt
+        if (this.nextGlance <= 0) {
+          this.glanceFor = rand(1.8, 3.2)
+          this.nextGlance = rand(9, 22)
+        }
+      }
+    } else this.glanceFor = 0
+  }
+
+  // A different loop in the same posture, with the little clips between.
+  private switchRest(to: ClipName, posture: Posture) {
+    const b = this.body
+    const from = b.clip as ClipName
+    if (posture === 'chair') {
+      const c = this.world.chair(0.4)
+      const steps: Step[] = []
+      if (from === 'typing' && to !== 'typing') steps.push({ k: 'once', clip: 'type-to-sit', ry: 0, yaw: c.yaw })
+      if (to === 'typing' && from !== 'typing') steps.push({ k: 'once', clip: 'sit-to-type', ry: 0, yaw: c.yaw })
+      steps.push({ k: 'loop', clip: to, ry: 0, yaw: c.yaw, fade: 0.5 })
+      b.run(steps)
+    } else if (posture === 'lie') {
+      const bed = this.world.bed(0.4)
+      b.run([{ k: 'loop', clip: to, ry: BED_TOP, yaw: to === 'lie-read' ? bed.readYaw : bed.yaw, fade: 0.6 }])
+    }
+  }
+
+  // Standing about: idle variants, and now and then an outing.
+  private liveStanding(dt: number) {
+    const b = this.body
+    if (b.pending > 0 || b.locked) return
+    // A step is on (an outing or a loop with a time): let it run.
+    if (b.busy) return
+    this.nextOuting -= dt
+    const spot = this.world.spot(this.inp.at)
+    const here: Step = { k: 'walk', to: spot.pos, yaw: spot.face, ry: 0 }
+    if (this.nextOuting <= 0) {
+      this.nextOuting = rand(30, 90)
+      const evening = this.world.hour() >= 20 || this.world.hour() < 6
+      const kinds: [string, number][] = [
+        ['window', 2], ['mirror', 2], ['stretch', 1], ['yawn', evening ? 4 : 1], ['look', 1], ['desk', 1.5],
+      ]
+      const pool = kinds.filter(([k]) => k !== this.lastOuting)
+      let r = Math.random() * pool.reduce((a, [, w]) => a + w, 0)
+      let kind = pool[0][0]
+      for (const [k, w] of pool) {
+        if ((r -= w) <= 0) { kind = k; break }
+      }
+      this.lastOuting = kind
+      b.run(this.outing(kind, here))
+      this.state = `outing ${kind}`
+      return
+    }
+    // Between outings: mostly standing, the idle changing now and then.
+    this.lastIdle = this.lastIdle === 'idle-female' ? 'happy-idle' : 'idle-female'
+    b.append([{ k: 'loop', clip: this.lastIdle, secs: rand(9, 18), ry: 0, yaw: spot.face, fade: 0.8 }])
+  }
+
+  private outing(kind: string, here: Step): Step[] {
+    const stay = (s: { pos: Pt; face: number }): Step[] => [{ k: 'walk', to: s.pos, yaw: s.face, ry: 0 }]
+    switch (kind) {
+      case 'window': {
+        const s = this.world.spot('window')
+        return [...stay(s), { k: 'loop', clip: 'gaze', secs: rand(10, 18), ry: 0, yaw: s.face }, here, { k: 'loop', clip: this.lastIdle, ry: 0, secs: 4 }]
+      }
+      case 'mirror': {
+        const s = this.world.spot('mirror')
+        return [
+          ...stay(s),
+          { k: 'loop', clip: 'idle-female', secs: 2.2, ry: 0, yaw: s.face },
+          { k: 'once', clip: 'neck-stretch', ry: 0, yaw: s.face },
+          { k: 'loop', clip: 'happy-idle', secs: 2, ry: 0, yaw: s.face },
+          here, { k: 'loop', clip: this.lastIdle, ry: 0, secs: 4 },
+        ]
+      }
+      case 'stretch': return [{ k: 'once', clip: 'stretch', ry: 0 }, { k: 'loop', clip: this.lastIdle, ry: 0, secs: 6 }]
+      case 'yawn': return [{ k: 'once', clip: 'yawn', ry: 0 }, { k: 'loop', clip: this.lastIdle, ry: 0, secs: 6 }]
+      case 'look': return [{ k: 'once', clip: 'look-around', ry: 0 }, { k: 'loop', clip: this.lastIdle, ry: 0, secs: 6 }]
+      default: {
+        // A while at the desk, then back.
+        return [
+          ...this.sitSteps('sit-idle', rand(20, 40)),
+          { k: 'call', fn: () => { this.deskExit() } },
+        ]
+      }
+    }
+  }
+
+  // Up from the chair after a while at the desk, and back to where she was.
+  private deskExit() {
+    const b = this.body
+    if (b.posture !== 'chair' || this.goalKey !== 'stand') return
+    b.run([...this.getUp(), ...this.standSteps()])
+  }
+}
+
+export { FADE, wrap }

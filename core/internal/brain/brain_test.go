@@ -2456,3 +2456,121 @@ func TestUnwriteDropsOneOfHerRules(t *testing.T) {
 		t.Error("took a line that does not exist")
 	}
 }
+
+func TestHerRoom(t *testing.T) {
+	r := newRig(t)
+	room := r.b.HerRoom()
+	if room.Clarke.At != "computer" || len(room.Objects) != 8 {
+		t.Fatalf("unexpected room: %+v", room)
+	}
+	r.say("hello")
+	if got := r.b.HerRoom().Clarke.Doing; !strings.Contains(got, "Talking") {
+		t.Errorf("doing while talking: %q", got)
+	}
+	r.b.S.Set("state", "asleep")
+	if at := r.b.HerRoom().Clarke.At; at != "bed" {
+		t.Errorf("asleep but at %q", at)
+	}
+}
+
+func TestSkyOf(t *testing.T) {
+	for code, want := range map[int]string{0: "clear", 2: "cloudy", 3: "overcast", 45: "fog", 53: "drizzle", 63: "rain", 81: "rain", 73: "snow", 86: "snow", 95: "storm"} {
+		if got := skyOf(code); got != want {
+			t.Errorf("skyOf(%d) = %q, want %q", code, got, want)
+		}
+	}
+}
+
+func TestShePutsThingsWhereSheWants(t *testing.T) {
+	r := newRig(t)
+	if _, err := r.b.moveThing("radio", "under-window"); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.b.layout()["radio"]; got != "under-window" {
+		t.Fatalf("radio at %q", got)
+	}
+	// Moving onto the TV's place swaps the two.
+	res, err := r.b.moveThing("radio", "back-left")
+	if err != nil || res["swapped_with"] != "tv" || r.b.layout()["tv"] != "under-window" {
+		t.Fatalf("swap: %v %v %v", res, err, r.b.layout())
+	}
+	if _, err := r.b.moveThing("bed", "by-door"); err == nil {
+		t.Error("the bed fit by the door")
+	}
+	// The desk cannot be swapped into the small place under the window.
+	if _, err := r.b.moveThing("tv", "back-middle"); err == nil || r.b.layout()["computer"] != "back-middle" {
+		t.Errorf("desk swapped into a place too small for it: %v", err)
+	}
+	if _, err := r.b.moveThing("radio", "front-middle"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.b.moveThing("window", "back-left"); err == nil {
+		t.Error("moved the window")
+	}
+	if note := r.b.roomNote(); !strings.Contains(note, "Radio, at the front, in the middle") || !strings.Contains(note, "TV, under the window") {
+		t.Errorf("note does not follow her layout: %s", note)
+	}
+}
+
+func TestSheSeesThroughHerOwnEyes(t *testing.T) {
+	r := newRig(t)
+	sig, stop := r.b.Bus.Subscribe()
+	defer stop()
+	go func() {
+		for s := range sig {
+			if s.Kind == "room_look" {
+				id := s.Data.(map[string]any)["id"].(int64)
+				r.b.Seen(id, "data:image/jpeg;base64,AAAA")
+				return
+			}
+		}
+	}()
+	res := r.b.lookAt(context.Background(), "tv")
+	if !strings.Contains(res["seen"].(string), "own eyes") {
+		t.Fatalf("no still: %v", res)
+	}
+	if r.b.HerRoom().Clarke.Looking != "tv" {
+		t.Error("she is not looking at the TV")
+	}
+	if r.b.eyesStill() == "" || r.b.eyesStill() != "" {
+		t.Error("the still should be handed over exactly once")
+	}
+}
+
+func TestSeesWork(t *testing.T) {
+	for _, d := range []string{"I can see the code you're building for me.", "I can see your screen from here."} {
+		if !seesWork(d) {
+			t.Errorf("missed %q", d)
+		}
+	}
+	if seesWork("I can see you smiling.") {
+		t.Error("seeing them is not seeing their work")
+	}
+}
+
+func TestSheStaysInBedWhenSentToSleep(t *testing.T) {
+	r := newRig(t)
+	r.say("go to sleep now")
+	r.b.S.Set(turnedInKey, r.b.Now().Add(time.Second).Format(time.RFC3339))
+	if a := r.b.HerRoom().Clarke.Activity; a != "asleep" {
+		t.Fatalf("activity %q after being sent to bed", a)
+	}
+	if !r.b.turnedIn() {
+		t.Fatal("not turned in")
+	}
+	// Talking to her again wakes her.
+	r.now = r.now.Add(10 * time.Minute)
+	r.say("morning!")
+	if r.b.turnedIn() || r.b.HerRoom().Clarke.Activity == "asleep" {
+		t.Error("still asleep after being spoken to")
+	}
+}
+
+func TestRestingIsLyingInBedAwake(t *testing.T) {
+	r := newRig(t)
+	r.b.setRoomChoice(restingKey, "bed", 20*time.Minute)
+	v := r.b.HerRoom()
+	if v.Clarke.At != "bed" || v.Clarke.Activity != "resting" {
+		t.Errorf("resting: %+v", v.Clarke)
+	}
+}

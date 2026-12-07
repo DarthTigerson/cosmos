@@ -209,7 +209,9 @@ func (b *Brain) deliverOne(ctx context.Context, cfg config.Config, now time.Time
 		if i.Kind == "curiosity" {
 			continue
 		}
-		if gate(cfg, now, i.Kind, last, count) != "" {
+		// Turned in for the night when asked, she holds everything but
+		// reminders until they talk to her again.
+		if gate(cfg, now, i.Kind, last, count) != "" || (i.Kind != "reminder" && b.turnedIn()) {
 			continue
 		}
 		if err := b.deliver(ctx, cfg, i); err != nil {

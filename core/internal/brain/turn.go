@@ -211,6 +211,12 @@ func (b *Brain) routeSystem(cfg config.Config) string {
 		`"What do you think I should cook tonight?" -> {"intent":"chat","mode":"once","steps":[]}`,
 		`"Your logs say you are feeling uneasy, what is wrong?" -> {"intent":"self","mode":"once","steps":[{"tool":"self.check"}]}`,
 		`"Did something go wrong just now? It didn't save" -> {"intent":"self","mode":"once","steps":[{"tool":"self.check"}]}`,
+		`"look at the tv" -> {"intent":"self","mode":"once","steps":[{"tool":"room.look","name":"tv"}]}`,
+		`"what can you see in your room?" -> {"intent":"self","mode":"once","steps":[{"tool":"room.look","name":"window"}]}`,
+		`"go sit by the window" -> {"intent":"self","mode":"once","steps":[{"tool":"room.go","name":"window"}]}`,
+		`"go to sleep, goodnight" -> {"intent":"self","mode":"once","steps":[{"tool":"sleep.now"}]}`,
+		`"lie down for a bit" -> {"intent":"self","mode":"once","steps":[{"tool":"room.rest"}]}`,
+		`"put the radio under the window" -> {"intent":"self","mode":"once","steps":[{"tool":"room.move","name":"radio","place":"under-window"}]}`,
 		`"How are you feeling today?" -> {"intent":"chat","mode":"once","steps":[]}`,
 		`"Cancel my dentist appointment" -> {"intent":"calendar","mode":"steps","steps":[{"tool":"calendar.list","from":"` + today + `","to":"` + week + `"}]}`,
 	}, "\n")
@@ -904,6 +910,7 @@ func (b *Brain) writerParts(cfg config.Config, mood Mood, query string) (fixed, 
 		fmt.Sprintf("Your mood right now: %s (warmth %.1f, energy %.1f, confidence %.1f, each 0 to 1). Let it show in how you talk. Do not describe or mention your mood unless you are asked how you feel.",
 			mood.Describe(now), mood.Warmth, mood.Energy, mood.Confidence),
 		"It is "+now.Format("Monday 2 January 2006, 15:04")+".",
+		b.roomNote(),
 	)
 	return fixed, strings.Join(parts, "\n"), strings.Join(known, "\n")
 }
@@ -941,12 +948,21 @@ func (b *Brain) compose(ctx context.Context, t *trace, cfg config.Config, mood M
 	} else {
 		msgs = append(msgs, llm.Message{Role: "user", Content: ask})
 	}
+	// A still from her own eyes, when she looked at something in her room
+	// for this reply.
+	eyes := ""
+	if strings.Contains(factsJSON, "room.look") {
+		eyes = b.eyesStill()
+	}
 	if said := saidOf(ctx); cfg.Sees() {
-		// The camera's still and the pasted pictures ride together on the
-		// newest message.
+		// The camera's still, her own eyes' still and the pasted pictures
+		// ride together on the newest message.
 		var pics []string
 		if said.Seen != "" {
 			pics = append(pics, said.Seen)
+		}
+		if eyes != "" {
+			pics = append(pics, eyes)
 		}
 		pics = append(pics, said.Pictures...)
 		if len(pics) > 0 {
@@ -1089,7 +1105,11 @@ func (b *Brain) compose(ctx context.Context, t *trace, cfg config.Config, mood M
 				feedback = "it promises to keep watching, monitoring or checking something after this reply, and nothing you have does that. Say plainly that you cannot keep watching it, or leave the promise out."
 				return "", errors.New(feedback)
 			}
-			if saidOf(ctx).Seen == "" && len(saidOf(ctx).Pictures) == 0 && claimsSenses(draft) {
+			if seesWork(draft) {
+				feedback = "it says you can see their code, their screen or what they are building. You cannot: at most your camera shows them, not their work. Leave that out."
+				return "", errors.New(feedback)
+			}
+			if saidOf(ctx).Seen == "" && eyes == "" && len(saidOf(ctx).Pictures) == 0 && claimsSenses(draft) {
 				feedback = "it says you can see or hear something right now, but no picture or sound came with this message. You only have their words."
 				return "", errors.New(feedback)
 			}

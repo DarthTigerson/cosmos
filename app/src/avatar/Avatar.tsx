@@ -8,6 +8,7 @@ import type { Watching } from './sight'
 import { sentences, Speaker } from './speech'
 import { shownFor } from './feelings'
 import { Stage } from './stage'
+import { setHerSpeaking } from './herVoice'
 
 type Ear = 'off' | 'listening' | 'hearing' | 'writing'
 
@@ -121,6 +122,7 @@ export function Avatar({ state, working, onSay, view, mindCount, readOut, onRead
     sp.onMouth = (m) => stage.current?.setMouth(m)
     sp.onState = (on) => {
       setSpeaking(on)
+      setHerSpeaking(on)
       if (!on && reading.current !== null) {
         reading.current = null
         readDone.current?.()

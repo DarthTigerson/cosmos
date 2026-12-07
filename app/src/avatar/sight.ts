@@ -2,6 +2,7 @@
 // fetched from outside, and no picture leaves the Mac.
 import wasmLoaderPath from '../../node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_internal.js?url'
 import wasmBinaryPath from '../../node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_internal.wasm?url'
+import { setSightStream } from './sightStream'
 
 // What she sees through the camera, and what she makes of it. She picks
 // for herself, from the picture:
@@ -77,6 +78,8 @@ export async function openSight(
   video.muted = true
   video.playsInline = true
   await video.play()
+  // Her TV in the room shows this same stream; it never opens the camera.
+  setSightStream(stream)
 
   const worker = new Worker(new URL('./sightWorker.ts', import.meta.url), { type: 'module' })
   worker.postMessage({ kind: 'start', urls: { loader: full(wasmLoaderPath), wasm: full(wasmBinaryPath), model: full(MODEL) } })
@@ -130,6 +133,7 @@ export async function openSight(
       stopped = true
       window.clearInterval(timer)
       worker.terminate()
+      setSightStream(null, stream)
       for (const track of stream.getTracks()) track.stop()
       video.srcObject = null
     },

@@ -83,6 +83,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/sessions/{id}/open", s.auth(s.openSession))
 	mux.HandleFunc("GET /api/runs/{id}", s.auth(s.run))
 	mux.HandleFunc("GET /api/mind", s.auth(s.mind))
+	mux.HandleFunc("GET /api/room", s.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, s.B.HerRoom()) }))
+	mux.HandleFunc("POST /api/room/eyes", s.auth(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			ID    int64  `json:"id"`
+			Image string `json:"image"`
+		}
+		if json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&in) != nil || !s.B.Seen(in.ID, in.Image) {
+			writeJSON(w, 400, map[string]string{"error": "no look is waiting for that picture"})
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	}))
 	mux.HandleFunc("GET /api/sleep", s.auth(s.sleepView))
 	mux.HandleFunc("POST /api/sleep", s.auth(s.sleepNow))
 	mux.HandleFunc("POST /api/proposals/{id}", s.auth(s.decide))

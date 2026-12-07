@@ -1,0 +1,1004 @@
+import * as THREE from 'three'
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { type VRM, VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm'
+import { ease } from '../avatar/stage'
+import { type Built, WINDOW, buildRoom } from './furniture'
+import { Life, Saccades } from './life'
+import { Behaviour, type Inputs, type World } from './behaviour'
+import { Body } from './body'
+import { BookProp } from './book'
+import { ClipBank, type ClipName, SPECS } from './clips'
+import { Navigator, type Pt, type Rect } from './paths'
+import type { RoomActivity, ShelfBook } from '../types'
+import { DEFAULT_PLACE, PLACES, type Place, frameOf, sideOf, spotOf } from './places'
+import { type Falling, type Outside, type SkyKind, coverOf, makeRain, makeSnow, paintSky, phaseAt } from './weather'
+
+// The room is a small home of her abilities: every object is something she
+// can really do. Thomas can orbit it and click things; her figure stands at
+// whatever she is using. Units are metres, x to the right, z toward the
+// viewer, y up. The back wall is along z = 0 and the left wall along x = 0.
+// The look is the approved three.js mockup; the objects are in furniture.ts,
+// the surfaces in textures.ts, the weather in weather.ts, her life in life.ts.
+
+export type RoomId = 'computer' | 'tv' | 'bookshelf' | 'radio' | 'window' | 'mirror' | 'bed' | 'door'
+
+export interface RoomLabel {
+  id: RoomId
+  name: string
+  ability: string
+}
+
+const FRAME = 1 / 30
+const AMBER = 0xe0a458
+const TINT = 0x3a2410
+
+// Her TV screen, where she looks when Thomas's camera shows there, is read
+// live from the glass, since the TV can be moved.
+const SCREEN_ASPECT = 1.08 / 0.62
+// How long an object takes to slide to its new place.
+const SLIDE = 1.2
+
+// Her facing. A heading `yaw` points along (sin yaw, 0, cos yaw), so yaw 0 is
+// +z, toward the viewer, and atan2(dx, dz) is the heading to a point.
+// VRMUtils.rotateVRM0 turns a VRM 0 model (which faces -z natively) round by
+// PI so it faces +z like a VRM 1 model, and that rotation lives in
+// scene.rotation.y. So the scene's rotation is the heading plus that PI for a
+// VRM 0 model, and the heading alone for a VRM 1 model. Writing the heading
+// straight into rotation.y threw the PI away and left a VRM 0 model facing
+// the opposite way to everything it was meant to look at.
+
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t
+
+export class RoomStage {
+  private renderer: THREE.WebGLRenderer
+  private labels = new CSS2DRenderer()
+  private scene = new THREE.Scene()
+  private camera = new THREE.PerspectiveCamera(46, 1, 0.05, 60)
+  private controls: OrbitControls
+  private built: Built
+  private pmrem: THREE.PMREMGenerator
+  private envTarget: THREE.WebGLRenderTarget
+  private envRoom = new RoomEnvironment()
+  private tags = new Map<RoomId, CSS2DObject>()
+  private ray = new THREE.Raycaster()
+  private reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+  // Materials swapped for a tinted copy when picked, kept to restore and free.
+  private tinted = new Map<THREE.Mesh, { original: THREE.Material; hex: number }>()
+  private selected: RoomId | null = null
+  private vrm: VRM | null = null
+  private life: Life | null = null
+  private saccades = new Saccades()
+  // Where her eyes are pointed.
+  private gaze = new THREE.Object3D()
+  // Shown until the model loads, and kept if it never does.
+  private stand: THREE.Object3D
+  // Her heading, not the scene's rotation: see the note on facing above.
+  private yaw = 0
+  private modelYaw = 0
+  private turnErr = 0
+  // Her body, what she does and the book in her hand (body.ts, behaviour.ts).
+  private nav = new Navigator()
+  private body: Body | null = null
+  private behaviour: Behaviour | null = null
+  private book: BookProp | null = null
+  private inputs: Inputs = { activity: 'idle', attending: false, typing: false, replying: false, speaking: false, looking: null, at: 'computer' }
+  private footprints = new Map<string, Rect>()
+  private readingId: number | null = null
+  // Told when a clip changes: the lab logs it.
+  onClip: (clip: string, why: string) => void = () => {}
+  private at: RoomId = 'computer'
+  // What the core says she has turned to look at, and what her own eyes are
+  // on for the moment while a still is taken.
+  private looking: RoomId | null = null
+  private glance: RoomId | null = null
+  // Where each movable object stands (a place id), and those on their way.
+  private placeOf: Record<string, string> = { ...DEFAULT_PLACE }
+  private placesKnown = false
+  private slides = new Map<string, { from: Place; to: Place; t: number }>()
+  private anchors = new Map<RoomId, THREE.Vector3>()
+  private eyesQueue: Promise<unknown> = Promise.resolve()
+  // The user's camera on her TV.
+  private video: HTMLVideoElement | null = null
+  private feedTex: THREE.VideoTexture | null = null
+  private down = { x: 0, y: 0 }
+  private hovered = false
+  private last = 0
+  private t = 0
+  private raf = 0
+  private tmp = new THREE.Vector3()
+  private aimAt = new THREE.Vector3()
+  private disposed = false
+  private resize: ResizeObserver
+  // Weather outside.
+  private outside: Outside | null = null
+  private outsideAt = 0
+  private shown = { day: 0, warm: 0, cover: 0 }
+  private skyKey = ''
+  private fallKey = ''
+  private falling: Falling | null = null
+  private flashT = 0
+  private nextFlash = 8 + Math.random() * 12
+  onPick: (id: RoomId) => void = () => {}
+
+  constructor(private host: HTMLElement, items: RoomLabel[]) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'low-power' })
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping
+    this.renderer.toneMappingExposure = 1.05
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace
+    host.appendChild(this.renderer.domElement)
+    // The labels sit over the canvas but must not catch the pointer, or the
+    // room could neither be orbited nor clicked.
+    const over = this.labels.domElement
+    over.style.position = 'absolute'
+    over.style.inset = '0'
+    over.style.pointerEvents = 'none'
+    host.appendChild(over)
+
+    this.scene.background = new THREE.Color(0x0b0e17)
+    this.pmrem = new THREE.PMREMGenerator(this.renderer)
+    this.envTarget = this.pmrem.fromScene(this.envRoom, 0.04)
+    this.scene.environment = this.envTarget.texture
+    this.scene.environmentIntensity = 0.25
+
+    this.built = buildRoom(this.scene)
+    for (const item of items) this.addLabel(item)
+    this.scene.add(this.gaze)
+
+    // A capsule stands in for her until the model arrives.
+    this.stand = new THREE.Group()
+    const capsule = new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 1.0, 4, 12), new THREE.MeshStandardMaterial({ color: AMBER, roughness: 0.6 }))
+    capsule.position.y = 0.7
+    capsule.castShadow = true
+    this.stand.add(capsule)
+    this.scene.add(this.stand)
+    this.placeAt(this.at, true)
+    this.measureFootprints()
+    this.rebuildNav()
+
+    // A wide view from the front right, so the whole room, bed and door
+    // included, is in sight. The orbit stays on the open side of the walls.
+    const centre = new THREE.Vector3(2.95, 0.9, 2.2)
+    this.camera.position.set(centre.x + 5.6, centre.y + 4.9, centre.z + 7.0)
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement)
+    this.controls.target.copy(centre)
+    this.controls.enableDamping = true
+    this.controls.enablePan = false
+    this.controls.minDistance = 2.5
+    this.controls.maxDistance = 13
+    this.controls.maxPolarAngle = Math.PI / 2 - 0.06
+    this.controls.minAzimuthAngle = -0.2
+    this.controls.maxAzimuthAngle = 1.7
+
+    this.renderer.domElement.addEventListener('pointerdown', this.onDown)
+    this.renderer.domElement.addEventListener('pointerup', this.onUp)
+    this.renderer.domElement.addEventListener('pointermove', this.onMove)
+    this.resize = new ResizeObserver(() => this.fit())
+    this.resize.observe(host)
+    this.fit()
+    this.applyWeather(0, true)
+    this.raf = requestAnimationFrame(this.tick)
+  }
+
+  private fit() {
+    const box = this.host.getBoundingClientRect()
+    if (box.width < 2 || box.height < 2) return
+    this.renderer.setSize(box.width, box.height)
+    this.labels.setSize(box.width, box.height)
+    const aspect = box.width / box.height
+    this.camera.aspect = aspect
+    // Pull back on narrow rails so the whole room still fits.
+    this.camera.fov = aspect < 0.9 ? 62 : aspect < 1.3 ? 52 : 46
+    this.camera.updateProjectionMatrix()
+  }
+
+  // ---------- labels and picking ----------
+
+  // The label shows only for the selected object, above it.
+  private addLabel(item: RoomLabel) {
+    const group = this.built.groups[item.id]
+    if (!group) return
+    const text = document.createElement('div')
+    text.className = 'room-label'
+    const title = document.createElement('b')
+    title.textContent = item.name
+    const sub = document.createElement('span')
+    sub.textContent = item.ability
+    text.append(title, sub)
+    const label = new CSS2DObject(text)
+    group.updateWorldMatrix(true, true)
+    const b = new THREE.Box3().setFromObject(group)
+    // The window's group includes the far sky; its label belongs on the glass.
+    const z = item.id === 'window' ? 0 : (b.min.z + b.max.z) / 2
+    // Kept in the group's own frame so the label follows it when it moves.
+    this.anchors.set(item.id, group.worldToLocal(new THREE.Vector3((b.min.x + b.max.x) / 2, b.max.y + 0.12, z)))
+    label.position.set(0, 0, 0)
+    label.visible = false
+    this.scene.add(label)
+    this.tags.set(item.id, label)
+  }
+
+  private tint(id: RoomId, on: boolean) {
+    this.built.groups[id]?.traverse((o) => {
+      const mesh = o as THREE.Mesh
+      const m = mesh.material as THREE.MeshStandardMaterial | undefined
+      // The lamp shades are driven by the hour and must keep their material.
+      if (!mesh.isMesh || !m?.emissive || this.built.screenMats.has(m) || this.built.shades.includes(m) || mesh === this.built.tvGlass) return
+      let saved = this.tinted.get(mesh)
+      if (!saved) {
+        // Each piece gets its own copy so the glow does not spread to
+        // everything that shares the material.
+        saved = { original: m, hex: m.emissive.getHex() }
+        this.tinted.set(mesh, saved)
+        mesh.material = m.clone()
+      }
+      ;(mesh.material as THREE.MeshStandardMaterial).emissive.setHex(on ? TINT : saved.hex)
+    })
+  }
+
+  // Selecting warms the object and shows its label.
+  setSelected(id: RoomId | null) {
+    if (this.selected) {
+      this.tint(this.selected, false)
+      const old = this.tags.get(this.selected)
+      if (old) old.visible = false
+    }
+    this.selected = id
+    if (id) {
+      this.tint(id, true)
+      const tag = this.tags.get(id)
+      if (tag) tag.visible = true
+    }
+  }
+
+  private idAt(e: PointerEvent): RoomId | null {
+    const box = this.renderer.domElement.getBoundingClientRect()
+    const pointer = new THREE.Vector2(((e.clientX - box.left) / box.width) * 2 - 1, -((e.clientY - box.top) / box.height) * 2 + 1)
+    this.ray.setFromCamera(pointer, this.camera)
+    for (const hit of this.ray.intersectObjects(Object.values(this.built.groups), true)) {
+      let o: THREE.Object3D | null = hit.object
+      while (o && !o.userData?.id) o = o.parent
+      if (o) return o.userData.id as RoomId
+    }
+    return null
+  }
+
+  private onDown = (e: PointerEvent) => {
+    this.down = { x: e.clientX, y: e.clientY }
+  }
+
+  // A click is a press and release that did not travel; a drag is an orbit.
+  private onUp = (e: PointerEvent) => {
+    if (Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) > 5) return
+    const id = this.idAt(e)
+    if (id) this.onPick(id)
+  }
+
+  private onMove = (e: PointerEvent) => {
+    const over = e.buttons ? false : this.idAt(e) !== null
+    if (over !== this.hovered) {
+      this.hovered = over
+      this.renderer.domElement.style.cursor = over ? 'pointer' : ''
+    }
+  }
+
+  // ---------- places ----------
+
+  // Told where each movable object stands. The first time it simply is
+  // there; after that a change slides it over.
+  setPlaces(places: Partial<Record<string, string>>) {
+    const first = !this.placesKnown
+    this.placesKnown = true
+    let atMoved = false
+    for (const id of Object.keys(DEFAULT_PLACE)) {
+      const to = places[id]
+      if (!to || !PLACES[to] || to === this.placeOf[id]) continue
+      const g = this.built.groups[id]
+      if (!g) continue
+      this.placeOf[id] = to
+      this.built.arrange(id, PLACES[to])
+      if (id === this.at) atMoved = true
+      if (first || this.reduced) {
+        g.position.set(PLACES[to].x, 0, PLACES[to].z)
+        g.rotation.y = PLACES[to].yaw
+        this.slides.delete(id)
+      } else {
+        this.slides.set(id, { from: { x: g.position.x, z: g.position.z, yaw: g.rotation.y }, to: PLACES[to], t: 0 })
+      }
+    }
+    this.rebuildNav()
+    // She goes to where the thing will stand, walking if it is not the first.
+    if (atMoved) this.placeAt(this.at, first)
+    this.behaviour?.retarget()
+  }
+
+  private slide(dt: number) {
+    for (const [id, s] of this.slides) {
+      s.t = Math.min(1, s.t + dt / SLIDE)
+      const k = s.t * s.t * (3 - 2 * s.t)
+      const g = this.built.groups[id]
+      g.position.set(lerp(s.from.x, s.to.x, k), 0, lerp(s.from.z, s.to.z, k))
+      g.rotation.y = s.from.yaw + wrap(s.to.yaw - s.from.yaw) * k
+      if (s.t >= 1) this.slides.delete(id)
+    }
+    this.tags.forEach((tag, id) => {
+      const g = this.built.groups[id]
+      const a = this.anchors.get(id)
+      if (!g || !a || !tag.visible) return
+      g.updateWorldMatrix(true, false)
+      tag.position.copy(a).applyMatrix4(g.matrixWorld)
+    })
+  }
+
+  // The frame an object will have once it has arrived, so she can go to it
+  // before it does.
+  private frame(id: RoomId): THREE.Matrix4 {
+    const p = PLACES[this.placeOf[id]]
+    if (p) return frameOf(p)
+    const g = this.built.groups[id]
+    g.updateWorldMatrix(true, false)
+    return g.matrixWorld
+  }
+
+  private side(id: RoomId) {
+    const p = PLACES[this.placeOf[id]]
+    return p ? sideOf(p) : 1
+  }
+
+  // Where she stands for an object, what she looks at there, and the heading
+  // that faces it.
+  private spot(id: RoomId) {
+    const s = spotOf(id, this.side(id))
+    const m = this.frame(id)
+    const pos = new THREE.Vector3(s.stand[0], 0, s.stand[1]).applyMatrix4(m)
+    const look = new THREE.Vector3(...s.look).applyMatrix4(m)
+    return { pos, look, face: Math.atan2(look.x - pos.x, look.z - pos.z) }
+  }
+
+  // The same point on the object as it is this moment, sliding or not.
+  private liveLook(id: RoomId, into = new THREE.Vector3()) {
+    const g = this.built.groups[id]
+    const s = spotOf(id, this.side(id))
+    g.updateWorldMatrix(true, false)
+    return into.set(...s.look).applyMatrix4(g.matrixWorld)
+  }
+
+  // ---------- her ----------
+
+  setAt(id: RoomId) {
+    if (id === this.at) return
+    this.at = id
+    this.inputs.at = id
+    this.behaviour?.set({ at: id })
+    this.placeAt(id, false)
+  }
+
+  // What the core says she has turned to; null is back to what she is at.
+  setLooking(id: RoomId | null) {
+    this.looking = id
+    this.inputs.looking = id
+  }
+
+  // What the core says she is up to: asleep, reading, talking, idle, resting.
+  setActivity(a: RoomActivity | undefined) {
+    this.inputs.activity = a as RoomActivity
+    this.behaviour?.set({ activity: a as RoomActivity })
+  }
+
+  // The user is typing; she is writing a reply; her voice is playing.
+  setTyping(on: boolean) { this.inputs.typing = on; this.behaviour?.set({ typing: on }) }
+  setReplying(on: boolean) { this.inputs.replying = on; this.behaviour?.set({ replying: on }) }
+  setSpeaking(on: boolean) { this.inputs.speaking = on; this.behaviour?.set({ speaking: on }) }
+
+  // Her books, as the core lists them, and where their covers come from (a
+  // URL an <img> can load without a taint: the lab and the room give blob
+  // URLs).
+  setShelf(books: ShelfBook[] | null) {
+    this.built.shelf.set(books)
+    const reading = books?.find((b) => b.reading) ?? null
+    this.readingId = reading?.id ?? null
+    this.dressBook()
+  }
+
+  setCoverUrl(fn: (id: number) => Promise<string | null>) {
+    this.built.shelf.coverUrl = fn
+    this.built.shelf.onCover = (id) => {
+      if (id === this.readingId) this.dressBook()
+    }
+  }
+
+  // The cover of the book in her hand is the real one when there is one.
+  private dressBook() {
+    if (!this.book) return
+    const id = this.readingId
+    if (id === null) { this.book.setCover(null); return }
+    void this.built.shelf.ensure(id).then((c) => {
+      if (this.readingId === id) this.book?.setCover(c.tex, c.hue ?? undefined)
+    })
+  }
+
+  // The capsule that stands in for her goes straight to where she is at.
+  private placeAt(id: RoomId, jump: boolean) {
+    void jump
+    if (this.vrm) return
+    const { pos, face } = this.spot(id)
+    this.stand.position.copy(pos)
+    this.yaw = face
+    this.stand.rotation.y = face
+  }
+
+  private figure(): THREE.Object3D {
+    return this.vrm ? this.vrm.scene : this.stand
+  }
+
+  // ---- the floor: what blocks her, and where she sits and lies ----
+
+  // The footprint of each movable thing in its own frame, measured once.
+  private measureFootprints() {
+    this.scene.updateMatrixWorld(true)
+    for (const id of Object.keys(DEFAULT_PLACE)) {
+      const g = this.built.groups[id]
+      if (!g) continue
+      const skip = new Set<THREE.Object3D>()
+      // The desk chair is sat in, not walked round.
+      if (id === 'computer') this.built.chair.traverse((o) => skip.add(o))
+      const box = new THREE.Box3()
+      g.traverse((o) => {
+        const m = o as THREE.Mesh
+        if (m.isMesh && !skip.has(o)) box.expandByObject(m)
+      })
+      const inv = frameOf(PLACES[DEFAULT_PLACE[id]]).invert()
+      const local = new THREE.Box3()
+      for (const x of [box.min.x, box.max.x]) for (const z of [box.min.z, box.max.z]) local.expandByPoint(new THREE.Vector3(x, 0, z).applyMatrix4(inv))
+      this.footprints.set(id, { x0: local.min.x, x1: local.max.x, z0: local.min.z, z1: local.max.z })
+    }
+  }
+
+  // The grid again from where everything will stand.
+  private rebuildNav() {
+    const rects: Rect[] = []
+    for (const [id, f] of this.footprints) {
+      const p = PLACES[this.placeOf[id]]
+      if (!p) continue
+      const m = frameOf(p)
+      const b = new THREE.Box3()
+      for (const x of [f.x0, f.x1]) for (const z of [f.z0, f.z1]) b.expandByPoint(new THREE.Vector3(x, 0, z).applyMatrix4(m))
+      rects.push({ x0: b.min.x, x1: b.max.x, z0: b.min.z, z1: b.max.z })
+    }
+    // The floor lamp and the plant.
+    this.nav.set(rects, [{ x: 0.32, z: 0.34, r: 0.16 }, { x: 1.8, z: 4.2, r: 0.2 }])
+  }
+
+  // A point of an object's own frame, in the world: where it will be (the
+  // place it is going to) or where it is this moment (sliding or not).
+  private toWorld(id: 'computer' | 'bed', local: THREE.Vector3, live: boolean, inner?: THREE.Object3D) {
+    const g = this.built.groups[id]
+    const m = new THREE.Matrix4()
+    if (live) {
+      g.updateWorldMatrix(true, false)
+      m.copy(g.matrixWorld)
+    } else m.copy(this.frame(id))
+    const v = local.clone()
+    if (inner) {
+      inner.updateMatrix()
+      // inner is somewhere inside the group: carry its local matrix up to the group.
+      const chain = new THREE.Matrix4()
+      for (let o: THREE.Object3D | null = inner; o && o !== g; o = o.parent) chain.premultiply(o.matrix)
+      v.applyMatrix4(chain)
+    }
+    return { p: v.applyMatrix4(m), q: new THREE.Quaternion().setFromRotationMatrix(m) }
+  }
+
+  private chairPose(travel: number, live: boolean) {
+    const c = this.built.chair
+    const at = this.toWorld('computer', new THREE.Vector3(0, 0, 0.05), live, c)
+    // The chair turns with the desk and with its own twist.
+    const chainQ = new THREE.Quaternion()
+    for (let o: THREE.Object3D | null = c; o && o !== this.built.groups.computer; o = o.parent) chainQ.premultiply(o.quaternion)
+    const q = at.q.clone().multiply(chainQ)
+    const F = new THREE.Vector3(0, 0, -1).applyQuaternion(q)
+    const E = new THREE.Vector3(1, 0, 0).applyQuaternion(q)
+    const seat: Pt = { x: at.p.x, z: at.p.z }
+    // The side toward the middle of the room, unless that is blocked.
+    let sd = E.clone()
+    if ((2.95 - seat.x) * E.x + (2.3 - seat.z) * E.z < 0) sd.negate()
+    const spotOf = (d: THREE.Vector3): Pt => ({ x: seat.x + d.x * travel, z: seat.z + d.z * travel })
+    if (!this.nav.isFree(spotOf(sd)) && this.nav.isFree(spotOf(sd.clone().negate()))) sd = sd.negate()
+    return { seat, yaw: Math.atan2(F.x, F.z), stand: spotOf(sd), out: Math.atan2(sd.x, sd.z) }
+  }
+
+  private bedPose(travel: number, live: boolean) {
+    const side = this.side('bed')
+    const L = (x: number, z: number) => this.toWorld('bed', new THREE.Vector3(x, 0, z), live).p
+    const p = this.toWorld('bed', new THREE.Vector3(0, 0, 0), live)
+    const dir = (v: THREE.Vector3) => v.applyQuaternion(p.q)
+    const outV = dir(new THREE.Vector3(side, 0, 0))
+    const fwd = dir(new THREE.Vector3(0, 0, 1))
+    const z = 0.92
+    const yaw = Math.atan2(fwd.x, fwd.z)
+    const pt = (v: THREE.Vector3): Pt => ({ x: v.x, z: v.z })
+    return {
+      stand: pt(L(side * (0.55 + travel), z)), sit: pt(L(side * 0.55, z)), lie: pt(L(0, z)),
+      out: Math.atan2(outV.x, outV.z), yaw, readYaw: yaw - Math.PI / 2,
+    }
+  }
+
+  // What the lab and the console want to know.
+  debug() {
+    const b = this.body
+    return {
+      clip: b?.clip ?? '',
+      posture: b?.posture ?? 'stand',
+      state: this.behaviour?.state ?? '',
+      x: b ? b.x : this.figure().position.x,
+      z: b ? b.z : this.figure().position.z,
+      y: b ? b.y : 0,
+      yaw: b ? b.yaw : this.yaw,
+      speed: b?.speed ?? 0,
+      book: this.book?.visible ?? false,
+    }
+  }
+
+  // Walk path from where she is to a point, for tests.
+  routeTo(x: number, z: number) {
+    return this.nav.plan(this.body ? this.body.pos : { x: this.figure().position.x, z: this.figure().position.z }, { x, z })
+  }
+
+  private world(): World {
+    return {
+      nav: this.nav,
+      chair: (t) => this.chairPose(t, false),
+      seatNow: () => this.chairPose(0.4, true).seat,
+      lieNow: () => this.bedPose(0.4, true).lie,
+      bed: (t) => this.bedPose(t, false),
+      spot: (id) => {
+        const s = this.spot(id)
+        return { pos: { x: s.pos.x, z: s.pos.z }, face: s.face }
+      },
+      hour: () => this.hour(),
+    }
+  }
+
+  async load(url: string) {
+    try {
+      const loader = new GLTFLoader()
+      loader.register((parser) => new VRMLoaderPlugin(parser))
+      const gltf = await loader.loadAsync(url)
+      if (this.disposed) return
+      const vrm = gltf.userData.vrm as VRM | undefined
+      if (!vrm) throw new Error(`${url} has no VRM in it`)
+      VRMUtils.rotateVRM0(vrm)
+      vrm.scene.traverse((o) => {
+        o.frustumCulled = false
+        const mesh = o as THREE.Mesh
+        if (mesh.isMesh) mesh.castShadow = mesh.receiveShadow = true
+      })
+      this.modelYaw = vrm.meta?.metaVersion === '0' ? Math.PI : 0
+      // The clips for what she is doing now come first, the rest follow; she
+      // is not shown until the first of them is in, so she is never seen in
+      // the arms-out pose.
+      const bank = new ClipBank(vrm)
+      bank.onFail = (name, why) => console.warn(`Her room: clip ${name} failed to load: ${why}`)
+      const first = this.clipsFor(this.inputs.activity)
+      await Promise.all([bank.want(first[0]), bank.want('walk')])
+      if (this.disposed) {
+        VRMUtils.deepDispose(vrm.scene)
+        return
+      }
+      void bank.warm([...first, ...this.clipsFor('idle'), ...this.clipsFor('talking'), ...this.clipsFor('resting'), ...this.clipsFor('asleep'), ...(Object.keys(SPECS) as ClipName[])])
+      const body = new Body(vrm, bank, this.nav, this.modelYaw)
+      body.onChange = (clip, why) => this.onClip(clip, why)
+      this.body = body
+      this.behaviour = new Behaviour(body, this.world())
+      this.behaviour.set(this.inputs)
+      this.book = new BookProp(vrm)
+      this.behaviour.onBook = (on) => this.book?.show(on)
+      this.scene.add(vrm.scene)
+      this.scene.remove(this.stand)
+      if (vrm.lookAt) vrm.lookAt.target = this.gaze
+      this.life = new Life(vrm, this.reduced)
+      this.vrm = vrm
+      this.dressBook()
+    } catch (e) {
+      // The capsule stays; the room still works without her model.
+      console.warn(`Her room: her model or idle clip could not be loaded, a capsule stands in. ${(e as Error).message}`)
+    }
+  }
+
+  // The clips to have ready for an activity, the first of them at once.
+  private clipsFor(a: RoomActivity | undefined): ClipName[] {
+    switch (a) {
+      case 'talking': return ['sit-idle', 'idle-female', 'sit-down', 'stand-up', 'typing', 'sit-to-type', 'type-to-sit', 'sit-talk']
+      case 'asleep': return ['sleep', 'idle-female', 'sit-down', 'lie-down', 'stand-up']
+      case 'resting': return ['lie-idle', 'idle-female', 'sit-down', 'lie-down', 'stand-up', 'lie-nod', 'lie-talk']
+      case 'reading': return ['lie-read', 'idle-female', 'sit-down', 'lie-down', 'stand-up', 'lie-idle', 'lie-nod']
+      default: return ['idle-female', 'happy-idle', 'sit-down', 'stand-up', 'sit-idle']
+    }
+  }
+
+  // Thomas is talking to her: she turns to the TV to look at him, if his
+  // camera is on it.
+  setAttending(on: boolean) {
+    this.inputs.attending = on
+    this.behaviour?.set({ attending: on })
+  }
+
+  private get looksAtTv() {
+    return this.inputs.attending && !!this.video
+  }
+
+  // ---------- the TV ----------
+
+  setFeed(stream: MediaStream | null) {
+    const b = this.built
+    this.dropFeed()
+    if (!stream) {
+      b.tvGlass.material = b.tvGlassMat
+      b.tvLight.intensity = 0
+      return
+    }
+    const video = document.createElement('video')
+    video.muted = true
+    video.playsInline = true
+    video.autoplay = true
+    video.srcObject = stream
+    void video.play().catch((e) => console.warn(`Her room: the TV cannot play your camera: ${(e as Error).message}`))
+    const tex = new THREE.VideoTexture(video)
+    tex.colorSpace = THREE.SRGBColorSpace
+    // Shown as a mirror shows you.
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping
+    const fitFeed = () => {
+      const va = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 4 / 3
+      const rx = va < SCREEN_ASPECT ? 1 : SCREEN_ASPECT / va
+      const ry = va < SCREEN_ASPECT ? va / SCREEN_ASPECT : 1
+      tex.repeat.set(-rx, ry)
+      tex.offset.set((1 + rx) / 2, (1 - ry) / 2)
+    }
+    fitFeed()
+    video.addEventListener('loadedmetadata', fitFeed)
+    this.video = video
+    this.feedTex = tex
+    b.feedMat.emissiveMap = tex
+    b.feedMat.needsUpdate = true
+    b.tvGlass.material = b.feedMat
+    b.tvLight.intensity = 0.9
+  }
+
+  // The stream itself belongs to sight.ts; only the picture is let go.
+  private dropFeed() {
+    if (this.video) {
+      this.video.pause()
+      this.video.srcObject = null
+      this.video = null
+    }
+    if (this.feedTex) {
+      this.built.feedMat.emissiveMap = null
+      this.feedTex.dispose()
+      this.feedTex = null
+    }
+  }
+
+  // ---------- her eyes ----------
+
+  // One still from her own eyes, as a JPEG data URI: she turns to the object,
+  // waits for the turn to mostly settle (at most 1.2 s), then a camera at her
+  // head, a little in front of her face at eye height, looks at the object
+  // and is drawn once into a 768x512 float target without her own body or the
+  // labels. A render target gets neither tone mapping nor the sRGB encoding
+  // the screen gets, so both are applied here on the pixels to match what is
+  // on screen. Stills are taken one at a time.
+  eyesOn(object: RoomId): Promise<string> {
+    const run = this.eyesQueue.then(() => this.takeEyes(object))
+    this.eyesQueue = run.catch(() => {})
+    return run
+  }
+
+  private async takeEyes(object: RoomId): Promise<string> {
+    if (!this.built.groups[object]) throw new Error(`there is no ${object} in her room`)
+    this.glance = object
+    try {
+      const began = performance.now()
+      while (performance.now() - began < 1200 && !(this.turnErr < 0.12 && !this.disposed)) await new Promise((r) => setTimeout(r, 50))
+      if (this.disposed) throw new Error('her room was closed')
+      return this.renderEyes(object)
+    } finally {
+      this.glance = null
+    }
+  }
+
+  private renderEyes(object: RoomId): string {
+    const W = 768, H = 512
+    const fig = this.figure()
+    const target = this.liveLook(object, new THREE.Vector3())
+    const head = new THREE.Vector3()
+    const bone = this.vrm?.humanoid?.getRawBoneNode('head')
+    if (bone) bone.getWorldPosition(head)
+    else head.set(fig.position.x, 1.45, fig.position.z)
+    // The head's bone sits at its base; eyes are a little above and the lens a
+    // little in front of the face, toward what she looks at.
+    head.y += 0.09
+    const fwd = new THREE.Vector3(target.x - head.x, 0, target.z - head.z)
+    if (fwd.lengthSq() < 1e-6) fwd.set(Math.sin(this.yaw), 0, Math.cos(this.yaw))
+    fwd.normalize()
+    head.addScaledVector(fwd, 0.12)
+    const cam = new THREE.PerspectiveCamera(65, W / H, 0.05, 60)
+    cam.position.copy(head)
+    cam.lookAt(target)
+    cam.updateMatrixWorld(true)
+
+    const rt = new THREE.WebGLRenderTarget(W, H, { type: THREE.FloatType, format: THREE.RGBAFormat, depthBuffer: true })
+    const hidden: THREE.Object3D[] = [fig, ...[...this.tags.values()].filter((t) => t.visible)]
+    const was = hidden.map((o) => o.visible)
+    hidden.forEach((o) => (o.visible = false))
+    const buf = new Float32Array(W * H * 4)
+    try {
+      this.renderer.setRenderTarget(rt)
+      this.renderer.clear()
+      this.renderer.render(this.scene, cam)
+      this.renderer.readRenderTargetPixels(rt, 0, 0, W, H, buf)
+    } finally {
+      this.renderer.setRenderTarget(null)
+      hidden.forEach((o, i) => (o.visible = was[i]))
+      rt.dispose()
+    }
+
+    // ACES filmic as three applies it, then sRGB, rows turned the right way up.
+    const exposure = this.renderer.toneMappingExposure / 0.6
+    const aces = (v: number) => (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.432951) + 0.238081)
+    const srgb = (c: number) => (c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055)
+    const canvas = document.createElement('canvas')
+    canvas.width = W
+    canvas.height = H
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('no canvas to draw her sight on')
+    const img = ctx.createImageData(W, H)
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = ((H - 1 - y) * W + x) * 4
+        const o = (y * W + x) * 4
+        const r = Math.max(0, buf[i]) * exposure, g = Math.max(0, buf[i + 1]) * exposure, b = Math.max(0, buf[i + 2]) * exposure
+        const tr = 1.60475 * aces(0.59719 * r + 0.35458 * g + 0.04823 * b) - 0.53108 * aces(0.076 * r + 0.90834 * g + 0.01566 * b) - 0.07367 * aces(0.0284 * r + 0.13383 * g + 0.83777 * b)
+        const tg = -0.10208 * aces(0.59719 * r + 0.35458 * g + 0.04823 * b) + 1.10813 * aces(0.076 * r + 0.90834 * g + 0.01566 * b) - 0.00605 * aces(0.0284 * r + 0.13383 * g + 0.83777 * b)
+        const tb = -0.00327 * aces(0.59719 * r + 0.35458 * g + 0.04823 * b) - 0.07276 * aces(0.076 * r + 0.90834 * g + 0.01566 * b) + 1.07602 * aces(0.0284 * r + 0.13383 * g + 0.83777 * b)
+        img.data[o] = Math.round(255 * srgb(Math.min(1, Math.max(0, tr))))
+        img.data[o + 1] = Math.round(255 * srgb(Math.min(1, Math.max(0, tg))))
+        img.data[o + 2] = Math.round(255 * srgb(Math.min(1, Math.max(0, tb))))
+        img.data[o + 3] = 255
+      }
+    }
+    ctx.putImageData(img, 0, 0)
+    return canvas.toDataURL('image/jpeg', 0.82)
+  }
+
+  // ---------- the weather ----------
+
+  setOutside(o: Outside | null) {
+    this.outside = o
+    this.outsideAt = performance.now()
+  }
+
+  private hour() {
+    if (this.outside) return this.outside.hour + (performance.now() - this.outsideAt) / 3.6e6
+    const d = new Date()
+    return d.getHours() + d.getMinutes() / 60
+  }
+
+  // Sky, light and falling weather follow the hour and the sky outside.
+  private applyWeather(dt: number, first = false) {
+    const b = this.built
+    const kind: SkyKind = this.outside?.sky ?? 'clear'
+    const p = phaseAt(this.hour())
+    const cover = coverOf(kind)
+    const rate = first ? 1000 : 1.5
+    this.shown.day = ease(this.shown.day, p.day, rate, dt || 1)
+    this.shown.warm = ease(this.shown.warm, p.warm, rate, dt || 1)
+    this.shown.cover = ease(this.shown.cover, cover, rate, dt || 1)
+    const { day, warm, cover: c } = this.shown
+
+    const key = `${Math.round(day * 40)}|${Math.round(warm * 20)}|${kind}`
+    if (key !== this.skyKey) {
+      this.skyKey = key
+      paintSky(b.skyTex, { day, warm, hour: p.hour }, kind)
+    }
+    this.fallFor(kind)
+
+    // Lightning, now and then in a storm: a brief flash of sky and light.
+    let flash = 0
+    if (this.flashT > 0) {
+      this.flashT -= dt
+      flash = Math.max(0, this.flashT / 0.4) * (Math.sin(this.flashT * 45) > -0.3 ? 1 : 0.35)
+    } else if (kind === 'storm' && !this.reduced) {
+      this.nextFlash -= dt
+      if (this.nextFlash <= 0) {
+        this.flashT = 0.4
+        this.nextFlash = 8 + Math.random() * 12
+      }
+    }
+    b.flash.opacity = flash * 0.7
+
+    const L = b.lights
+    // The window's light: moonlight, daylight, or the low warm sun; clouds
+    // dim it.
+    const lightNight = new THREE.Color(0x9db8ff)
+    const lightDay = new THREE.Color(0xfff1dc)
+    L.sun.color.copy(lightNight).lerp(lightDay, day).lerp(new THREE.Color(0xffb77a), warm * 0.6)
+    L.sun.intensity = lerp(1.1, 3.2, day) * (1 - 0.75 * c) + warm * 0.8 * (1 - c) + flash * 4
+    L.hemi.color.set(0x9fb4e8).lerp(new THREE.Color(0xcfe0ff), day)
+    L.hemi.intensity = lerp(0.35, 1.0, day) * (1 - 0.2 * c) + flash * 1.2
+    this.renderer.toneMappingExposure = lerp(1.05, 0.95, day)
+    ;(this.scene.background as THREE.Color).set(0x0b0e17).lerp(new THREE.Color(0x141a2a), day)
+    // Lamps are on in the evening and night, low by day, and come up on a
+    // dark grey afternoon.
+    const lamp = Math.min(1, Math.max(0, 1 - day + 0.35 * c * day))
+    L.floor.intensity = lerp(0.6, 3.4, lamp)
+    L.bed.intensity = lerp(0.4, 3.2, lamp)
+    L.desk.intensity = lerp(0.8, 6, lamp)
+    for (const s of b.shades) s.emissiveIntensity = 0.1 + 0.5 * lamp
+  }
+
+  // Rain or snow, in a small box just outside the glass.
+  private fallFor(kind: SkyKind) {
+    const o = this.outside
+    const rainy = kind === 'drizzle' || kind === 'rain' || kind === 'storm'
+    const snowy = kind === 'snow'
+    const wind = o?.wind_kph ?? 0
+    const mm = o?.rain_mm ?? 0
+    const base = kind === 'drizzle' ? 40 : kind === 'rain' ? 90 : 170
+    const count = Math.round(Math.min(240, base + mm * 25) * (this.reduced ? 0.5 : 1))
+    const key = rainy ? `rain|${count}|${Math.round(wind / 8)}` : snowy ? `snow|${this.reduced ? 1 : 0}` : ''
+    if (key === this.fallKey) return
+    this.fallKey = key
+    if (this.falling) {
+      this.scene.remove(this.falling.object)
+      this.falling.dispose()
+      this.falling = null
+    }
+    const w = WINDOW
+    const box = { x0: w.x0 - 0.25, x1: w.x1 + 0.25, y0: w.y0 - 0.15, y1: w.y1 + 0.15, z0: -0.6, z1: -0.15 }
+    const slow = this.reduced ? 0.4 : 1
+    if (rainy) this.falling = makeRain(box, count, wind, slow)
+    else if (snowy) this.falling = makeSnow(box, this.reduced ? 40 : 90, slow)
+    if (this.falling) this.scene.add(this.falling.object)
+  }
+
+  // ---------- the loop ----------
+
+  private tick = (now: number) => {
+    if (this.disposed) return
+    this.raf = requestAnimationFrame(this.tick)
+    const dt = Math.min(0.1, (now - this.last) / 1000)
+    if (dt < FRAME) return
+    this.last = now
+    if (document.hidden) return
+    this.t += dt
+    const t = this.t
+    const b = this.built
+    this.applyWeather(dt)
+    this.falling?.update(this.reduced ? dt * 0.5 : dt, t)
+    if (!this.reduced) {
+      // Curtains lean in the wind a little.
+      const wind = Math.min(1, (this.outside?.wind_kph ?? 0) / 50)
+      b.curtains.forEach((c, i) => {
+        c.rotation.x = Math.sin(t * 0.7 + i * 1.3) * (0.006 + wind * 0.05) + wind * 0.02
+      })
+      b.glow.emissiveIntensity = 2 + Math.sin(t * 2) * 0.25
+    }
+
+    this.slide(dt)
+    const fig = this.figure()
+    const body = this.body
+    const beh = this.behaviour
+    const standing = !body || body.posture === 'stand'
+    // At her object she faces it; told to look at another, or glancing at one
+    // for a still, she turns to that instead. Looking at Thomas on the TV her
+    // body turns part of the way and her head all of it. Sitting or lying
+    // only the head and eyes turn.
+    const focus = this.glance ?? this.looking ?? this.at
+    const away = focus !== this.at
+    const tvPos = b.tvGlass.getWorldPosition(this.tmp)
+    const px = body ? body.x : fig.position.x
+    const pz = body ? body.z : fig.position.z
+    const toTv = Math.atan2(tvPos.x - px, tvPos.z - pz)
+    const tv = (this.looksAtTv || (beh?.glanceTv ?? false)) && !away
+    const aim = this.liveLook(focus, this.aimAt)
+    const toFocus = Math.atan2(aim.x - px, aim.z - pz)
+    const base = this.spot(this.at).face
+    if (body) {
+      body.lookYaw = away ? toFocus : tv && this.looksAtTv ? base + 0.6 * wrap(toTv - base) : null
+      this.yaw = body.yaw
+    }
+    // How far the turn has come, for the stills: only a standing body turns.
+    this.turnErr = body && standing && body.lookYaw !== null ? Math.abs(wrap(body.lookYaw - body.yaw)) : 0.05
+
+    // Her eyes: the TV when he is there, else what she works at or has
+    // turned to, with the small jumps living eyes make; lying, up or at her book.
+    this.saccades.update(dt, !tv, this.reduced ? 0.25 : 1)
+    let eyes: THREE.Vector3 = tv ? tvPos : aim
+    const lying = body?.posture === 'lie'
+    if (lying && !tv && !away && this.vrm) {
+      const head = this.vrm.humanoid?.getRawBoneNode('head')
+      const hp = head ? head.getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(px, 0.8, pz)
+      const hand = this.vrm.humanoid?.getRawBoneNode('rightHand')
+      eyes = this.book?.visible && hand ? hand.getWorldPosition(new THREE.Vector3()) : hp.add(new THREE.Vector3(0, 1.2, 0))
+    }
+    this.gaze.position.set(
+      ease(this.gaze.position.x, eyes.x + this.saccades.x, 18, dt),
+      ease(this.gaze.position.y, eyes.y + this.saccades.y, 18, dt),
+      ease(this.gaze.position.z, eyes.z, 18, dt),
+    )
+
+    // The head, relative to a body that is not turning with it.
+    const headAim = tv ? toTv : away ? toFocus : this.yaw
+    let headTurn = 0
+    if (tv || away) {
+      if (lying && body) {
+        // Her spine lies along the bed: the head turns about it, left or
+        // right of the bed's length by which side the thing is on.
+        const side = Math.sin(headAim - this.yaw)
+        headTurn = Math.max(-0.9, Math.min(0.9, side * 1.3))
+      } else headTurn = Math.max(standing ? -1.2 : -1.0, Math.min(standing ? 1.2 : 1.0, wrap(headAim - this.yaw)))
+    }
+    // The clips that move her head themselves leave less to the drift on top.
+    const clip = body?.clip ?? ''
+    const headClip = /^(talk-|nod|gaze|sit-talk|lie-talk|lie-nod|typing|look-around|thinking)/.test(clip)
+    const mood = {
+      drift: lying ? 0.2 : headClip ? 0.35 : 1,
+      breath: beh?.asleep ? 0.55 : 1,
+      closed: beh?.asleep ? 1 : 0,
+    }
+    this.life?.restore()
+    beh?.update(dt)
+    body?.update(dt)
+    if (!body) fig.rotation.y = this.yaw + this.modelYaw
+    this.life?.apply(dt, headTurn, tv, mood)
+    this.vrm?.update(dt)
+    this.book?.update(dt)
+    this.controls.update()
+    this.renderer.render(this.scene, this.camera)
+    this.labels.render(this.scene, this.camera)
+  }
+
+  dispose() {
+    this.disposed = true
+    cancelAnimationFrame(this.raf)
+    this.resize.disconnect()
+    const el = this.renderer.domElement
+    el.removeEventListener('pointerdown', this.onDown)
+    el.removeEventListener('pointerup', this.onUp)
+    el.removeEventListener('pointermove', this.onMove)
+    this.controls.dispose()
+    this.dropFeed()
+    this.book?.dispose()
+    this.body?.dispose()
+    if (this.vrm) VRMUtils.deepDispose(this.vrm.scene)
+    if (this.falling) this.falling.dispose()
+    const b = this.built
+    b.reflector.dispose()
+    b.bulbs.dispose()
+    // Materials put aside when a piece was tinted are no longer in the scene.
+    this.tinted.forEach((s) => s.original.dispose())
+    this.scene.traverse((o) => {
+      const m = o as THREE.Mesh
+      m.geometry?.dispose()
+      const mat = m.material as THREE.Material | THREE.Material[] | undefined
+      if (Array.isArray(mat)) mat.forEach((x) => x.dispose())
+      else mat?.dispose()
+    })
+    b.feedMat.dispose()
+    b.tvGlassMat.dispose()
+    b.textures.forEach((t) => t.dispose())
+    this.tags.forEach((tag) => tag.element.remove())
+    this.envRoom.dispose()
+    this.envTarget.dispose()
+    this.pmrem.dispose()
+    this.renderer.dispose()
+    this.renderer.domElement.remove()
+    this.labels.domElement.remove()
+  }
+}

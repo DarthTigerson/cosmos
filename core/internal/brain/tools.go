@@ -37,7 +37,7 @@ type StepCall struct {
 	Items []string        `json:"items,omitempty"`
 }
 
-var toolNames = []string{"weather.now", "memory.search", "people.find", "calendar.list", "calendar.find", "calendar.add", "calendar.remove", "web.search", "web.read", "lists.add", "lists.show", "lists.done", "lists.remove", "podcasts.heard", "podcasts.listen", "podcasts.find", "books.read", "self.check"}
+var toolNames = []string{"weather.now", "memory.search", "people.find", "calendar.list", "calendar.find", "calendar.add", "calendar.remove", "web.search", "web.read", "lists.add", "lists.show", "lists.done", "lists.remove", "podcasts.heard", "podcasts.listen", "podcasts.find", "books.read", "self.check", "room.go", "room.look", "room.move", "room.rest", "sleep.now"}
 
 const toolHelp = `- weather.now: the weather now, today and tomorrow for a place, compared with her own log of recent days. Args: place (leave empty for the home location).
 - memory.search: look up what she remembers. Args: query.
@@ -53,6 +53,11 @@ const toolHelp = `- weather.now: the weather now, today and tomorrow for a place
 - books.read: what she took from the books she has read, which the user gave her, with the book's own words where they match. Args: query (the topic or words to find; leave empty to see what she read lately).
 - podcasts.listen: queue an older episode of a show she follows, when they ask her to listen to it. Args: query (words from the episode's title, or its date).
 - self.check: how she herself has been running today: which of her models are up, which of her tools failed and why, how often her replies needed fixing, how slow her voice is, and what moved her mood. Use it when they ask whether she is okay, what went wrong, why something did not work, or about her logs or how she is running. Not for small talk about her feelings. No args.
+- room.go: walk over to something in her room. Args: name (computer, tv, bookshelf, radio, window, mirror, bed or door).
+- room.look: look at something in her room through her own eyes, and see it. Use it when they ask her to look at, or what she sees in, her room or something in it. Args: name (as for room.go).
+- room.rest: lie down on her bed for a while, awake, and keep talking from there. Use it when they ask her to lie down or rest without sleeping. No args.
+- sleep.now: go to bed and sleep now, when they ask her to go to sleep or say goodnight and tell her to sleep. After this reply she walks to bed, sleeps, and stays asleep until they talk to her again. No args.
+- room.move: move a piece of furniture in her room to another place. It is her room: she may rearrange it when she wants or when asked. Args: name (computer, tv, bookshelf, radio, mirror or bed), place (back-left, back-middle, under-window, back-right, left-wall, by-door, front-middle, front-right or right-side).
 - lists.add: put things on one of their lists. Args: list ("shopping", "to-do", or any name they use), items (each thing as its own short entry, in their words).
 - lists.show: read a list. Args: list (leave empty for all lists).
 - lists.done: tick things off a list once they are bought or done. Args: list (may be empty), items.
@@ -189,6 +194,32 @@ func (b *Brain) runTool(ctx context.Context, c StepCall) (any, error) {
 
 	case "self.check":
 		return b.selfCheck(ctx)
+
+	case "room.go":
+		if !knownThing(c.Name) {
+			return nil, fmt.Errorf("there is no %q in your room", c.Name)
+		}
+		b.setRoomChoice(herAtKey, c.Name, 30*time.Minute)
+		b.setRoomChoice(lookingKey, "", 0)
+		return map[string]any{"now_by": thingName(c.Name)}, nil
+
+	case "room.look":
+		if !knownThing(c.Name) {
+			return nil, fmt.Errorf("there is no %q in your room", c.Name)
+		}
+		return b.lookAt(ctx, c.Name), nil
+
+	case "room.move":
+		return b.moveThing(c.Name, c.Place)
+
+	case "room.rest":
+		b.setRoomChoice(restingKey, "bed", 20*time.Minute)
+		b.setRoomChoice(herAtKey, "", 0)
+		return map[string]any{"lying_on": "bed", "awake": true}, nil
+
+	case "sleep.now":
+		b.goToSleep()
+		return map[string]any{"going_to_sleep": true, "after": "this reply"}, nil
 
 	case "books.read":
 		return b.searchBooks(c.Query)

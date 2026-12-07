@@ -45,16 +45,16 @@ const FADE = 0.6
 // graphics card to the language models.
 const FRAME = 1 / 30
 
-const ease = (cur: number, target: number, rate: number, dt: number) => cur + (target - cur) * Math.min(1, rate * dt)
+export const ease = (cur: number, target: number, rate: number, dt: number) => cur + (target - cur) * Math.min(1, rate * dt)
 // A critically damped spring: it speeds up and slows down into place, as a
 // head does, where easing starts fast and creeps in. Higher freq is quicker.
-interface Spring { x: number; v: number }
-const spring = (sp: Spring, target: number, freq: number, dt: number) => {
+export interface Spring { x: number; v: number }
+export const spring = (sp: Spring, target: number, freq: number, dt: number) => {
   sp.v += (freq * freq * (target - sp.x) - 2 * freq * sp.v) * dt
   sp.x += sp.v * dt
   return sp.x
 }
-const rand = (a: number, b: number) => a + Math.random() * (b - a)
+export const rand = (a: number, b: number) => a + Math.random() * (b - a)
 
 export class Stage {
   private renderer: THREE.WebGLRenderer

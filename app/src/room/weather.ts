@@ -1,0 +1,233 @@
+import * as THREE from 'three'
+import type { RoomView } from '../types'
+import { canvasTex, seeded } from './textures'
+
+// What is outside her window: the hour and the weather decide the colour of
+// the sky, what falls through it and how the light comes into the room.
+
+export type Outside = NonNullable<RoomView['outside']>
+export type SkyKind = Outside['sky']
+
+// How much cloud there is, 0 to 1: it dims the sun and greys the sky.
+const COVER: Record<SkyKind, number> = { clear: 0, cloudy: 0.45, overcast: 1, fog: 0.9, drizzle: 0.85, rain: 1, snow: 0.95, storm: 1 }
+export const coverOf = (sky: SkyKind) => COVER[sky]
+
+const smooth = (a: number, b: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
+  return t * t * (3 - 2 * t)
+}
+
+export interface Phase {
+  // 0 is full night, 1 is full day. Dawn and dusk are the ramps between.
+  day: number
+  // 0 to 1: how much of a low, warm sunrise or sunset glow there is.
+  warm: number
+  hour: number
+}
+
+// Night before 6 and from 20:30, dawn 6 to 8, day, dusk 18 to 20:30; the
+// ramps blend, nothing snaps.
+export function phaseAt(hour: number): Phase {
+  const h = ((hour % 24) + 24) % 24
+  const day = Math.min(smooth(6, 8, h), 1 - smooth(18, 20.5, h))
+  const warm = h >= 6 && h <= 8 ? Math.sin((Math.PI * (h - 6)) / 2) : h >= 18 && h <= 20.5 ? Math.sin((Math.PI * (h - 18)) / 2.5) : 0
+  return { day, warm, hour: h }
+}
+
+const rgb = (hex: string): [number, number, number] => [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)]
+const mix = (a: [number, number, number], b: [number, number, number], t: number): [number, number, number] => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+const css = (c: [number, number, number], a = 1) => `rgba(${c[0] | 0}, ${c[1] | 0}, ${c[2] | 0}, ${a})`
+
+const W = 512
+const H = 320
+
+// Draws the sky behind the window. Night shows stars and a moon only when
+// the sky is clear or broken; clouds, fog and weather cover them.
+export function drawSky(g: CanvasRenderingContext2D, p: Phase, sky: SkyKind) {
+  const rnd = seeded(11)
+  const cover = COVER[sky]
+  const foggy = sky === 'fog'
+  let top = mix(rgb('#0a1230'), rgb('#6fa6d6'), p.day)
+  let bottom = mix(rgb('#2a3260'), rgb('#cfe3f2'), p.day)
+  // Sunrise and sunset warm the horizon and purple the top.
+  top = mix(top, rgb('#5a4a8c'), p.warm * 0.55)
+  bottom = mix(bottom, rgb('#f0a070'), p.warm * 0.75)
+  // Cloud greys the whole sky; fog washes it pale and flat.
+  const grey = mix(rgb('#161b2c'), rgb('#8f98a6'), p.day)
+  top = mix(top, grey, cover * 0.75)
+  bottom = mix(bottom, mix(grey, rgb('#b4bac4'), 0.35), cover * 0.7)
+  if (foggy) {
+    const pale = mix(rgb('#262b3b'), rgb('#c9ced6'), p.day)
+    top = mix(top, pale, 0.8)
+    bottom = mix(bottom, pale, 0.9)
+  }
+  const gr = g.createLinearGradient(0, 0, 0, H)
+  gr.addColorStop(0, css(top))
+  gr.addColorStop(1, css(bottom))
+  g.fillStyle = gr
+  g.fillRect(0, 0, W, H)
+
+  const dark = 1 - p.day
+  // Stars and moon, for a night that can be seen.
+  if (dark > 0.05 && (sky === 'clear' || sky === 'cloudy')) {
+    const veil = dark * (1 - cover * 0.8)
+    for (let i = 0; i < 140; i++) {
+      g.fillStyle = `rgba(255,255,255,${(0.3 + rnd() * 0.7) * veil})`
+      g.fillRect(rnd() * W, rnd() * H * 0.8, 1.5, 1.5)
+    }
+    g.globalAlpha = veil
+    g.fillStyle = '#f3ecd6'
+    g.beginPath()
+    g.arc(W * 0.72, H * 0.28, 22, 0, Math.PI * 2)
+    g.fill()
+    g.fillStyle = css(top)
+    g.beginPath()
+    g.arc(W * 0.72 + 9, H * 0.28 - 5, 20, 0, Math.PI * 2)
+    g.fill()
+    g.globalAlpha = 1
+  }
+  // The sun, low and orange at the edges of the day, only when clear enough.
+  if (p.day > 0.05 && cover < 0.7) {
+    const k = Math.min(1, Math.max(0, (p.hour - 6) / 14.5))
+    const sx = W * (0.12 + k * 0.76)
+    const sy = H * (0.62 - Math.sin(k * Math.PI) * 0.45)
+    const glow = g.createRadialGradient(sx, sy, 2, sx, sy, 70)
+    glow.addColorStop(0, `rgba(255, 244, 214, ${0.95 * (1 - cover)})`)
+    glow.addColorStop(0.25, `rgba(255, 220, 160, ${0.45 * (1 - cover)})`)
+    glow.addColorStop(1, 'rgba(255, 220, 160, 0)')
+    g.fillStyle = glow
+    g.fillRect(0, 0, W, H)
+  }
+  // Clouds: a few puffs for cloudy, a full lid for the heavy skies.
+  if (cover > 0 && !foggy) {
+    const puffs = Math.round(6 + cover * 22)
+    const tone = mix(mix(rgb('#2a3048'), rgb('#ffffff'), p.day), grey, cover * 0.7)
+    for (let i = 0; i < puffs; i++) {
+      const cx = rnd() * W
+      const cy = rnd() * H * (cover > 0.8 ? 0.7 : 0.5)
+      g.fillStyle = css(tone, 0.28 + cover * 0.4)
+      for (let k = 0; k < 5; k++) {
+        g.beginPath()
+        g.arc(cx + k * 20, cy + (k % 2) * 7, 22 + rnd() * 14, 0, Math.PI * 2)
+        g.fill()
+      }
+    }
+    if (cover > 0.8) {
+      g.fillStyle = css(grey, 0.35)
+      g.fillRect(0, 0, W, H * 0.6)
+    }
+  }
+  // Hills, with the lights of the town on a dark evening; snow on top.
+  const hill = mix(mix(rgb('#070b1c'), rgb('#3c5b4a'), p.day), grey, cover * 0.3)
+  g.fillStyle = css(hill)
+  g.beginPath()
+  g.moveTo(0, H)
+  for (let x = 0; x <= W; x += 32) g.lineTo(x, H - 40 - Math.sin(x * 0.02) * 18 - rnd() * 14)
+  g.lineTo(W, H)
+  g.fill()
+  if (sky === 'snow') {
+    g.fillStyle = 'rgba(235, 240, 248, 0.85)'
+    g.fillRect(0, H - 30, W, 30)
+  }
+  if (dark > 0.35) {
+    g.globalAlpha = Math.min(1, (dark - 0.35) * 2)
+    for (let i = 0; i < 18; i++) {
+      g.fillStyle = '#f2c46b'
+      g.fillRect(rnd() * W, H - 30 + rnd() * 20, 3, 3)
+    }
+    g.globalAlpha = 1
+  }
+  // Fog also hides the far edge: a pale band over the hills.
+  if (foggy) {
+    const band = g.createLinearGradient(0, H * 0.45, 0, H)
+    band.addColorStop(0, 'rgba(210, 215, 222, 0)')
+    band.addColorStop(1, css(mix(rgb('#262b3b'), rgb('#cfd4db'), p.day), 0.85))
+    g.fillStyle = band
+    g.fillRect(0, H * 0.45, W, H * 0.55)
+  }
+}
+
+export const skyTexture = () => canvasTex(W, H, () => {})
+
+export function paintSky(tex: THREE.CanvasTexture, p: Phase, sky: SkyKind) {
+  const g = (tex.image as HTMLCanvasElement).getContext('2d')!
+  drawSky(g, p, sky)
+  tex.needsUpdate = true
+}
+
+// What falls past the window: rain as short streaks, snow as drifting
+// flakes. All of it lives in a small box just outside the glass, so the
+// whole system is a few hundred points.
+export interface Falling {
+  object: THREE.Object3D
+  update(dt: number, t: number): void
+  dispose(): void
+}
+
+export interface Box {
+  x0: number
+  x1: number
+  y0: number
+  y1: number
+  z0: number
+  z1: number
+}
+
+export function makeRain(box: Box, count: number, wind: number, slow: number): Falling {
+  const pos = new Float32Array(count * 6)
+  const drops: { x: number; y: number; z: number; v: number }[] = []
+  const rnd = seeded(31)
+  for (let i = 0; i < count; i++) drops.push({ x: box.x0 + rnd() * (box.x1 - box.x0), y: box.y0 + rnd() * (box.y1 - box.y0), z: box.z1 - rnd() * (box.z1 - box.z0), v: 2.4 + rnd() * 1.4 })
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+  const mat = new THREE.LineBasicMaterial({ color: 0xaec4e0, transparent: true, opacity: 0.55 })
+  const lines = new THREE.LineSegments(geo, mat)
+  lines.frustumCulled = false
+  // The wind leans the rain over, toward +x.
+  const lean = Math.min(1.2, wind / 45)
+  const update = (dt: number) => {
+    for (let i = 0; i < count; i++) {
+      const d = drops[i]
+      d.y -= d.v * dt * slow
+      d.x += d.v * lean * 0.5 * dt * slow
+      if (d.y < box.y0) {
+        d.y = box.y1
+        d.x = box.x0 + rnd() * (box.x1 - box.x0)
+      }
+      if (d.x > box.x1) d.x = box.x0
+      const len = 0.07
+      pos.set([d.x, d.y, d.z, d.x - lean * len * 0.5, d.y + len, d.z], i * 6)
+    }
+    geo.attributes.position.needsUpdate = true
+  }
+  update(0)
+  return { object: lines, update, dispose: () => { geo.dispose(); mat.dispose() } }
+}
+
+export function makeSnow(box: Box, count: number, slow: number): Falling {
+  const pos = new Float32Array(count * 3)
+  const rnd = seeded(43)
+  const seedX: number[] = []
+  const y: number[] = []
+  for (let i = 0; i < count; i++) {
+    seedX.push(box.x0 + rnd() * (box.x1 - box.x0))
+    y.push(box.y0 + rnd() * (box.y1 - box.y0))
+    pos[i * 3 + 2] = box.z1 - rnd() * (box.z1 - box.z0)
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+  const mat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.022, transparent: true, opacity: 0.9, sizeAttenuation: true })
+  const points = new THREE.Points(geo, mat)
+  points.frustumCulled = false
+  const update = (dt: number, t: number) => {
+    for (let i = 0; i < count; i++) {
+      y[i] -= (0.16 + (i % 5) * 0.02) * dt * slow
+      if (y[i] < box.y0) y[i] = box.y1
+      pos[i * 3] = seedX[i] + Math.sin(t * 0.6 * slow + i) * 0.04
+      pos[i * 3 + 1] = y[i]
+    }
+    geo.attributes.position.needsUpdate = true
+  }
+  update(0, 0)
+  return { object: points, update, dispose: () => { geo.dispose(); mat.dispose() } }
+}

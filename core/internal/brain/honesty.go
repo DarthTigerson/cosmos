@@ -89,6 +89,19 @@ func claimsSenses(draft string) bool {
 	return false
 }
 
+// seesWork reports whether a draft claims to see the user's code, screen
+// or what they are building. Her camera shows them, never their work.
+func seesWork(draft string) bool {
+	d := " " + norm(draft) + " "
+	for _, w := range []string{" see the code ", " see your code ", " see the code you ", " see what you re building ", " see what you are building ",
+		" see what you re making ", " see your screen ", " watch you code ", " watching you code ", " see you code ", " see you coding "} {
+		if strings.Contains(d, w) {
+			return true
+		}
+	}
+	return false
+}
+
 // unfinished reports whether a draft stops in the middle of a sentence:
 // "The feed is", "Here it is:". Usually what was cut off was the part
 // they asked for.

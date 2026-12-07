@@ -1,6 +1,7 @@
 import { type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api, copyText, useLoad, useSignals } from '../api'
 import { Avatar, type HerView } from '../avatar/Avatar'
+import { HerRoom } from '../room/HerRoom'
 import { asksToLook, glance } from '../avatar/glance'
 import { FaceAsk, FacePicture } from '../faces'
 import { clock, longDate, when } from '../format'
@@ -55,16 +56,20 @@ function keep(key: string, value: string) {
   }
 }
 
-const views: { view: HerView; label: string; icon: string }[] = [
+// The rail's views: her figure in four sizes, or her room.
+type RailView = HerView | 'room'
+
+const views: { view: RailView; label: string; icon: string }[] = [
   { view: 'full', label: 'Full', icon: 'M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM12 6.4a2.6 2.6 0 1 1 0 5.2 2.6 2.6 0 0 1 0-5.2zM8 16.5c.8-2 2.2-3 4-3s3.2 1 4 3' },
   { view: 'compact', label: 'Compact', icon: 'M7.5 4.5a3 3 0 1 1 0 6 3 3 0 0 1 0-6zM13 6h7M13 9h5M4 14h16M4 18h12' },
   { view: 'text', label: 'Text', icon: 'M4 6h16M4 10h16M4 14h12M4 18h9' },
   { view: 'only', label: 'Only her', icon: 'M12 4.9a3.6 3.6 0 1 1 0 7.2 3.6 3.6 0 0 1 0-7.2zM5 21c1-4.2 3.6-6.5 7-6.5s6 2.3 7 6.5' },
+  { view: 'room', label: 'Her room', icon: 'M3.5 11.5L12 4l8.5 7.5M5.5 10v9.5h13V10M10 19.5v-5h4v5' },
 ]
 
-function firstView(): HerView {
+function firstView(): RailView {
   const v = kept('cosmos:her-view')
-  if (v && views.some((x) => x.view === v)) return v as HerView
+  if (v && views.some((x) => x.view === v)) return v as RailView
   // Before the views, hiding her was a yes or no.
   return kept('cosmos:avatar') === 'false' ? 'text' : 'full'
 }
@@ -74,6 +79,31 @@ const RAIL_MAX = 560
 const RAIL_USUAL = 356
 // The chat keeps at least this much room when the panel is widened.
 const CHAT_MIN = 420
+// Her room has its own width, and the grip is its whole control: from a small
+// room up to leaving only a small chat.
+const ROOM_MIN = 360
+const ROOM_CHAT_MIN = 300
+const ROOM_SHARE = 0.65
+
+interface RailLimits {
+  min: number
+  max: number
+  usual: number
+  // What the chat keeps, so the panel cannot take the whole window.
+  chat: number
+}
+
+const normalLimits: RailLimits = { min: RAIL_MIN, max: RAIL_MAX, usual: RAIL_USUAL, chat: CHAT_MIN }
+const roomLimits = (): RailLimits => {
+  const max = Math.max(ROOM_MIN, window.innerWidth - ROOM_CHAT_MIN)
+  return { min: ROOM_MIN, max, usual: Math.round(Math.max(ROOM_MIN, Math.min(max, window.innerWidth * ROOM_SHARE))), chat: ROOM_CHAT_MIN }
+}
+
+// The room's width as last set, or most of the window the first time.
+function firstRoomWidth(): number {
+  const w = Number(kept('cosmos:room-width'))
+  return w >= ROOM_MIN ? w : roomLimits().usual
+}
 
 function firstWidth(): number {
   const w = Number(kept('cosmos:rail-width'))
@@ -104,8 +134,8 @@ function Fold({ id, label, summary, open, children }: { id: string; label: strin
 
 // The line between the chat and the side panel. Dragging it, or the arrow
 // keys while it has focus, sets the panel's width; a double click resets it.
-function RailGrip({ width, setWidth }: { width: number; setWidth: (w: number) => void }) {
-  const fit = (w: number) => Math.round(Math.max(RAIL_MIN, Math.min(RAIL_MAX, w, window.innerWidth - CHAT_MIN)))
+function RailGrip({ width, setWidth, limits }: { width: number; setWidth: (w: number) => void; limits: RailLimits }) {
+  const fit = (w: number) => Math.round(Math.max(limits.min, Math.min(limits.max, w, window.innerWidth - limits.chat)))
   const [dragging, setDragging] = useState(false)
   function down(e: ReactPointerEvent<HTMLDivElement>) {
     e.preventDefault()
@@ -133,13 +163,13 @@ function RailGrip({ width, setWidth }: { width: number; setWidth: (w: number) =>
       role="separator"
       aria-orientation="vertical"
       aria-label="Side panel width"
-      aria-valuemin={RAIL_MIN}
-      aria-valuemax={RAIL_MAX}
+      aria-valuemin={limits.min}
+      aria-valuemax={Math.max(limits.min, Math.min(limits.max, window.innerWidth - limits.chat))}
       aria-valuenow={width}
       tabIndex={0}
       title="Drag to resize. Double-click to reset."
       onPointerDown={down}
-      onDoubleClick={() => setWidth(RAIL_USUAL)}
+      onDoubleClick={() => setWidth(limits.usual)}
       onKeyDown={(e) => {
         if (e.key === 'ArrowLeft') setWidth(fit(width + 20))
         else if (e.key === 'ArrowRight') setWidth(fit(width - 20))
@@ -180,19 +210,35 @@ export function Nova({ state }: { state: State | null }) {
   const [readOut, setReadOut] = useState<{ id: number; text: string } | null>(null)
   const [copied, setCopied] = useState<number | null>(null)
   const copiedTimer = useRef(0)
-  const [view, setViewState] = useState<HerView>(firstView)
+  const [view, setViewState] = useState<RailView>(firstView)
   const [details, setDetails] = useState(false)
   const [width, setWidthState] = useState(firstWidth)
-  const setView = (v: HerView) => {
+  const setView = (v: RailView) => {
     keep('cosmos:her-view', v)
     setViewState(v)
     setDetails(false)
   }
+  // The room has a width of its own, set with the grip. Re-clamped when the
+  // window shrinks, so the chat never gets less than its small minimum.
+  const [roomWidth, setRoomWidthState] = useState(firstRoomWidth)
+  const [, setWindowWidth] = useState(window.innerWidth)
+  useEffect(() => {
+    const onResize = () => setWindowWidth(window.innerWidth)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+  const inRoom = view === 'room' && !inspect
+  const limits = inRoom ? roomLimits() : normalLimits
+  const railBasis = inRoom ? Math.max(limits.min, Math.min(roomWidth, limits.max)) : width
   const setWidth = (w: number) => {
+    if (inRoom) {
+      keep('cosmos:room-width', String(w))
+      setRoomWidthState(w)
+      return
+    }
     keep('cosmos:rail-width', String(w))
     setWidthState(w)
   }
-
   async function showChecks(m: StreamEvent) {
     if (!m.meta?.run_id) return
     if (inspect?.run.id === m.meta.run_id) {
@@ -361,6 +407,18 @@ export function Nova({ state }: { state: State | null }) {
     copiedTimer.current = window.setTimeout(() => setCopied(null), 1600)
   }
   useEffect(() => () => window.clearTimeout(copiedTimer.current), [])
+
+  // She looks at Thomas on her TV while he is talking to her: as he types,
+  // while a reply is made, and for a few seconds after his last message or
+  // her last reply.
+  const [lately, setLately] = useState(false)
+  const lastHeard = messages[messages.length - 1]?.id
+  useEffect(() => {
+    setLately(true)
+    const timer = window.setTimeout(() => setLately(false), 12000)
+    return () => window.clearTimeout(timer)
+  }, [sending, lastHeard])
+  const attending = text.trim().length > 0 || sending || lately
   const current = live?.find((s) => s.running)
   const steps: LiveStep[] = sending && live ? live : (data?.last_run?.steps ?? []).map((s) => ({ ...s, running: false }))
 
@@ -597,7 +655,7 @@ export function Nova({ state }: { state: State | null }) {
         </form>
       </main>
 
-      <RailGrip width={width} setWidth={setWidth} />
+      <RailGrip width={inRoom ? railBasis : width} setWidth={setWidth} limits={limits} />
       {inspect ? (
         <aside className="rail" style={{ flexBasis: width }} aria-label="How this reply was made">
           <section>
@@ -639,7 +697,7 @@ export function Nova({ state }: { state: State | null }) {
           </section>
         </aside>
       ) : (
-      <aside className={`rail her-rail her-rail-${view}`} style={{ flexBasis: width }} aria-label={`${name}'s state`}>
+      <aside className={`rail her-rail her-rail-${view}`} style={{ flexBasis: railBasis }} aria-label={`${name}'s state`}>
         <div className="her-bar">
           <span className="label">{name}</span>
           <div className="her-views" role="group" aria-label={`How to show ${name}`}>
@@ -652,12 +710,13 @@ export function Nova({ state }: { state: State | null }) {
             ))}
           </div>
         </div>
+        {view === 'room' && <HerRoom name={name} attending={attending} typing={text.trim().length > 0} replying={sending} />}
         {state && (
           <Avatar
             state={state}
             working={sending}
             onSay={(words, spoken, heard) => void say(words, spoken, heard)}
-            view={view}
+            view={view === 'room' ? 'text' : view}
             mindCount={data?.intentions.length ?? 0}
             readOut={readOut}
             onReadOut={() => setReadOut(null)}
@@ -684,7 +743,7 @@ export function Nova({ state }: { state: State | null }) {
               </div>
             )}
           </>
-        ) : (
+        ) : view === 'room' ? null : (
           <>
             {state && <Meters mood={state.mood} row={view === 'compact'} />}
             {sidePanelSections}
