@@ -750,14 +750,14 @@ export class RoomStage {
     this.applyScreens()
   }
 
-  // Thomas's camera shows on her desk monitor while she sits at the desk (a
-  // video call) and on the TV otherwise; with no camera both keep their usual
-  // look.
+  // Thomas's camera always shows on the TV, and on her desk monitor too in
+  // the desk shot (a video call); with no camera both keep their usual look.
   private applyScreens() {
     const b = this.built
     const on = !!this.video
-    // While she builds, the monitor is hers and his camera stays on the TV.
-    const tvFeed = on && (!this.seated || this.building)
+    // His camera is always on the TV; her monitor also shows it in the desk
+    // shot, unless she is building.
+    const tvFeed = on
     b.tvGlass.material = tvFeed ? b.feedMat : b.tvGlassMat
     this.tvBase = tvFeed ? 0.9 : 0
     b.deskScreen.material = on && this.deskShot && !this.building ? b.feedMat : this.deskScreenMat
