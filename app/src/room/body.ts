@@ -265,7 +265,8 @@ export class Body {
       this.elapsed += dt
       this.turnTo(this.standingYaw(step.yaw), dt, 2.4)
       if (step.k === 'loop') {
-        if (step.secs !== undefined && this.elapsed >= step.secs) this.advance('loop ended')
+        // A loop with no end gives way as soon as something is waiting.
+        if ((step.secs !== undefined && this.elapsed >= step.secs) || (step.secs === undefined && this.queue.length > 0)) this.advance('loop ended')
       } else if (live) {
         const dur = live.loaded.clip.duration
         const fade = step.fade ?? FADE

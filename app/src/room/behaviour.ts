@@ -69,6 +69,7 @@ export class Behaviour {
   private lastIdle: ClipName = 'idle-female'
   private nextVariation = rand(20, 40)
   private started = false
+  private onOuting = false
   private lastAt: RoomId | '' = ''
   private shelfVisited = false
   private glanceFor = 0
@@ -251,6 +252,7 @@ export class Behaviour {
 
   private replan(g: { key: string; posture: Posture }) {
     const b = this.body
+    this.onOuting = false
     this.nextVariation = rand(20, 40)
     let steps: Step[] = []
     const wave: Step[] = this.wavePending ? [{ k: 'once', clip: 'wave', ry: 0, fade: 0.35 }] : []
@@ -351,10 +353,10 @@ export class Behaviour {
   // Standing about: idle variants, and now and then an outing.
   private liveStanding(dt: number) {
     const b = this.body
-    if (b.pending > 0 || b.locked) return
-    // A step is on (an outing or a loop with a time): let it run.
-    if (b.busy) return
+    if (b.locked || this.onOuting) return
     this.nextOuting -= dt
+    // An idle chunk is on: let it run, until time for an outing.
+    if (b.busy && this.nextOuting > 0) return
     const spot = this.world.spot(this.inp.at)
     const here: Step = { k: 'walk', to: spot.pos, yaw: spot.face, ry: 0 }
     if (this.nextOuting <= 0) {
@@ -370,7 +372,8 @@ export class Behaviour {
         if ((r -= w) <= 0) { kind = k; break }
       }
       this.lastOuting = kind
-      b.run(this.outing(kind, here))
+      this.onOuting = true
+      b.run([...this.outing(kind, here), { k: 'call', fn: () => { this.onOuting = false } }, { k: 'loop', clip: this.lastIdle, secs: rand(6, 10), ry: 0, yaw: spot.face }])
       this.state = `outing ${kind}`
       return
     }
@@ -413,7 +416,7 @@ export class Behaviour {
   private deskExit() {
     const b = this.body
     if (b.posture !== 'chair' || this.goalKey !== 'stand') return
-    b.run([...this.getUp(), ...this.standSteps()])
+    b.run([...this.getUp(), ...this.standSteps(), { k: 'call', fn: () => { this.onOuting = false } }])
   }
 }
 
