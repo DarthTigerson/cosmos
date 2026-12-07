@@ -436,6 +436,7 @@ func (b *Brain) DecideProposal(id int64, approve bool) (store.Proposal, error) {
 	if !approve {
 		b.S.DecideProposal(id, "declined", now)
 		b.S.AddEvent(store.Event{At: now, Kind: "system", Actor: cfg.UserName, Text: cfg.UserName + " said no to a rule I proposed, so this is NOT how they want me to behave: " + clip(p.After, 160), Importance: 3})
+		b.dropReflectionsOf(cfg, p)
 		p.Status = "declined"
 		b.Bus.Publish("proposals", nil)
 		return p, nil
@@ -473,6 +474,45 @@ func (b *Brain) DecideProposal(id int64, approve bool) (store.Proposal, error) {
 	p.Status = "approved"
 	b.Bus.Publish("proposals", nil)
 	return p, nil
+}
+
+// dropReflectionsOf archives the reflections written the same night as a
+// declined proposal that say the same thing. Left in, a declined "do not
+// send weather updates" lived on as a reflection and kept steering her.
+func (b *Brain) dropReflectionsOf(cfg config.Config, p store.Proposal) {
+	stems := func(text string) map[string]bool {
+		out := map[string]bool{}
+		for _, t := range tokens(text) {
+			if t == strings.ToLower(cfg.UserName) {
+				continue
+			}
+			if len(t) > 4 {
+				t = t[:4]
+			}
+			out[t] = true
+		}
+		return out
+	}
+	rule := stems(p.After + " " + p.Reason)
+	mems, err := b.S.Memories()
+	if err != nil {
+		return
+	}
+	for _, m := range mems {
+		if m.Kind != "reflection" || m.CreatedAt.Sub(p.CreatedAt).Abs() > time.Minute {
+			continue
+		}
+		shared := 0
+		for s := range stems(m.Content) {
+			if rule[s] {
+				shared++
+			}
+		}
+		if shared >= 3 {
+			b.S.SetMemoryArchived(m.ID, true)
+			b.Log.Printf("sleep: archived reflection %d, it says what declined proposal %d said", m.ID, p.ID)
+		}
+	}
 }
 
 // ---------- tidying memory ----------

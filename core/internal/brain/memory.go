@@ -31,6 +31,29 @@ func tokens(text string) []string {
 	return out
 }
 
+// onTopic keeps the memories that share a word with the query. Podcast
+// and book notes are background she reaches for only when they fit:
+// ranked without this, four of them came with every reply, and she
+// brought up NVIDIA's new hires when told a contract was signed.
+func onTopic(mems []store.Memory, query string) []store.Memory {
+	terms := map[string]bool{}
+	for _, t := range tokens(query) {
+		if len(t) >= 4 {
+			terms[t] = true
+		}
+	}
+	out := []store.Memory{}
+	for _, m := range mems {
+		for _, t := range tokens(m.Content + " " + m.Source) {
+			if terms[t] {
+				out = append(out, m)
+				break
+			}
+		}
+	}
+	return out
+}
+
 // rankMemories picks the memories worth showing a model for this query:
 // keyword overlap first, then importance and recency. Small stores are
 // returned whole. The result is oldest first so prompts stay stable.

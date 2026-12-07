@@ -808,6 +808,9 @@ func (b *Brain) writerParts(cfg config.Config, mood Mood, query string) (fixed, 
 	parts = append(parts,
 		"Rules:",
 		"- Use only the numbers and facts given under FACTS or in the conversation. Never invent a number.",
+		"- About the world in general (a game, a film, a place, how something works) you may say what you know, in plain words, without numbers you are unsure of. Never say something is \"not in your records\": either say what you know or say you do not know much about it.",
+		"- You cannot keep watching, monitoring or tracking anything after this reply. Never promise to keep an eye on something, watch an output or check back later; only a reminder or calendar entry under FACTS will happen later.",
+		"- Your name is "+cfg.CompanionName+". When they say it, or something that sounds like it, they are calling you; never call them by it. Call them "+cfg.UserName+", or nothing.",
 		"- If a tool reported an error, say so plainly. Never claim something was done when it was not.",
 		"- Speak to "+cfg.UserName+" directly, as yourself. When they share something that matters to them, react to it like someone who cares before anything else.",
 		"- Never answer with only an acknowledgement (\"I see\", \"Okay, thanks for telling me\", \"I understand\"). Say what it means to you, or ask the next thing you want to know about it.",
@@ -860,6 +863,21 @@ func (b *Brain) writerParts(cfg config.Config, mood Mood, query string) (fixed, 
 			ids = append(ids, m.ID)
 		}
 	}
+	// Who someone named in the message is. Without it "do you see link"
+	// read as a web link, though Link is their son.
+	if people, err := b.S.People(); err == nil {
+		who := []string{}
+		for _, p := range people {
+			if p.Relationship == "" || !Mentions(query, PersonNames(p)) {
+				continue
+			}
+			who = append(who, "- "+p.Name+" is "+cfg.UserName+"'s "+p.Relationship+".")
+		}
+		if len(who) > 0 {
+			parts = append(parts, "People named in their message:")
+			parts = append(parts, who...)
+		}
+	}
 	if picked := b.rank(thoughts, query, now, 2); len(picked) > 0 {
 		parts = append(parts, "Two thoughts of your own from earlier. They are background. Never quote them or repeat their phrases:")
 		for _, m := range picked {
@@ -896,6 +914,9 @@ func (b *Brain) compose(ctx context.Context, t *trace, cfg config.Config, mood M
 	system, notes, known := b.writerParts(cfg, mood, text)
 	if moment != "" {
 		notes += "\n" + moment
+	}
+	if sent := unprompted(recent, b.Now()); sent != "" {
+		notes += "\n" + sent
 	}
 	convo := conversation(cfg, recent)
 	factsJSON := ""
@@ -1018,7 +1039,7 @@ func (b *Brain) compose(ctx context.Context, t *trace, cfg config.Config, mood M
 			if (carriedOut(facts) || endedWithQuestion(recent)) && !strings.Contains(moment, "wanting to ask") {
 				draft = dropTackedQuestion(draft)
 			}
-			draft = b.dropBorrowedNames(draft)
+			draft = dropMisnaming(cfg, b.dropBorrowedNames(draft), text)
 			draft = dropStale(dropAskedQuestions(draft, asked), stale)
 			if draft != "" {
 				best = draft
@@ -1049,6 +1070,20 @@ func (b *Brain) compose(ctx context.Context, t *trace, cfg config.Config, mood M
 					why = "no tool that changes things ran"
 				}
 				feedback = "it says you added or changed something, but nothing was changed (" + why + "). Say plainly that it did not work and what went wrong, or what you would need."
+				return "", errors.New(feedback)
+			}
+			// "I've got your calendar clear so you don't have to think about
+			// tomorrow's alarms", to "nah just tired", with nothing looked at.
+			if factsJSON == "" && bringsUpCalendar(draft, text) {
+				feedback = "it talks about their calendar, alarms or reminders, which they did not mention and no tool looked at. Leave them out."
+				return "", errors.New(feedback)
+			}
+			if hidesBehindRecords(draft) {
+				feedback = "it says something is not in your records or memory. Your records are only about " + cfg.UserName + "'s life; about the world in general you know a lot. Say what you know about it in plain words, or that you do not know much about it."
+				return "", errors.New(feedback)
+			}
+			if promisesWatch(draft) {
+				feedback = "it promises to keep watching, monitoring or checking something after this reply, and nothing you have does that. Say plainly that you cannot keep watching it, or leave the promise out."
 				return "", errors.New(feedback)
 			}
 			if saidOf(ctx).Seen == "" && len(saidOf(ctx).Pictures) == 0 && claimsSenses(draft) {
@@ -1383,6 +1418,38 @@ func wroteCalendar(facts []Fact) bool {
 	return false
 }
 
+// unprompted lists what she sent on her own since they last spoke, with
+// when. In the thread those messages run together into one turn, so a
+// reply to a weather brief from hours ago ("there is some sun") was read
+// as an answer to the face question sent just before it.
+func unprompted(recent []store.Event, now time.Time) string {
+	lines := []string{}
+	for i := len(recent) - 1; i >= 0 && recent[i].Kind != "user_msg"; i-- {
+		if recent[i].Kind != "initiative" {
+			continue
+		}
+		lines = append([]string{fmt.Sprintf("- %s (%s ago): %s", recent[i].At.Format("15:04"), ago(now.Sub(recent[i].At)), clip(recent[i].Text, 120))}, lines...)
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return "Since they last spoke you sent these on your own, oldest first. Their message may answer any of them, not only the newest. Speech is often misheard or mistyped (\"son\" for \"sun\"): if you cannot tell which one they are answering, or what they mean, ask in a few words instead of guessing:\n" + strings.Join(lines, "\n")
+}
+
+// ago says a duration the way a person would.
+func ago(d time.Duration) string {
+	switch {
+	case d < 2*time.Minute:
+		return "a moment"
+	case d < time.Hour:
+		return fmt.Sprintf("%d minutes", int(d.Minutes()))
+	case d < 2*time.Hour:
+		return "an hour"
+	default:
+		return fmt.Sprintf("%d hours", int(d.Hours()))
+	}
+}
+
 // history turns recent events into chat turns that strictly alternate,
 // starting with the user, which is what the stricter chat templates need.
 func history(cfg config.Config, recent []store.Event) []llm.Message {
@@ -1578,6 +1645,21 @@ func (b *Brain) HandleMessage(ctx context.Context, text string) (Reply, error) {
 	}
 	// "How strong is the wind?" was filed as chat, and she said she had no
 	// data while the forecast was one call away.
+	// "im going to an early surprise birthday party. talk to you later"
+	// became a calendar entry at midnight. Nothing goes in the calendar
+	// unless the message says when, or asks for it.
+	if !saysWhen(text) {
+		kept := p.Steps[:0]
+		for _, c := range p.Steps {
+			if c.Tool != "calendar.add" {
+				kept = append(kept, c)
+			}
+		}
+		p.Steps = kept
+		if len(p.Steps) == 0 && p.Intent == "calendar" {
+			p.Intent = "chat"
+		}
+	}
 	if len(p.Steps) == 0 && asksWeather(text) {
 		p.Intent = "weather"
 		p.Steps = []StepCall{{Tool: "weather.now"}}
@@ -1595,6 +1677,11 @@ func (b *Brain) HandleMessage(ctx context.Context, text string) (Reply, error) {
 	}
 
 	moment := b.carryOver(cfg, sess.ID)
+	// "what time is it there" went to the weather, and she said she could
+	// not know the time, with the clock in her notes.
+	if n := " " + norm(text) + " "; strings.Contains(n, " what time ") || strings.Contains(n, " the time ") {
+		moment = strings.TrimSpace(moment + "\nIt is " + b.Now().Format("15:04 on Monday 2 January") + " in " + cfg.Location + ". If they ask the time, this is it.")
+	}
 	if gap := b.sinceLastHeard(userEv.At); gap != "" {
 		moment = strings.TrimSpace(moment + "\n" + gap)
 	}
@@ -1915,6 +2002,108 @@ func claimsWork(draft string) bool {
 	for _, w := range []string{" i ve added ", " i added ", " i have added ", " i ve set ", " i set a ", " i have set ", " i ve put ", " i put it ", " i ve removed ", " i removed ",
 		" i ve taken ", " i took it off ", " i took them off ", " i ve cancelled ", " i cancelled ", " i ve canceled ", " i canceled ", " i checked your ", " i ve checked your ", " i searched ", " i ve searched ", " i looked up ", " i ve looked up ",
 		" i looked through ", " i ve marked ", " i marked ", " i ve ticked ", " i ticked ", " i ve saved ", " i saved it ", " i ve scheduled ", " i scheduled ", " i ve queued ", " is on the list now ", " is on your list now "} {
+		if strings.Contains(d, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// dropMisnaming takes out a name she calls them by that is not theirs:
+// "That sounds like fun, Clark." after they said "So, Clark, ...", or
+// "That is good news, Keith." after "keith say ryan finished". Her own
+// name and the names in their message are only cut where they are used
+// to address someone, at the end of a sentence after a comma; when they
+// ask her to say or tell something to someone, the name stays.
+func dropMisnaming(cfg config.Config, draft, said string) string {
+	names := append([]string{cfg.CompanionName, "Clark"}, cfg.NameSoundsLike...)
+	low := " " + norm(said) + " "
+	greet := false
+	for _, w := range []string{" say hi", " say hello", " say good", " say bye", " say goodnight", " you say ", " you tell ", " tell him ", " tell her "} {
+		greet = greet || strings.Contains(low, w)
+	}
+	if !greet && !strings.HasPrefix(low, " say ") && !strings.HasPrefix(low, " tell ") {
+		for _, w := range strings.Fields(norm(said)) {
+			if len(w) >= 3 && !stopwords[w] && w != strings.ToLower(cfg.UserName) {
+				names = append(names, w)
+			}
+		}
+	}
+	for _, n := range names {
+		if n == "" || strings.EqualFold(n, cfg.UserName) {
+			continue
+		}
+		for _, end := range []string{".", "!", "?"} {
+			for {
+				i := strings.Index(strings.ToLower(draft), ", "+strings.ToLower(n)+end)
+				if i < 0 {
+					break
+				}
+				draft = draft[:i] + end + draft[i+2+len(n)+len(end):]
+			}
+		}
+	}
+	return draft
+}
+
+// saysWhen reports whether a message gives a time or day, or asks for
+// something to be put in the calendar or remembered for later.
+func saysWhen(text string) bool {
+	n := " " + norm(text) + " "
+	for _, r := range n {
+		if r >= '0' && r <= '9' {
+			return true
+		}
+	}
+	for _, w := range []string{" today ", " tonight ", " tomorrow ", " morning ", " afternoon ", " evening ", " noon ", " midnight ", " next ", " this week", " weekend ",
+		" monday ", " tuesday ", " wednesday ", " thursday ", " friday ", " saturday ", " sunday ", " january ", " february ", " march ", " april ", " may ", " june ", " july ", " august ", " september ", " october ", " november ", " december ",
+		" calendar ", " remind ", " reminder ", " schedule ", " appointment ", " o clock ", " in an hour ", " minutes "} {
+		if strings.Contains(n, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// bringsUpCalendar reports a draft that speaks of the calendar, alarms or
+// reminders when their message did not.
+func bringsUpCalendar(draft, said string) bool {
+	words := []string{"calendar", "alarm", "alarms", "reminder", "reminders", "schedule"}
+	d, s := " "+norm(draft)+" ", " "+norm(said)+" "
+	for _, w := range words {
+		if strings.Contains(s, " "+w+" ") || strings.Contains(s, " remind ") {
+			return false
+		}
+	}
+	for _, w := range words {
+		if strings.Contains(d, " "+w+" ") {
+			return true
+		}
+	}
+	return false
+}
+
+// hidesBehindRecords spots "I don't have anything about Gran Turismo 7 in
+// my records": a question about the world answered as if only her notes
+// counted.
+func hidesBehindRecords(draft string) bool {
+	d := " " + norm(strings.ReplaceAll(draft, "’", "'")) + " "
+	for _, w := range []string{" in my records "} {
+		if strings.Contains(d, w) && (strings.Contains(d, " don t ") || strings.Contains(d, " do not ") || strings.Contains(d, " no ") || strings.Contains(d, " not ") || strings.Contains(d, " nothing ")) {
+			return true
+		}
+	}
+	return false
+}
+
+// promisesWatch spots a promise to keep an eye on something after the
+// reply ("I'll keep watching pingjar"). Nothing she runs does that, and
+// her journal later recorded it as done.
+func promisesWatch(draft string) bool {
+	d := " " + norm(strings.ReplaceAll(draft, "’", "'")) + " "
+	for _, w := range []string{" i ll keep watching ", " i will keep watching ", " i ll keep an eye ", " i will keep an eye ", " i ll keep my eye ", " i ll keep my ear ", " i ll keep an ear ",
+		" i ll keep monitoring ", " i will keep monitoring ", " i ll monitor ", " i will monitor ", " i ll keep tracking ", " i ll track ", " i will track ", " i ll keep checking ", " i ll check back ", " i will check back ",
+		" i ll watch it ", " i ll watch for ", " i ll let you know if ", " i ll tell you if ", " i ll keep listening for ", " i ll keep track ", " i will keep track ", " i ll listen for ", " i ll keep looking ", " i will keep looking ", " i ll keep searching ", " i ll look out for ", " keep watching it until "} {
 		if strings.Contains(d, w) {
 			return true
 		}

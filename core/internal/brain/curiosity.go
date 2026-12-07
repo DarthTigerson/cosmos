@@ -135,6 +135,9 @@ func (b *Brain) questionToAsk(intent, text string, recent []store.Event) (store.
 		if i.Kind != "curiosity" {
 			continue
 		}
+		if !fitsNow(i.Text, text, recent) {
+			continue
+		}
 		if strings.HasPrefix(i.Text, "Who ") {
 			return i, true
 		}
@@ -146,6 +149,41 @@ func (b *Brain) questionToAsk(intent, text string, recent []store.Event) (store.
 		return *pick, true
 	}
 	return store.Intention{}, false
+}
+
+// fitsNow says whether a held question belongs in this reply: it is about
+// what they are talking about, or the talk has gone quiet ("that's cool").
+// Asked in the middle of something else ("please keep monitoring
+// pingjar", then "Who is Jacob?") it reads as if she was not listening.
+func fitsNow(question, text string, recent []store.Event) bool {
+	if len(tokens(text)) <= 4 && !requests(text) {
+		return true
+	}
+	about := text
+	for i := len(recent) - 1; i >= 0 && i >= len(recent)-2; i-- {
+		about += " " + recent[i].Text
+	}
+	near := map[string]bool{}
+	for _, t := range tokens(about) {
+		near[t] = true
+	}
+	for _, t := range tokens(question) {
+		if near[t] {
+			return true
+		}
+	}
+	return false
+}
+
+// requests says whether a message asks her to do something.
+func requests(text string) bool {
+	n := norm(text)
+	for _, w := range []string{"please", "can you", "could you", "would you", "will you", "keep", "continue", "remind", "add", "set", "check", "find", "look", "tell me", "give me", "show me"} {
+		if n == w || strings.HasPrefix(n, w+" ") {
+			return true
+		}
+	}
+	return false
 }
 
 // learnFromAnswer takes in what the user has just told her about a pet

@@ -2276,3 +2276,125 @@ func TestAPictureNeverReachesThePlanOrTheTools(t *testing.T) {
 		}
 	}
 }
+
+func TestDeclinedProposalDropsItsReflection(t *testing.T) {
+	r := newRig(t)
+	night := r.now
+	same, _ := r.b.S.AddMemory(store.Memory{Kind: "reflection", Category: "reflection", Content: "Sending unsolicited weather and calendar updates is not helpful.", CreatedAt: night})
+	other, _ := r.b.S.AddMemory(store.Memory{Kind: "reflection", Category: "reflection", Content: "Asking about faces in the camera feed is annoying.", CreatedAt: night})
+	p, _ := r.b.S.AddProposal(store.Proposal{Kind: "writing", After: "Do not send weather or calendar updates unless Thomas asks.", Reason: "I sent a weather and calendar update nobody asked for.", Status: "pending", CreatedAt: night})
+	if _, err := r.b.DecideProposal(p.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := r.b.S.GetMemory(same.ID); !m.Archived {
+		t.Error("the reflection that says what the declined proposal said was kept")
+	}
+	if m, _ := r.b.S.GetMemory(other.ID); m.Archived {
+		t.Error("an unrelated reflection was archived")
+	}
+}
+
+func TestUnpromptedListsWhatSheSentSinceTheyLastSpoke(t *testing.T) {
+	now := time.Date(2026, 12, 7, 13, 33, 0, 0, time.UTC)
+	recent := []store.Event{
+		{Kind: "user_msg", Text: "hey", At: now.Add(-24 * time.Hour)},
+		{Kind: "nova_msg", Text: "hi", At: now.Add(-24 * time.Hour)},
+		{Kind: "initiative", Text: "The sun isn't coming out today.", At: now.Add(-5 * time.Hour)},
+		{Kind: "initiative", Text: "Was this Atreus?", At: now.Add(-10 * time.Minute)},
+	}
+	got := unprompted(recent, now)
+	if !strings.Contains(got, "08:33 (5 hours ago): The sun") || !strings.Contains(got, "13:23 (10 minutes ago): Was this Atreus?") {
+		t.Errorf("unexpected note:\n%s", got)
+	}
+	if strings.Index(got, "The sun") > strings.Index(got, "Atreus") {
+		t.Error("not oldest first")
+	}
+	if unprompted(recent[:2], now) != "" {
+		t.Error("a note with nothing sent on her own")
+	}
+}
+
+func TestPromisesWatch(t *testing.T) {
+	for _, d := range []string{"The pingjar output is steady, so I'll keep watching it until you tell me otherwise.", "I’ll keep my ear out for that race while you two play.", "I will monitor it tonight."} {
+		if !promisesWatch(d) {
+			t.Errorf("missed the promise in %q", d)
+		}
+	}
+	for _, d := range []string{"I can't keep watching it, but tell me what it says.", "Watch out for the rain later."} {
+		if promisesWatch(d) {
+			t.Errorf("found a promise in %q", d)
+		}
+	}
+}
+
+func TestHeldQuestionWaitsForItsMoment(t *testing.T) {
+	recent := []store.Event{{Kind: "user_msg", Text: "we finished the site"}, {Kind: "nova_msg", Text: "Well done."}}
+	if fitsNow("Who is Jacob?", "please continue monitoring output of pingjar", recent) {
+		t.Error("asked about Jacob in the middle of a request about pingjar")
+	}
+	if !fitsNow("Who is Jacob?", "me and Jacob are playing Gran Turismo", recent) {
+		t.Error("did not ask about Jacob when they talked about him")
+	}
+	if !fitsNow("How did the party go?", "That's cool.", recent) {
+		t.Error("did not ask in a lull")
+	}
+}
+
+func TestHidesBehindRecords(t *testing.T) {
+	if !hidesBehindRecords("I don't have any information about Gran Turismo 7 in my records.") {
+		t.Error("missed it")
+	}
+	if hidesBehindRecords("Gran Turismo 7 is a racing game; I keep it in my memory as one of your favourites.") {
+		t.Error("flagged a reply that answers")
+	}
+}
+
+func TestRestCountsAsAStaleTopic(t *testing.T) {
+	replies := []string{"Big project done. You rest now.", "Milk is on the list. Rest well.", "Floor cleaner too. Rest now."}
+	got := staleTopics(replies, "That's cool.", nil, 3)
+	if len(got) != 1 || got[0] != "rest" {
+		t.Errorf("want rest as the worn topic, got %v", got)
+	}
+}
+
+func TestDropMisnaming(t *testing.T) {
+	cfg := config.Config{UserName: "Thomas", CompanionName: "Clarke"}
+	for _, c := range []struct{ draft, said, want string }{
+		{"That is good news, Keith. Ryan finished it.", "keith say ryan finish contract", "That is good news. Ryan finished it."},
+		{"That sounds like fun, Clark.", "So, Clark, me and Jacob are playing", "That sounds like fun."},
+		{"Good night, Link!", "tell link good night", "Good night, Link!"},
+		{"Well done, Thomas.", "we finished", "Well done, Thomas."},
+	} {
+		if got := dropMisnaming(cfg, c.draft, c.said); got != c.want {
+			t.Errorf("dropMisnaming(%q) = %q, want %q", c.draft, got, c.want)
+		}
+	}
+}
+
+func TestSaysWhen(t *testing.T) {
+	if saysWhen("im going to an early surprise birthday party. talk to you later") {
+		t.Error("no time was given")
+	}
+	for _, s := range []string{"dentist on friday", "remind me to call Ryan", "party at 7", "dinner tomorrow"} {
+		if !saysWhen(s) {
+			t.Errorf("missed the time in %q", s)
+		}
+	}
+}
+
+func TestOnTopicKeepsOnlyRelatedNotes(t *testing.T) {
+	mems := []store.Memory{{Content: "NVIDIA announced new compliance roles."}, {Content: "Gran Turismo 7 got the SUGO track."}}
+	got := onTopic(mems, "me and Jacob are playing gran turismo tonight")
+	if len(got) != 1 || !strings.Contains(got[0].Content, "SUGO") {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestBringsUpCalendar(t *testing.T) {
+	if !bringsUpCalendar("I've got your calendar clear so you don't have to think about tomorrow's alarms.", "nah just tired. thanks clarke") {
+		t.Error("missed it")
+	}
+	if bringsUpCalendar("Your calendar is empty tomorrow.", "what is on my calendar tomorrow") {
+		t.Error("flagged an answer to a calendar question")
+	}
+}

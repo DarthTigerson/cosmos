@@ -867,6 +867,7 @@ func (b *Brain) heardNotes(mems []store.Memory, query string, now time.Time) (st
 			heard = append(heard, m)
 		}
 	}
+	heard = onTopic(heard, query)
 	if len(heard) == 0 {
 		return "", nil
 	}

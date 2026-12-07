@@ -217,6 +217,11 @@ var plainWords = map[string]bool{
 	"thank": true, "thanks": true, "sorry": true, "whenever": true, "ready": true, "means": true, "makes": true,
 }
 
+// careWords are short words for the looking-after she repeats most: "rest
+// now" closed five replies in a row while the user talked about other
+// things. Too short to count by length, so named here.
+var careWords = map[string]bool{"rest": true, "nap": true, "eat": true, "meal": true, "food": true, "water": true, "bed": true}
+
 // staleTopics finds the words she has used in several of her recent
 // replies that the user has not brought up themselves: the Bluetooth
 // mouse asked after six times, the cigarettes five times in half an hour.
@@ -236,7 +241,7 @@ func staleTopics(replies []string, said string, skip []string, often int) []stri
 	for _, r := range replies {
 		seen := map[string]bool{}
 		for _, t := range tokens(r) {
-			if len(t) < 5 || plainWords[t] || theirs[t] || seen[t] {
+			if (len(t) < 5 && !careWords[t]) || plainWords[t] || theirs[t] || seen[t] {
 				continue
 			}
 			seen[t] = true

@@ -652,6 +652,7 @@ func (b *Brain) readNotes(mems []store.Memory, query string, now time.Time) (str
 			read = append(read, m)
 		}
 	}
+	read = onTopic(read, query)
 	if len(read) == 0 {
 		return "", nil
 	}
