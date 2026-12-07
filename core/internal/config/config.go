@@ -18,6 +18,8 @@ type Launch struct {
 	MMProj      string `json:"mmproj,omitempty"`
 	ContextSize int    `json:"context_size"`
 	GPULayers   int    `json:"gpu_layers"`
+	// ExtraArgs are passed to llama-server after the flags above.
+	ExtraArgs []string `json:"extra_args,omitempty"`
 }
 
 // Endpoint is one OpenAI-compatible model server.

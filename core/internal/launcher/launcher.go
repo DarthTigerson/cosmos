@@ -287,6 +287,11 @@ func (l *Launcher) spawn(ep config.Endpoint, tier string) (*server, error) {
 	if ep.APIKey != "" {
 		args = append(args, "--api-key", ep.APIKey)
 	}
+	// Flags a model needs that the fields above do not cover, such as a
+	// draft model for speculative decoding. A path in them may start with ~.
+	for _, a := range ep.Launch.ExtraArgs {
+		args = append(args, expandHome(a))
+	}
 	s := &server{out: &tail{}}
 	cmd := exec.Command(bin, args...)
 	cmd.Stdout, cmd.Stderr = s.out, s.out
