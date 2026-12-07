@@ -847,7 +847,7 @@ func (b *Brain) writerParts(cfg config.Config, mood Mood, query string) (fixed, 
 		switch m.Kind {
 		case "reflection":
 			thoughts = append(thoughts, m)
-		case "heard", "view", "read":
+		case "heard", "view", "read", "learned":
 			// Kept apart below: heard on a podcast or read in a book,
 			// not told by them.
 		default:
@@ -858,7 +858,7 @@ func (b *Brain) writerParts(cfg config.Config, mood Mood, query string) (fixed, 
 	if picked := b.rank(facts, query, now, 12); len(picked) > 0 {
 		parts = append(parts, "What you know about "+cfg.UserName+" (these are notes; when you speak, say \"you\", never \""+cfg.UserName+" is\"):")
 		for _, m := range picked {
-			parts = append(parts, "- "+m.Content)
+			parts = append(parts, "- "+m.Content+" ("+toldAgo(now, m.CreatedAt)+")")
 			known = append(known, m.Content)
 			ids = append(ids, m.ID)
 		}
@@ -893,6 +893,9 @@ func (b *Brain) writerParts(cfg config.Config, mood Mood, query string) (fixed, 
 	if read, said := b.readNotes(mems, query, now); read != "" {
 		parts = append(parts, read)
 		known = append(known, said...)
+	}
+	if learned := b.learnedNotes(mems, query, now); learned != "" {
+		parts = append(parts, learned)
 	}
 	if pet := b.nicknameNotes(cfg); pet != "" {
 		parts = append(parts, pet)
@@ -1436,6 +1439,26 @@ func unprompted(recent []store.Event, now time.Time) string {
 	return "Since they last spoke you sent these on your own, oldest first. Their message may answer any of them, not only the newest. Speech is often misheard or mistyped (\"son\" for \"sun\"): if you cannot tell which one they are answering, or what they mean, ask in a few words instead of guessing:\n" + strings.Join(lines, "\n")
 }
 
+// toldAgo says how old a memory is, so "has a deadline on Sunday" from
+// three weeks ago is not taken for this Sunday.
+func toldAgo(now, at time.Time) string {
+	days := int(now.Sub(at).Hours() / 24)
+	switch {
+	case at.IsZero():
+		return "date unknown"
+	case days < 1:
+		return "learned today"
+	case days < 2:
+		return "learned yesterday"
+	case days < 14:
+		return fmt.Sprintf("learned %d days ago", days)
+	case days < 60:
+		return fmt.Sprintf("learned %d weeks ago", days/7)
+	default:
+		return fmt.Sprintf("learned %d months ago", days/30)
+	}
+}
+
 // ago says a duration the way a person would.
 func ago(d time.Duration) string {
 	switch {
@@ -1746,6 +1769,9 @@ func (b *Brain) HandleMessage(ctx context.Context, text string) (Reply, error) {
 	draft, rewrites, verified, err := b.compose(ctx, t, cfg, mood, moment, text, recent, facts)
 	if asking && err == nil && strings.HasSuffix(strings.TrimSpace(draft), "?") {
 		b.asked(wanting)
+	}
+	if err == nil && (p.Intent == "chat" || p.Intent == "web") {
+		b.wantToLearn(text, draft)
 	}
 
 	// She said she would put something in the calendar, but no step did.

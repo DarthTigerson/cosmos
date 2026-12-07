@@ -2398,3 +2398,61 @@ func TestBringsUpCalendar(t *testing.T) {
 		t.Error("flagged an answer to a calendar question")
 	}
 }
+
+func TestWhatSheDidNotKnowSheLooksUpAtNight(t *testing.T) {
+	r := newRig(t)
+	cfg := r.b.Cfg.Get()
+	cfg.WebSearch = true
+	r.b.Cfg.Set(cfg)
+	web := &fakeWeb{results: []WebResult{{Title: "Gran Turismo 7", URL: "https://example.com/gt7", Snippet: "A racing game by Polyphony Digital, released in 2022."}}}
+	r.b.Web = web
+	r.b.wantToLearn("what do you know about gran turismo 7", "I don't know much about Gran Turismo 7.")
+	r.b.wantToLearn("what do you know about gran turismo 7", "I don't know much about it.")
+	r.b.wantToLearn("tell me a joke", "Why did the chicken cross the road?")
+	var list []toLearn
+	r.b.S.GetJSON(learnKey, &list)
+	if len(list) != 1 {
+		t.Fatalf("want one topic to learn, got %+v", list)
+	}
+	r.fake.Handlers["learn"] = func(llm.Request) (string, error) {
+		return "Gran Turismo 7 is a racing game made by Polyphony Digital.\nIt came out in 2022.", nil
+	}
+	r.b.learnAsleep(context.Background())
+	mems, _ := r.b.S.Memories()
+	learned := 0
+	for _, m := range mems {
+		if m.Kind == "learned" && strings.Contains(m.Source, "example.com/gt7") {
+			learned++
+		}
+	}
+	if learned != 2 {
+		t.Errorf("want 2 learned facts, got %d", learned)
+	}
+	if notes := r.b.learnedNotes(mems, "who made gran turismo", r.now); !strings.Contains(notes, "Polyphony") {
+		t.Errorf("the learned fact did not come back when asked:\n%s", notes)
+	}
+	r.b.S.GetJSON(learnKey, &list)
+	if len(list) != 0 {
+		t.Errorf("the topic was not taken off the list: %+v", list)
+	}
+}
+
+func TestUnwriteDropsOneOfHerRules(t *testing.T) {
+	r := newRig(t)
+	r.b.S.SetPrompt("writer_style", "- Answer yes or no questions with one word first.\n- Never mention the weather.", r.now)
+	p, ok := r.b.checkProposal("unwrite", "2", "Never mention the weather.", "Thomas said no to dropping weather updates.", nil)
+	if !ok || p.Before != "Never mention the weather." {
+		t.Fatalf("proposal not taken: %+v %v", p, ok)
+	}
+	p.Status, p.CreatedAt = "pending", r.now
+	p, _ = r.b.S.AddProposal(p)
+	if _, err := r.b.DecideProposal(p.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.b.S.Prompt("writer_style"); strings.Contains(got, "weather") || !strings.Contains(got, "yes or no") {
+		t.Errorf("writer_style after unwrite: %q", got)
+	}
+	if _, ok := r.b.checkProposal("unwrite", "9", "x", "y", nil); ok {
+		t.Error("took a line that does not exist")
+	}
+}

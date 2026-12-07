@@ -168,7 +168,7 @@ var reflectSchema = json.RawMessage(`{"type":"object","properties":{
    "why":{"type":"string","maxLength":160}},
   "required":["question","why"]}},
  "proposals":{"type":"array","maxItems":3,"items":{"type":"object","properties":{
-   "kind":{"type":"string","enum":["value","writing","planning","bug"]},
+   "kind":{"type":"string","enum":["value","writing","unwrite","planning","bug"]},
    "target":{"type":"string"},
    "reason":{"type":"string"},
    "after":{"type":"string"}},

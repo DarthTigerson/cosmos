@@ -306,16 +306,25 @@ func (b *Brain) faceQuestions(now time.Time) int {
 		added++
 	}
 	// Faces she half knew: was that them?
+	// One question per person: "Was this Thomas?" three mornings running
+	// from three pictures of the same night is not curiosity.
 	recent, _ := b.S.FacesSince(now.Add(-36 * time.Hour))
+	asked := map[int64]bool{}
+	for _, i := range open {
+		if strings.HasPrefix(i.Subject, "maybe:") {
+			asked[b.facePerson(i.Subject)] = true
+		}
+	}
 	for _, f := range recent {
 		subject := "maybe:" + strconv.FormatInt(f.ID, 10)
-		if f.Status != "maybe" || asking[subject] {
+		if f.Status != "maybe" || asking[subject] || asked[f.PersonID] {
 			continue
 		}
 		name := b.personName(f.PersonID)
 		if name == "" {
 			continue
 		}
+		asked[f.PersonID] = true
 		b.S.AddIntention(store.Intention{Kind: "face", Text: "Was this " + name + "? I was not sure.", Reason: "a face that looked like " + name,
 			TriggerAt: now, ExpiresAt: now.Add(7 * 24 * time.Hour), Importance: 1, CreatedAt: now, ImageID: f.ImageID, Subject: subject})
 		added++
@@ -544,4 +553,17 @@ func (b *Brain) KnowsVoice(owner string) bool {
 		}
 	}
 	return false
+}
+
+// facePerson is who a "maybe:<face id>" question asked about, or 0.
+func (b *Brain) facePerson(subject string) int64 {
+	id, err := strconv.ParseInt(strings.TrimPrefix(subject, "maybe:"), 10, 64)
+	if err != nil {
+		return 0
+	}
+	f, ok := b.S.GetFace(id)
+	if !ok {
+		return 0
+	}
+	return f.PersonID
 }

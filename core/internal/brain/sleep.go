@@ -156,6 +156,7 @@ func (b *Brain) sleepLocked(ctx context.Context) (SleepReport, error) {
 			}
 			b.readAsleep(ctx)
 			b.listenAsleep(ctx)
+			b.learnAsleep(ctx)
 		}
 		finish()
 		return report, nil
@@ -239,8 +240,8 @@ func (b *Brain) sleepLocked(ctx context.Context) (SleepReport, error) {
 		"",
 		"Your values:",
 		b.valuesList(),
-		"How you have learned to write:",
-		style,
+		"How you have learned to write (numbered):",
+		numbered(style),
 		"",
 		"What you know about " + cfg.UserName + ":",
 		b.knownFacts(25),
@@ -249,13 +250,14 @@ func (b *Brain) sleepLocked(ctx context.Context) (SleepReport, error) {
 		"Give:",
 		"Lines marked [mistake] are things you got wrong today, or that " + cfg.UserName + " corrected. Take them seriously: when the same kind of mistake shows up more than once, that is what a proposal is for.",
 		"Lines marked [feedback] are replies " + cfg.UserName + " marked as good or not good. They are the best evidence you have of how to talk to them: when the good ones have something in common that the bad ones lack, that is a writing proposal.",
-		"- journal: a short diary entry for the day, three to five sentences.",
+		"- journal: a short diary entry for the day, three to five sentences. Lines marked [nova_msg] are what you said, not what you did: saying you would watch, check or keep track of something is not doing it. Only what tools did (in \"How your plans went\") and what " + cfg.UserName + " told you happened.",
 		"- reflections: one or two things you now understand that you did not this morning: something concrete about " + cfg.UserName + ", or about how to be better company for them. One plain sentence each, in everyday words. No poetry, no statements about silence, safety or your purpose. For each, evidence lists the numbers of the lines of your day it comes from; a reflection you cannot point to a line for does not belong here. importance 1 to 5.",
 		"- share: one thing you want to say or ask " + cfg.UserName + " in the morning, in one plain sentence, or \"\" if there is none worth it. Most nights it is \"\".",
 		"- wonder: up to two questions you would like to ask " + cfg.UserName + " some time, about something in their life that came up today and that you do not know: who someone is, what they do, how something turned out, what they like. Ask the way a friend would: one short, plain question about something real. Good: \"What do you do for work?\", \"Who is Rex?\", \"How long have you been diving?\" Bad: \"What does that mean to you?\", or anything about feelings behind a word. Give why you want to know. Never ask what is already in what you know. An empty list is fine.",
 		"- proposals: up to three changes to yourself, only where today gives a concrete reason. Do not repeat a declined proposal. A declined proposal means " + cfg.UserName + " said no to it: the opposite stands, so never read it as them wanting what it says.",
 		`  kind "value": target is the number of the value to change, or "new". after is the new wording.`,
 		`  kind "writing": target is "". after is one instruction for how you write.`,
+		`  kind "unwrite": target is the number of a line under "How you have learned to write" that no longer fits or that today showed to be wrong. after is that line. reason says what happened. You may question your own rules: say so when one is wrong.`,
 		`  kind "planning": target is an intent (weather, calendar, memory, people, chat). after is "once" or "steps".`,
 		`  kind "bug": something in the platform you run on that keeps failing, from "What failed today" below; only one that failed more than once, or that ` + cfg.UserName + ` noticed. target is "". after is one plain line for ` + cfg.UserName + ` to fix it from: which step failed, how often, and the reason it gave. Never a bug about ` + cfg.UserName + ` or about how you talk.`,
 		"  reason: what happened today that makes you want this.",
@@ -339,6 +341,7 @@ func (b *Brain) sleepLocked(ctx context.Context) (SleepReport, error) {
 	// and podcasts.
 	b.readAsleep(ctx)
 	b.listenAsleep(ctx)
+	b.learnAsleep(ctx)
 
 	// ----- tidy -----
 	report.Tidied = b.tidy(ctx, cfg, now)
@@ -375,6 +378,15 @@ func (b *Brain) checkProposal(kind, target, after, reason string, vals []store.V
 		p.Target, p.Before = strconv.FormatInt(v.ID, 10), v.Text
 		return p, true
 	case "writing", "bug":
+		return p, true
+	case "unwrite":
+		lines := styleLines(b.S.Prompt("writer_style"))
+		n, err := strconv.Atoi(strings.TrimPrefix(target, "#"))
+		if err != nil || n < 1 || n > len(lines) {
+			return p, false
+		}
+		line := strings.TrimPrefix(lines[n-1], "- ")
+		p.Target, p.Before, p.After = strconv.Itoa(n), line, "Drop this rule of mine: "+line
 		return p, true
 	case "planning":
 		target = strings.ToLower(target)
@@ -461,6 +473,14 @@ func (b *Brain) DecideProposal(id int64, approve bool) (store.Proposal, error) {
 			lines = lines[len(lines)-8:]
 		}
 		err = b.S.SetPrompt("writer_style", strings.Join(lines, "\n"), now)
+	case "unwrite":
+		kept := []string{}
+		for _, l := range styleLines(b.S.Prompt("writer_style")) {
+			if strings.TrimPrefix(l, "- ") != p.Before {
+				kept = append(kept, l)
+			}
+		}
+		err = b.S.SetPrompt("writer_style", strings.Join(kept, "\n"), now)
 	case "planning":
 		err = b.S.Set("planning."+p.Target, p.After)
 	default:
@@ -474,6 +494,29 @@ func (b *Brain) DecideProposal(id int64, approve bool) (store.Proposal, error) {
 	p.Status = "approved"
 	b.Bus.Publish("proposals", nil)
 	return p, nil
+}
+
+// styleLines are the non-empty lines of how she has learned to write.
+func styleLines(style string) []string {
+	lines := []string{}
+	for _, l := range strings.Split(style, "\n") {
+		if strings.TrimSpace(l) != "" {
+			lines = append(lines, strings.TrimSpace(l))
+		}
+	}
+	return lines
+}
+
+// numbered puts a number in front of each line, so a proposal can name one.
+func numbered(style string) string {
+	lines := styleLines(style)
+	if len(lines) == 0 {
+		return style
+	}
+	for i, l := range lines {
+		lines[i] = fmt.Sprintf("%d. %s", i+1, strings.TrimPrefix(l, "- "))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // dropReflectionsOf archives the reflections written the same night as a
