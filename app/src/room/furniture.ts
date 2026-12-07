@@ -523,10 +523,18 @@ export function buildRoom(scene: THREE.Scene): Built {
       leaf.castShadow = true
       scene.add(leaf)
     }
-    // Two framed pictures above the TV, one her own drawing.
-    for (const [x, w, h, c] of [[0.95, 0.42, 0.32, 0x6b8fb3], [1.55, 0.3, 0.4, 0xe0a458]]) {
+    // Two framed pictures above the TV, Thomas's: a cockpit over the Earth
+    // and a desk by the sea in Malta. They are 16:9, so the frames are too.
+    const pictures = new THREE.TextureLoader()
+    for (const [x, file] of [[0.84, './room/cockpit.jpg'], [1.5, './room/malta.jpg']] as const) {
+      const w = 0.6
+      const h = 0.36
       box(w, h, 0.03, mat.walnut, x, 1.85, 0.015)
-      box(w - 0.06, h - 0.06, 0.01, M(c, { roughness: 0.9 }), x, 1.85, 0.034, scene, false)
+      const tex = pictures.load(file)
+      tex.colorSpace = THREE.SRGBColorSpace
+      tex.anisotropy = 8
+      textures.push(tex)
+      box(w - 0.05, h - 0.05, 0.01, M(0xffffff, { map: tex, roughness: 0.55 }), x, 1.85, 0.034, scene, false)
     }
   }
 
