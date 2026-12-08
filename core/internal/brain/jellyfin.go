@@ -313,7 +313,7 @@ func (b *Brain) jfJSON(ctx context.Context, path string, q url.Values, out any) 
 
 // ---- the library ----
 
-const jfTypes = "Movie,Episode,Video,MusicVideo"
+const jfTypes = "Movie,Series,Episode,Video,MusicVideo"
 
 func (b *Brain) jfSearch(ctx context.Context, query string, limit int, random bool) ([]jfItem, error) {
 	j := b.Cfg.Get().Jellyfin
@@ -336,7 +336,29 @@ func (b *Brain) jfSearch(ctx context.Context, query string, limit int, random bo
 	if err := b.jfJSON(ctx, "/Users/"+url.PathEscape(j.UserID)+"/Items", q, &out); err != nil {
 		return nil, err
 	}
+	if len(out.Items) == 0 {
+		if why := b.jfWhyEmpty(ctx, j.UserID, j.User); why != "" {
+			return nil, errors.New(why)
+		}
+	}
 	return out.Items, nil
+}
+
+// jfWhyEmpty says why nothing was found when the user can see no videos at
+// all, which is a setting in Jellyfin, not a search that missed; "" when the
+// library has videos and the search simply matched none.
+func (b *Brain) jfWhyEmpty(ctx context.Context, userID, user string) string {
+	var n struct {
+		MovieCount, SeriesCount, EpisodeCount, MusicVideoCount, BoxSetCount int
+	}
+	q := url.Values{"userId": {userID}}
+	if err := b.jfJSON(ctx, "/Items/Counts", q, &n); err != nil {
+		return ""
+	}
+	if n.MovieCount+n.SeriesCount+n.EpisodeCount+n.MusicVideoCount > 0 {
+		return ""
+	}
+	return fmt.Sprintf("the Jellyfin user %q can see no films or shows: in Jellyfin, open Dashboard → Users → %s → Access and turn on its libraries", user, user)
 }
 
 // TVSearch lists what in the library matches, for the picker.
@@ -364,6 +386,26 @@ func (b *Brain) jfItem(ctx context.Context, id string) (jfItem, error) {
 	q := url.Values{"Fields": {"MediaSources,ProductionYear,RunTimeTicks,ImageTags"}}
 	err := b.jfJSON(ctx, "/Users/"+url.PathEscape(j.UserID)+"/Items/"+id, q, &it)
 	return it, err
+}
+
+// jfEpisodeOf is the episode of a show to play: the next one up for the
+// user, or else the show's first.
+func (b *Brain) jfEpisodeOf(ctx context.Context, seriesID string) (jfItem, error) {
+	j := b.Cfg.Get().Jellyfin
+	var out struct {
+		Items []jfItem `json:"Items"`
+	}
+	q := url.Values{"userId": {j.UserID}, "seriesId": {seriesID}, "Limit": {"1"}}
+	if err := b.jfJSON(ctx, "/Shows/NextUp", q, &out); err != nil || len(out.Items) == 0 {
+		q = url.Values{"userId": {j.UserID}, "Limit": {"1"}}
+		if err := b.jfJSON(ctx, "/Shows/"+url.PathEscape(seriesID)+"/Episodes", q, &out); err != nil {
+			return jfItem{}, err
+		}
+	}
+	if len(out.Items) == 0 {
+		return jfItem{}, errors.New("that show has no episodes to play")
+	}
+	return b.jfItem(ctx, out.Items[0].ID)
 }
 
 // vagueAsk is "put something on": no title to look for.
@@ -471,6 +513,12 @@ func (b *Brain) TVPlay(ctx context.Context, itemID, by string) (TVNow, error) {
 	it, err := b.jfItem(ctx, itemID)
 	if err != nil {
 		return TVNow{}, err
+	}
+	if it.Type == "Series" {
+		// A show plays from the episode that is next, or else its first.
+		if it, err = b.jfEpisodeOf(ctx, it.ID); err != nil {
+			return TVNow{}, err
+		}
 	}
 	if by != "thomas" {
 		by = "clarke"

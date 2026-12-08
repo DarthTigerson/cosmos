@@ -21,12 +21,15 @@ type fakeJellyfin struct {
 	lastPath  string
 	lastQuery string
 	gotToken  string
+	// empty: the user sees no library at all.
+	empty bool
 }
 
 const (
 	jfMovie   = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1"
 	jfEpisode = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2"
 	jfMkv     = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa3"
+	jfShow    = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa4"
 )
 
 func newFakeJellyfin(t *testing.T) *fakeJellyfin {
@@ -34,6 +37,7 @@ func newFakeJellyfin(t *testing.T) *fakeJellyfin {
 	items := map[string]string{
 		jfMovie:   `{"Id":"` + jfMovie + `","Name":"Blade Runner","Type":"Movie","ProductionYear":1982,"RunTimeTicks":71400000000,"ImageTags":{"Primary":"x"},"MediaSources":[{"Container":"mov,mp4,m4a","MediaStreams":[{"Type":"Video","Codec":"h264"},{"Type":"Audio","Codec":"aac"}]}]}`,
 		jfEpisode: `{"Id":"` + jfEpisode + `","Name":"Pilot","Type":"Episode","SeriesName":"Severance","ParentIndexNumber":1,"IndexNumber":1,"ProductionYear":2022,"RunTimeTicks":18000000000,"MediaSources":[{"Container":"matroska,webm","MediaStreams":[{"Type":"Video","Codec":"hevc"}]}]}`,
+		jfShow:    `{"Id":"` + jfShow + `","Name":"Severance","Type":"Series","ProductionYear":2022}`,
 		jfMkv:     `{"Id":"` + jfMkv + `","Name":"Dune","Type":"Movie","ProductionYear":2021,"RunTimeTicks":90000000000,"MediaSources":[{"Container":"matroska,webm","MediaStreams":[{"Type":"Video","Codec":"hevc"},{"Type":"Audio","Codec":"eac3"}]}]}`,
 	}
 	mux := http.NewServeMux()
@@ -67,6 +71,10 @@ func newFakeJellyfin(t *testing.T) *fakeJellyfin {
 			return
 		}
 		var out []string
+		if f.empty {
+			io.WriteString(w, `{"Items":[]}`)
+			return
+		}
 		term := strings.ToLower(q.Get("searchTerm"))
 		if q.Get("SortBy") == "Random" {
 			out = append(out, items[jfEpisode])
@@ -98,6 +106,20 @@ func newFakeJellyfin(t *testing.T) *fakeJellyfin {
 		}
 		w.Header().Set("Content-Type", "video/mp4")
 		io.WriteString(w, "whole")
+	}))
+	mux.HandleFunc("GET /Items/Counts", authed(func(w http.ResponseWriter, r *http.Request) {
+		if f.empty {
+			io.WriteString(w, `{"MovieCount":0,"SeriesCount":0,"EpisodeCount":0}`)
+			return
+		}
+		io.WriteString(w, `{"MovieCount":2,"SeriesCount":1,"EpisodeCount":1}`)
+	}))
+	mux.HandleFunc("GET /Shows/NextUp", authed(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("seriesId") != jfShow {
+			io.WriteString(w, `{"Items":[]}`)
+			return
+		}
+		fmt.Fprintf(w, `{"Items":[%s]}`, items[jfEpisode])
 	}))
 	mux.HandleFunc("GET /Items/{id}/Images/Primary", authed(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/jpeg")
@@ -306,5 +328,32 @@ func TestPlayOnHerOwnOnlyWhenAllowedAndQuiet(t *testing.T) {
 	}
 	if r.b.currentTV().By != "clarke" {
 		t.Fatal("by")
+	}
+}
+
+func TestAnEmptyLibrarySaysWhy(t *testing.T) {
+	r := newRig(t)
+	f := newFakeJellyfin(t)
+	r.connectJellyfin(t, f)
+	if items, err := r.b.TVSearch(context.Background(), "nothing like it"); err != nil || len(items) != 0 {
+		t.Fatalf("a search that misses is not an error: %v %v", items, err)
+	}
+	f.empty = true
+	_, err := r.b.TVSearch(context.Background(), "blade")
+	if err == nil || !strings.Contains(err.Error(), "can see no films or shows") || !strings.Contains(err.Error(), "Access") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestAShowPlaysItsNextEpisode(t *testing.T) {
+	r := newRig(t)
+	f := newFakeJellyfin(t)
+	r.connectJellyfin(t, f)
+	n, err := r.b.TVPlay(context.Background(), jfShow, "thomas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.ItemID != jfEpisode || n.Series != "Severance S1E1" {
+		t.Fatalf("now = %+v", n)
 	}
 }
