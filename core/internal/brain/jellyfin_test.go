@@ -21,6 +21,7 @@ type fakeJellyfin struct {
 	lastPath  string
 	lastQuery string
 	gotToken  string
+	infos     int
 	// empty: the user sees no library at all.
 	empty bool
 }
@@ -106,6 +107,16 @@ func newFakeJellyfin(t *testing.T) *fakeJellyfin {
 		}
 		w.Header().Set("Content-Type", "video/mp4")
 		io.WriteString(w, "whole")
+	}))
+	mux.HandleFunc("POST /Items/{id}/PlaybackInfo", authed(func(w http.ResponseWriter, r *http.Request) {
+		f.infos++
+		var in struct{ DeviceProfile map[string]any }
+		json.NewDecoder(r.Body).Decode(&in)
+		if in.DeviceProfile == nil {
+			http.Error(w, "no profile", 400)
+			return
+		}
+		fmt.Fprintf(w, `{"PlaySessionId":"ps1","MediaSources":[{"TranscodingUrl":"/Videos/%s/stream.mp4?VideoCodec=h264&AudioCodec=aac&PlaySessionId=ps1&ApiKey=jf-key"}]}`, r.PathValue("id"))
 	}))
 	mux.HandleFunc("GET /Items/Counts", authed(func(w http.ResponseWriter, r *http.Request) {
 		if f.empty {
@@ -289,8 +300,17 @@ func TestStreamDirectOrTranscodedAndRangePassesThrough(t *testing.T) {
 		t.Fatal(err)
 	}
 	res.Body.Close()
-	if f.lastPath != "/Videos/"+jfMkv+"/stream.mp4" || !strings.Contains(f.lastQuery, "VideoCodec=h264") || !strings.Contains(f.lastQuery, "AudioCodec=aac") {
-		t.Fatalf("transcode: %s %s", f.lastPath, f.lastQuery)
+	if f.lastPath != "/Videos/"+jfMkv+"/stream.mp4" || !strings.Contains(f.lastQuery, "PlaySessionId=ps1") || !strings.Contains(f.lastQuery, "VideoCodec=h264") || strings.Contains(f.lastQuery, "jf-key") || f.lastRange != "" {
+		t.Fatalf("transcode: %s %s %q", f.lastPath, f.lastQuery, f.lastRange)
+	}
+	// The player's next request joins the same transcode.
+	res, err = r.b.JellyfinStream(context.Background(), jfMkv, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if f.infos != 1 || f.lastRange != "" {
+		t.Fatalf("one session per play: %d asks, range %q", f.infos, f.lastRange)
 	}
 	if _, err := r.b.JellyfinStream(context.Background(), "x/../y", h); err == nil {
 		t.Fatal("ids are checked")

@@ -59,7 +59,10 @@ type tvState struct {
 	mu     sync.Mutex
 	now    *TVNow
 	direct map[string]bool
-	auto   atomic.Bool
+	// transcode is the server's own transcoding address per item, so every
+	// request the player makes joins one transcode instead of starting more.
+	transcode map[string]string
+	auto      atomic.Bool
 }
 
 type jfItem struct {
@@ -272,6 +275,10 @@ func (b *Brain) JellyfinSet(playOnHerOwn, sound *bool) (map[string]any, error) {
 // jfOpen sends one authenticated request to the server. The caller closes
 // the body.
 func (b *Brain) jfOpen(ctx context.Context, client *http.Client, path string, q url.Values, header http.Header) (*http.Response, error) {
+	return b.jfDo(ctx, client, "GET", path, q, header, nil)
+}
+
+func (b *Brain) jfDo(ctx context.Context, client *http.Client, method, path string, q url.Values, header http.Header, body []byte) (*http.Response, error) {
 	j := b.Cfg.Get().Jellyfin
 	if !jfConnected(j) {
 		return nil, errors.New(errNoJellyfin)
@@ -280,12 +287,19 @@ func (b *Brain) jfOpen(ctx context.Context, client *http.Client, path string, q 
 	if len(q) > 0 {
 		u += "?" + q.Encode()
 	}
-	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, rd)
 	if err != nil {
 		return nil, err
 	}
 	for k, v := range header {
 		req.Header[k] = v
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Authorization", b.jfAuthHeader(j.Token))
 	res, err := client.Do(req)
@@ -530,6 +544,7 @@ func (b *Brain) TVPlay(ctx context.Context, itemID, by string) (TVNow, error) {
 		b.tv.direct = map[string]bool{}
 	}
 	b.tv.direct[it.ID] = it.browserPlayable()
+	delete(b.tv.transcode, it.ID) // a new play is a new transcode session
 	b.tv.now = &n
 	b.tv.mu.Unlock()
 	b.Bus.Publish("tv", b.TVView())
@@ -592,7 +607,8 @@ func (b *Brain) TVEnded(itemID string) {
 // JellyfinStream opens the video for the player: the file as it is when a
 // browser plays it, else the server's own transcode to h264/aac in an mp4,
 // which a <video> plays without extra libraries. Range requests go
-// through so the file can be seeked.
+// through to a file so it can be seeked; a transcode is made as it plays
+// and is read from the start.
 func (b *Brain) JellyfinStream(ctx context.Context, itemID string, header http.Header) (*http.Response, error) {
 	if !jfID.MatchString(itemID) {
 		return nil, errors.New("that is not a Jellyfin item")
@@ -607,18 +623,10 @@ func (b *Brain) JellyfinStream(ctx context.Context, itemID string, header http.H
 		}
 		direct = it.browserPlayable()
 	}
-	q := url.Values{"MediaSourceId": {itemID}, "DeviceId": {b.jfDeviceID()}}
-	path := "/Videos/" + itemID + "/stream"
-	if direct {
-		q.Set("static", "true")
-	} else {
-		path += ".mp4"
-		q.Set("VideoCodec", "h264")
-		q.Set("AudioCodec", "aac")
-		q.Set("MaxStreamingBitrate", "8000000")
-		q.Set("TranscodingMaxAudioChannels", "2")
-		q.Set("SubtitleMethod", "Hls") // keeps subtitles out of the picture
+	if !direct {
+		return b.jfTranscode(ctx, itemID)
 	}
+	q := url.Values{"MediaSourceId": {itemID}, "DeviceId": {b.jfDeviceID()}, "static": {"true"}}
 	h := http.Header{}
 	for _, k := range []string{"Range", "If-Range", "If-None-Match", "If-Modified-Since"} {
 		if v := header.Get(k); v != "" {
@@ -626,7 +634,102 @@ func (b *Brain) JellyfinStream(ctx context.Context, itemID string, header http.H
 		}
 	}
 	// No overall timeout: a film streams for hours.
-	return b.jfOpen(ctx, &http.Client{}, path, q, h)
+	return b.jfOpen(ctx, &http.Client{}, "/Videos/"+itemID+"/stream", q, h)
+}
+
+// jfProfile tells the server what the player in the app plays: Chromium's
+// own formats as they are, anything else transcoded to an mp4 sent as it
+// is made.
+var jfProfile = map[string]any{
+	"MaxStreamingBitrate": 8000000,
+	"DirectPlayProfiles": []map[string]any{
+		{"Type": "Video", "Container": "mp4,m4v,mov,webm", "VideoCodec": "h264,vp8,vp9,av1", "AudioCodec": "aac,mp3,opus,vorbis"},
+	},
+	"TranscodingProfiles": []map[string]any{
+		{"Type": "Video", "Container": "mp4", "Protocol": "http", "Context": "Streaming", "VideoCodec": "h264", "AudioCodec": "aac", "MaxAudioChannels": "2"},
+	},
+	"SubtitleProfiles": []map[string]any{{"Format": "vtt", "Method": "External"}},
+}
+
+// jfTranscodeURL asks the server how this item should play and keeps its
+// answer: the address of its transcode, which carries the play session the
+// server needs to run one.
+func (b *Brain) jfTranscodeURL(ctx context.Context, itemID string) (string, error) {
+	b.tv.mu.Lock()
+	u, ok := b.tv.transcode[itemID]
+	b.tv.mu.Unlock()
+	if ok {
+		return u, nil
+	}
+	body, _ := json.Marshal(map[string]any{
+		"UserId": b.Cfg.Get().Jellyfin.UserID, "DeviceProfile": jfProfile, "MaxStreamingBitrate": 8000000,
+		"EnableDirectPlay": false, "EnableDirectStream": false, "EnableTranscoding": true,
+		"AllowVideoStreamCopy": true, "AllowAudioStreamCopy": true, "AutoOpenLiveStream": true,
+	})
+	res, err := b.jfDo(ctx, b.jfClient(), "POST", "/Items/"+itemID+"/PlaybackInfo", url.Values{"UserId": {b.Cfg.Get().Jellyfin.UserID}}, nil, body)
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return "", fmt.Errorf("Jellyfin would not say how to play it (%d)", res.StatusCode)
+	}
+	var info struct {
+		ErrorCode    string `json:"ErrorCode"`
+		MediaSources []struct {
+			TranscodingURL string `json:"TranscodingUrl"`
+		} `json:"MediaSources"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&info); err != nil {
+		return "", errors.New("Jellyfin's answer on how to play it made no sense")
+	}
+	if info.ErrorCode == "NotAllowed" {
+		return "", fmt.Errorf("the Jellyfin user %q may not play this: in Jellyfin, open Dashboard → Users → %s and allow video playback that needs transcoding", b.Cfg.Get().Jellyfin.User, b.Cfg.Get().Jellyfin.User)
+	}
+	if info.ErrorCode != "" {
+		return "", fmt.Errorf("Jellyfin cannot play it (%s)", info.ErrorCode)
+	}
+	if len(info.MediaSources) == 0 || info.MediaSources[0].TranscodingURL == "" {
+		return "", errors.New("Jellyfin offered no way to play it in the app")
+	}
+	pu, err := url.Parse(info.MediaSources[0].TranscodingURL)
+	if err != nil || pu.IsAbs() || !strings.HasPrefix(pu.Path, "/") {
+		return "", errors.New("Jellyfin offered no way to play it in the app")
+	}
+	// The key goes in the header, never in an address that could be logged.
+	q := pu.Query()
+	q.Del("ApiKey")
+	q.Del("api_key")
+	pu.RawQuery = q.Encode()
+	u = pu.String()
+	b.tv.mu.Lock()
+	if b.tv.transcode == nil {
+		b.tv.transcode = map[string]string{}
+	}
+	b.tv.transcode[itemID] = u
+	b.tv.mu.Unlock()
+	return u, nil
+}
+
+func (b *Brain) jfTranscode(ctx context.Context, itemID string) (*http.Response, error) {
+	u, err := b.jfTranscodeURL(ctx, itemID)
+	if err != nil {
+		return nil, err
+	}
+	pu, _ := url.Parse(u)
+	res, err := b.jfOpen(ctx, &http.Client{}, pu.Path, pu.Query(), nil)
+	if err != nil {
+		return nil, err
+	}
+	if res.StatusCode >= 400 {
+		res.Body.Close()
+		// A session the server has dropped is asked for again next time.
+		b.tv.mu.Lock()
+		delete(b.tv.transcode, itemID)
+		b.tv.mu.Unlock()
+		return nil, fmt.Errorf("Jellyfin could not transcode it (%d)", res.StatusCode)
+	}
+	return res, nil
 }
 
 // JellyfinImage opens an item's poster.
