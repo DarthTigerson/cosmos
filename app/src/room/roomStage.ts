@@ -869,10 +869,18 @@ export class RoomStage {
     this.tvDur = now.duration_sec
     this.tvWaiting = true
     void video.play().catch((e) => {
-      // Sound may need a click first; play on, silent, rather than stall.
+      // A seek that loads the stream again cuts this play short; that is
+      // not a reason to lose the sound.
+      if ((e as Error).name !== 'NotAllowedError') return
+      // Sound may need a click first: play on, silent, rather than stall,
+      // and bring the sound back with his next click.
       console.warn(`Her room: the TV could not start with sound: ${(e as Error).message}`)
       video.muted = true
       void video.play().catch(() => {})
+      const unmute = () => {
+        if (this.tvVideo === video && now.sound) video.muted = false
+      }
+      window.addEventListener('pointerdown', unmute, { once: true })
     })
     const tex = new THREE.VideoTexture(video)
     tex.colorSpace = THREE.SRGBColorSpace
