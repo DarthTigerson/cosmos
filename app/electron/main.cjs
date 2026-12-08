@@ -163,6 +163,11 @@ function createWindow() {
     shell.openExternal(url)
     return { action: 'deny' }
   })
+  // Her room's own problems (the TV, the stage) are printed where the app
+  // was started, so they can be read without opening the dev tools.
+  win.webContents.on('console-message', (e) => {
+    if (e.message && e.message.startsWith('Her room:')) console.log('page:', e.message)
+  })
   if (process.env.VITE_DEV_URL) win.loadURL(process.env.VITE_DEV_URL)
   else win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'))
   return win
