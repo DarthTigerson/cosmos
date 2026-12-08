@@ -79,3 +79,8 @@ export function spotOf(id: string, side: number): Spot {
     default: return { stand: [0.88, 0], look: [0, 1.3, 0] } // door
   }
 }
+
+// The armchair that stands in front of the TV, in the TV's own frame: how far
+// out from the TV's back the middle of its seat is (the screen is about 0.14
+// in), and how high the top of its cushion is. It faces the TV and goes with it.
+export const ARMCHAIR = { z: 1.8, seat: 0.42 }

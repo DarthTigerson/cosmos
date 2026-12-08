@@ -3,6 +3,7 @@ import type { RoomId } from './roomStage'
 import { type Body, FADE, type Posture, type Root, type Step, wrap } from './body'
 import type { ClipName } from './clips'
 import { type Navigator, type Pt } from './paths'
+import { ARMCHAIR } from './places'
 
 // What she does in her room, and why (ROOM-12). The core says what she is up
 // to (`activity`), the user's presence adds who is typing, replying or being
@@ -18,17 +19,20 @@ import { type Navigator, type Pt } from './paths'
 //   asleep      bed                    sleep, eyes closed, slow breath
 //   resting     bed, awake             lie-idle; lie-nod while he types or she
 //                                      replies; lie-talk while she speaks
-//   watching    bed edge, or at the   something plays on her TV (ROOM-22): sits on
-//               TV                    the edge of the bed facing it (at = bed) or
-//                                     stands in front of it (at = tv), no outings
+//   watching    armchair facing the   something plays on her TV (ROOM-22): she sits in
+//               TV, else the bed edge the armchair in front of it and keeps her eyes on
+//                                     the screen; where the armchair has no room
+//                                     (see roomStage.ts) she sits on the edge of the
+//                                     bed turned to it. No outings
 //   idle        standing near her      idle variants; every 30-90 s a small
 //               object                 outing (window, mirror, stretch, yawn,
 //                                      look around, a while at the desk), never
 //                                      the same one twice in a row
 //
-// Between them she goes through the postures (stand, chair, bedsit, lie) by
-// the transition clips: to sit she steps in beside the chair and sits down
-// into it, turning to the desk; to lie down she sits on the edge of the bed
+// Between them she goes through the postures (stand, chair, armchair, bedsit,
+// lie) by the transition clips: to sit she steps in beside the desk chair and
+// sits down into it, turning to the desk (the armchair she stands in front of,
+// facing the TV, and sits back into); to lie down she sits on the edge of the bed
 // and lies back, turning along it; to get up it is the same backwards.
 
 export interface Inputs {
@@ -54,12 +58,18 @@ export interface World {
   hour: () => number
   // Where the seat and the mattress are this moment (they slide when moved).
   seatNow: () => Pt
+  // The armchair in front of the TV: where it will stand (null when it has no
+  // room there and she watches from the bed instead) and where it is this moment.
+  armchair: (travel: number) => { seat: Pt; yaw: number; stand: Pt; out: number } | null
+  armchairNow: (travel: number) => { seat: Pt; yaw: number; stand: Pt; out: number }
   lieNow: () => Pt
 }
 
 // How high the mattress surface is, and how far above it the hips are sitting.
 export const BED_TOP = 0.68
 const SIT_HIP = 0.11
+// The top of the armchair's seat cushion (furniture.ts builds it to this).
+export const ARMCHAIR_SEAT = ARMCHAIR.seat
 const rand = (a: number, b: number) => a + Math.random() * (b - a)
 
 export class Behaviour {
@@ -118,7 +128,7 @@ export class Behaviour {
   private goal(): { key: string; posture: Posture } {
     const a = this.activity()
     if (a === 'talking') return { key: 'chair', posture: 'chair' }
-    if (a === 'watching' && this.inp.at === 'bed') return { key: 'watchbed', posture: 'bedsit' }
+    if (a === 'watching') return this.world.armchair(0.4) ? { key: 'watchchair', posture: 'armchair' } : { key: 'watchbed', posture: 'bedsit' }
     if (a === 'asleep' || a === 'resting') return { key: 'bed', posture: 'lie' }
     if (a === 'reading') return { key: this.shelfVisited ? 'bed' : 'shelf', posture: this.shelfVisited ? 'lie' : 'stand' }
     return { key: 'stand', posture: 'stand' }
@@ -133,6 +143,13 @@ export class Behaviour {
   private sitYBed() {
     const sd = this.body.bank.get('sit-down')
     return BED_TOP + SIT_HIP - (sd?.y1 ?? 0.476)
+  }
+
+  // Her root height sitting in the armchair: the hips sit as far above the
+  // cushion as they do above a mattress.
+  private sitYArm() {
+    const sd = this.body.bank.get('sit-down')
+    return ARMCHAIR_SEAT + SIT_HIP - (sd?.y1 ?? 0.476)
   }
 
   // Steps from where she is to standing, off the chair or the bed.
@@ -151,6 +168,14 @@ export class Behaviour {
     }
     if (b.endPosture === 'lie' || b.endPosture === 'bedsit') {
       out.push({ k: 'trans', clip: 'stand-up', from: sitNow, follow: true, to: () => ({ x: this.world.bed(up).stand.x, z: this.world.bed(up).stand.z, yaw: this.world.bed(up).out }), ry: [this.sitYBed(), 0], posture: 'stand' })
+    } else if (b.endPosture === 'armchair') {
+      // Up out of the armchair, to where she stepped in: in front of it.
+      const c = () => this.world.armchairNow(up)
+      out.push({
+        k: 'trans', clip: 'stand-up',
+        from: () => ({ x: c().seat.x, z: c().seat.z, yaw: c().yaw }), to: () => ({ x: c().stand.x, z: c().stand.z, yaw: c().out }),
+        follow: true, ry: [this.sitYArm(), 0], posture: 'stand',
+      })
     } else if (b.endPosture === 'chair') {
       const c = () => this.world.chair(up)
       out.push({
@@ -205,6 +230,20 @@ export class Behaviour {
     ]
   }
 
+  // Walks up to the armchair, turns her back to it (she faces the TV) and
+  // sits back into it.
+  private armSteps(): Step[] {
+    const t = this.travelOf('sit-down', 0.4)
+    const c = this.world.armchairNow(t)
+    const y = this.sitYArm()
+    const now = () => this.world.armchairNow(t)
+    return [
+      { k: 'walk', to: c.stand, yaw: c.out, ry: 0 },
+      { k: 'trans', clip: 'sit-down', from: () => this.body.here, to: () => ({ x: now().seat.x, z: now().seat.z, yaw: now().yaw }), swivel: [0.1, 0.6], ry: [0, y], posture: 'armchair' },
+      { k: 'loop', clip: 'sit-idle', ry: y, yaw: c.yaw },
+    ]
+  }
+
   private standSteps(): Step[] {
     const s = this.world.spot(this.inp.at)
     return [{ k: 'walk', to: s.pos, yaw: s.face, ry: 0 }, { k: 'loop', clip: this.lastIdle, secs: rand(8, 14), ry: 0, yaw: s.face }]
@@ -215,7 +254,7 @@ export class Behaviour {
     const i = this.inp
     const busy = i.typing || i.replying || !!i.building
     if (posture === 'chair') return this.speakingFor > 0 ? 'sit-talk' : busy ? 'typing' : 'sit-idle'
-    if (posture === 'bedsit') return 'sit-idle'
+    if (posture === 'bedsit' || posture === 'armchair') return 'sit-idle'
     if (posture === 'lie') {
       if (a === 'asleep') return 'sleep'
       if (a === 'reading') return 'lie-read'
@@ -243,7 +282,12 @@ export class Behaviour {
 
     // Sitting or lying, she stays on the chair or the bed as it slides.
     if (b.posture === 'chair') b.snapRoot(this.world.seatNow())
-    else if (b.posture === 'lie') b.snapRoot(this.world.lieNow())
+    else if (b.posture === 'armchair') {
+      // It slides with the TV: she goes with it and turns to keep facing it.
+      const a = this.world.armchairNow(0.4)
+      b.snapRoot(a.seat)
+      if (g.key === 'watchchair' && !b.locked && b.pending === 0 && Math.abs(wrap(a.yaw - b.yaw)) > 0.03) b.run([{ k: 'loop', clip: 'sit-idle', ry: this.sitYArm(), yaw: a.yaw, fade: 0.1 }])
+    } else if (b.posture === 'lie') b.snapRoot(this.world.lieNow())
 
     // A new goal: plan the way there.
     if (g.key !== this.goalKey) {
@@ -270,6 +314,10 @@ export class Behaviour {
       const s = this.world.spot(this.inp.at)
       b.place(s.pos.x, s.pos.z, s.face, 'stand')
       b.run([{ k: 'loop', clip: this.lastIdle, secs: rand(8, 14), ry: 0, yaw: s.face }])
+    } else if (g.key === 'watchchair') {
+      const a = this.world.armchairNow(0.4)
+      b.place(a.seat.x, a.seat.z, a.yaw, 'armchair')
+      b.run([{ k: 'loop', clip: 'sit-idle', ry: this.sitYArm(), yaw: a.yaw }])
     } else if (g.key === 'watchbed') {
       const t = this.travelOf('sit-down', 0.4)
       const sit = this.world.bedNow(t).sit
@@ -289,7 +337,7 @@ export class Behaviour {
     const b = this.body
     if (this.goalKey === 'stand' && b.posture === 'stand' && !b.locked) b.run(this.standSteps())
     // On her way to the bed or the desk, which has moved: plan the way again.
-    else if ((this.goalKey === 'bed' || this.goalKey === 'chair' || this.goalKey === 'watchbed') && b.posture === 'stand' && !b.locked) this.goalKey = ''
+    else if ((this.goalKey === 'bed' || this.goalKey === 'chair' || this.goalKey === 'watchbed' || this.goalKey === 'watchchair') && b.posture === 'stand' && !b.locked) this.goalKey = ''
   }
 
   private replan(g: { key: string; posture: Posture }) {
@@ -309,6 +357,10 @@ export class Behaviour {
       steps = [...this.getUp(), ...this.lieSteps(this.restFor('lie'))]
       // The book is already in her hand when she sits on the bed.
       if (this.activity() === 'reading') steps.splice(steps.length - 1, 0, { k: 'call', fn: () => this.onBook(true) })
+      this.wavePending = false
+    } else if (g.key === 'watchchair') {
+      if (b.endPosture === 'armchair') { this.rest = ''; return }
+      steps = [...this.getUp(), ...this.armSteps()]
       this.wavePending = false
     } else if (g.key === 'watchbed') {
       if (b.endPosture === 'bedsit') { this.rest = ''; return }

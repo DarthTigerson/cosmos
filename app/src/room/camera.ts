@@ -10,6 +10,8 @@ import * as THREE from 'three'
 //   desk     she sits at the desk          over her shoulder, from behind and beside
 //                                          her, a little above her head, with the
 //                                          monitor she looks at in frame
+//   watch    she sits in the armchair     over her shoulder, from behind and beside the
+//            at the TV                    armchair, steady: her and the screen in frame
 //   bed      she lies or sits on the bed   from the foot and side of the bed,
 //                                          her whole body in frame
 //   window   she stands at the window      over her shoulder, to see what she sees
@@ -24,13 +26,15 @@ import * as THREE from 'three'
 // her when a wall or a piece of furniture is in the way. Dragging or zooming
 // takes over; after 20 s of no input it eases back.
 
-export type ShotName = 'walk' | 'desk' | 'bed' | 'window' | 'mirror' | 'idle' | 'laptop'
+export type ShotName = 'walk' | 'desk' | 'bed' | 'window' | 'mirror' | 'idle' | 'laptop' | 'watch'
 
 export interface Subject {
   head: THREE.Vector3
   yaw: number
   speed: number
-  posture: 'stand' | 'chair' | 'bedsit' | 'lie'
+  posture: 'stand' | 'chair' | 'armchair' | 'bedsit' | 'lie'
+  // The middle of the TV's screen, in the world.
+  tv: THREE.Vector3
   // Standing at the window or the mirror.
   place: 'window' | 'mirror' | null
   // The side of the bed, from where her whole body shows.
@@ -96,7 +100,7 @@ export class SmartCamera {
   private snapNext = false
   private overlay: HTMLDivElement
 
-  constructor(host: HTMLElement, private furniture: THREE.Object3D[], private chair: THREE.Object3D, private bed: THREE.Object3D) {
+  constructor(host: HTMLElement, private furniture: THREE.Object3D[], private chair: THREE.Object3D, private bed: THREE.Object3D, private armchair: THREE.Object3D) {
     this.overlay = document.createElement('div')
     this.overlay.style.cssText = `position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;z-index:1;transition:opacity ${FADE_MS / 2}ms linear`
     if (getComputedStyle(host).position === 'static') host.style.position = 'relative'
@@ -219,6 +223,7 @@ export class SmartCamera {
   private choose(s: Subject, dt: number) {
     let want: ShotName
     if (s.posture === 'chair') want = this.mode === 'laptop' ? 'laptop' : 'desk'
+    else if (s.posture === 'armchair') want = 'watch'
     else if (s.posture === 'lie' || s.posture === 'bedsit') want = 'bed'
     else if (s.speed > 0.25) want = 'walk'
     else want = s.place ?? 'idle'
@@ -274,6 +279,16 @@ export class SmartCamera {
         target.lerp(s.screen, 0.7)
         ignore = this.chair
         break
+      case 'watch': {
+        // From behind and a little to the side of the armchair, above her
+        // head, aimed between her and the screen. Fixed to the armchair's
+        // heading (her eased yaw barely moves while she sits), never wandering.
+        pos.copy(head).addScaledVector(fwd, -1.05).addScaledVector(right, 0.5)
+        pos.y = head.y + 0.35
+        target.lerp(s.tv, 0.6)
+        ignore = this.armchair
+        break
+      }
       case 'bed':
         pos.copy(s.bedCam.pos)
         target.copy(s.bedCam.target)

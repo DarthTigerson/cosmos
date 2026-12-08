@@ -6,7 +6,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { type VRM, VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm'
 import { ease, type Face, FaceLayer, type Mouth } from '../avatar/stage'
 import type { Seen } from '../avatar/sight'
-import { type Built, WINDOW, buildRoom } from './furniture'
+import { type Built, ROOM_D, ROOM_W, WINDOW, buildRoom } from './furniture'
 import { Life, Saccades } from './life'
 import { Behaviour, type Inputs, type World } from './behaviour'
 import { Body } from './body'
@@ -16,7 +16,7 @@ import { BookProp } from './book'
 import { ClipBank, type ClipName, SPECS } from './clips'
 import { Navigator, type Pt, type Rect } from './paths'
 import type { RoomActivity, ShelfBook, TVNow } from '../types'
-import { DEFAULT_PLACE, PLACES, type Place, frameOf, sideOf, spotOf } from './places'
+import { ARMCHAIR, DEFAULT_PLACE, PLACES, type Place, frameOf, sideOf, spotOf } from './places'
 import { type Falling, type Outside, type SkyKind, coverOf, makeRain, makeSnow, paintSky, phaseAt } from './weather'
 
 // The room is a small home of her abilities: every object is something she
@@ -214,7 +214,7 @@ export class RoomStage {
     ;(this.deskScreenMat as THREE.MeshStandardMaterial).emissiveMap = this.monitor.texture
     this.deskScreenMat.needsUpdate = true
     const furniture = Object.entries(this.built.groups).filter(([id]) => id !== 'window').map(([, g]) => g)
-    this.smart = new SmartCamera(host, furniture, this.built.chair, this.built.groups.bed)
+    this.smart = new SmartCamera(host, furniture, this.built.chair, this.built.groups.bed, this.built.armchair)
     this.smart.reduced = this.reduced
     this.controls.addEventListener('start', () => this.smart.userStart())
     this.controls.addEventListener('end', () => this.smart.userEnd())
@@ -517,8 +517,10 @@ export class RoomStage {
       const g = this.built.groups[id]
       if (!g) continue
       const skip = new Set<THREE.Object3D>()
-      // The desk chair is sat in, not walked round.
+      // The desk chair is sat in, not walked round; the armchair has a
+      // footprint of its own (it stands in front of the TV, not under it).
       if (id === 'computer') this.built.chair.traverse((o) => skip.add(o))
+      if (id === 'tv') this.built.armchair.traverse((o) => skip.add(o))
       const box = new THREE.Box3()
       g.traverse((o) => {
         const m = o as THREE.Mesh
@@ -529,26 +531,67 @@ export class RoomStage {
       for (const x of [box.min.x, box.max.x]) for (const z of [box.min.z, box.max.z]) local.expandByPoint(new THREE.Vector3(x, 0, z).applyMatrix4(inv))
       this.footprints.set(id, { x0: local.min.x, x1: local.max.x, z0: local.min.z, z1: local.max.z })
     }
+    const arm = new THREE.Box3()
+    this.built.armchair.traverse((o) => {
+      const m = o as THREE.Mesh
+      if (m.isMesh) arm.expandByObject(m)
+    })
+    const inv = frameOf(PLACES[DEFAULT_PLACE.tv]).invert()
+    const local = new THREE.Box3()
+    for (const x of [arm.min.x, arm.max.x]) for (const z of [arm.min.z, arm.max.z]) local.expandByPoint(new THREE.Vector3(x, 0, z).applyMatrix4(inv))
+    this.footprints.set('armchair', { x0: local.min.x, x1: local.max.x, z0: local.min.z, z1: local.max.z })
   }
+
+  // Whether she can watch from the armchair where the TV will stand: it must
+  // lie inside the room, touch nothing else and have free floor in front of
+  // it to step in by. Worked out whenever the layout changes (rebuildNav).
+  private armOk = true
 
   // The grid again from where everything will stand.
   private rebuildNav() {
     const rects: Rect[] = []
+    let arm: Rect | null = null
     for (const [id, f] of this.footprints) {
-      const p = PLACES[this.placeOf[id]]
+      // The armchair is the TV's, and stands where the TV does.
+      const p = PLACES[this.placeOf[id === 'armchair' ? 'tv' : id]]
       if (!p) continue
       const m = frameOf(p)
       const b = new THREE.Box3()
       for (const x of [f.x0, f.x1]) for (const z of [f.z0, f.z1]) b.expandByPoint(new THREE.Vector3(x, 0, z).applyMatrix4(m))
-      rects.push({ x0: b.min.x, x1: b.max.x, z0: b.min.z, z1: b.max.z })
+      const r = { x0: b.min.x, x1: b.max.x, z0: b.min.z, z1: b.max.z }
+      rects.push(r)
+      if (id === 'armchair') arm = r
     }
     // The floor lamp and the plant.
-    this.nav.set(rects, [{ x: 0.32, z: 0.34, r: 0.16 }, { x: 1.8, z: 4.2, r: 0.2 }])
+    const rounds = [{ x: 0.32, z: 0.34, r: 0.16 }, { x: 1.8, z: 4.2, r: 0.2 }]
+    this.nav.set(rects, rounds)
+    if (arm) {
+      const a: Rect = arm
+      const gap = 0.08
+      let ok = a.x0 > gap && a.x1 < ROOM_W - gap && a.z0 > gap && a.z1 < ROOM_D - gap
+      for (const [id, f] of this.footprints) {
+        if (!ok) break
+        if (id === 'armchair' || id === 'tv') continue
+        const p = PLACES[this.placeOf[id]]
+        if (!p) continue
+        const m = frameOf(p)
+        const b = new THREE.Box3()
+        for (const x of [f.x0, f.x1]) for (const z of [f.z0, f.z1]) b.expandByPoint(new THREE.Vector3(x, 0, z).applyMatrix4(m))
+        ok = b.max.x + gap < a.x0 || b.min.x - gap > a.x1 || b.max.z + gap < a.z0 || b.min.z - gap > a.z1
+      }
+      for (const c of rounds) if (ok && c.x + c.r > a.x0 - gap && c.x - c.r < a.x1 + gap && c.z + c.r > a.z0 - gap && c.z - c.r < a.z1 + gap) ok = false
+      // The floor she steps in on, in front of it, is free.
+      if (ok) {
+        const p = this.armPose(0.4, false)
+        ok = this.nav.isFree({ x: p.stand.x + (p.stand.x - p.seat.x), z: p.stand.z + (p.stand.z - p.seat.z) })
+      }
+      this.armOk = ok
+    }
   }
 
   // A point of an object's own frame, in the world: where it will be (the
   // place it is going to) or where it is this moment (sliding or not).
-  private toWorld(id: 'computer' | 'bed', local: THREE.Vector3, live: boolean, inner?: THREE.Object3D) {
+  private toWorld(id: 'computer' | 'bed' | 'tv', local: THREE.Vector3, live: boolean, inner?: THREE.Object3D) {
     const g = this.built.groups[id]
     const m = new THREE.Matrix4()
     if (live) {
@@ -582,6 +625,17 @@ export class RoomStage {
     const spotOf = (d: THREE.Vector3): Pt => ({ x: seat.x + d.x * travel, z: seat.z + d.z * travel })
     if (!this.nav.isFree(spotOf(sd)) && this.nav.isFree(spotOf(sd.clone().negate()))) sd = sd.negate()
     return { seat, yaw: Math.atan2(F.x, F.z), stand: spotOf(sd), out: Math.atan2(sd.x, sd.z) }
+  }
+
+  // The armchair, in the TV's frame: the middle of its seat, the way she
+  // faces in it (to the TV) and where she stands to sit back into it, in
+  // front of it, facing the same way.
+  private armPose(travel: number, live: boolean) {
+    const at = this.toWorld('tv', new THREE.Vector3(0, 0, ARMCHAIR.z), live)
+    const F = new THREE.Vector3(0, 0, -1).applyQuaternion(at.q)
+    const seat: Pt = { x: at.p.x, z: at.p.z }
+    const yaw = Math.atan2(F.x, F.z)
+    return { seat, yaw, stand: { x: seat.x + F.x * travel, z: seat.z + F.z * travel }, out: yaw }
   }
 
   // The side of the bed she goes in by, held while she is on it: if the bed
@@ -630,6 +684,8 @@ export class RoomStage {
       nav: this.nav,
       chair: (t) => this.chairPose(t, false),
       seatNow: () => this.chairPose(0.4, true).seat,
+      armchair: (t) => (this.armOk ? this.armPose(t, false) : null),
+      armchairNow: (t) => this.armPose(t, true),
       lieNow: () => this.bedPose(0.4, true).lie,
       bed: (t) => this.bedPose(t, false),
       bedNow: (t) => this.bedPose(t, true),
@@ -903,6 +959,7 @@ export class RoomStage {
       speed: body?.speed ?? 0,
       posture,
       place,
+      tv: this.built.tvGlass.getWorldPosition(new THREE.Vector3()),
       // From the side of the bed toward the room, by the pillow end, above the
       // mattress; aimed at her head (lower, so her face is in the
       // upper third of the picture), never at the middle of the bed.
@@ -1179,7 +1236,10 @@ export class RoomStage {
     const viewer = this.view === 'laptop' && seated && !away
     const working = this.inputs.typing || this.inputs.replying || this.inputs.building
     const glancing = this.t < this.glanceUntil
-    const tv = !away && !viewer && (seated ? glancing || ((beh?.glanceTv ?? false) && !working) : this.looksAtTv || (beh?.glanceTv ?? false))
+    // Watching her TV, in the armchair or on the bed, her eyes stay on the
+    // screen: no glances away, only the small jumps of eyes at rest on it.
+    const watching = this.watchingTv()
+    const tv = !away && !viewer && (watching || (seated ? glancing || ((beh?.glanceTv ?? false) && !working) : this.looksAtTv || (beh?.glanceTv ?? false)))
     const watch = tv || viewer
     const cam = this.camera.position
     const aim = this.liveLook(focus, this.aimAt)
@@ -1194,7 +1254,7 @@ export class RoomStage {
 
     // Her eyes: the TV when he is there, else what she works at or has
     // turned to, with the small jumps living eyes make; lying, up or at her book.
-    this.saccades.update(dt, !watch, this.reduced ? 0.25 : 1)
+    this.saccades.update(dt, !watch || watching, (this.reduced ? 0.25 : 1) * (watching ? 2.5 : 1))
     let eyes: THREE.Vector3 = viewer ? cam : tv ? tvPos : aim
     const lying = body?.posture === 'lie'
     if (lying && !tv && !away && this.vrm) {
@@ -1224,7 +1284,7 @@ export class RoomStage {
     const clip = body?.clip ?? ''
     const headClip = /^(talk-|nod|gaze|sit-talk|lie-talk|lie-nod|typing|look-around|thinking)/.test(clip)
     const mood = {
-      drift: lying ? 0.2 : headClip ? 0.35 : 1,
+      drift: lying ? 0.2 : headClip || watching ? 0.35 : 1,
       breath: beh?.asleep ? 0.55 : 1,
       closed: beh?.asleep ? 1 : 0,
     }
@@ -1296,6 +1356,14 @@ export class RoomStage {
     this.fit()
   }
 
+  // She sits in front of her TV with something playing on it.
+  private watchingTv() {
+    const p = this.body?.posture
+    return this.behaviour?.activity() === 'watching' && (p === 'armchair' || p === 'bedsit')
+  }
+
+  private eyeP: THREE.Vector3 | null = null
+
   private throughHerEyes(dt: number) {
     const bone = this.vrm?.humanoid?.getNormalizedBoneNode('head')
     if (!bone) return
@@ -1308,14 +1376,28 @@ export class RoomStage {
     const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(q)
     const body = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw))
     if (fwd.x * body.x + fwd.z * body.z < 0) fwd.negate()
+    // Watching her TV the view holds on the middle of the screen: aimed at it
+    // from where the eye is, slowly smoothed, so the picture stays put in the
+    // frame however the head bobs, and narrower so the screen fills it.
+    const watching = this.watchingTv()
     const eye = head.clone().add(new THREE.Vector3(0, 0.08, 0)).addScaledVector(fwd, 0.1)
+    // The head bone shakes with breathing: while watching, her eye is the
+    // seat's, a steady height above it, the head's own sway only a little.
+    if (watching) {
+      this.eyeP ??= eye.clone()
+      this.eyeP.lerp(eye, 1 - Math.exp(-dt * 3))
+      eye.copy(this.eyeP)
+    } else this.eyeP = null
     this.camera.position.copy(eye)
-    const look = new THREE.Matrix4().lookAt(eye, eye.clone().add(fwd), new THREE.Vector3(0, 1, 0))
+    const aim = watching ? this.built.tvGlass.getWorldPosition(this.tmp) : eye.clone().add(fwd)
+    const look = new THREE.Matrix4().lookAt(eye, aim, new THREE.Vector3(0, 1, 0))
     const want = new THREE.Quaternion().setFromRotationMatrix(look)
-    this.eyeQ.slerp(want, 1 - Math.exp(-dt * 10))
+    this.eyeQ.slerp(want, 1 - Math.exp(-dt * (watching ? 4 : 10)))
     this.camera.quaternion.copy(this.eyeQ)
-    if (this.camera.fov !== 70) {
-      this.camera.fov = 70
+    const fov = watching ? 46 : 70
+    if (Math.abs(this.camera.fov - fov) > 0.05) {
+      this.camera.fov += (fov - this.camera.fov) * (1 - Math.exp(-dt * 4))
+      if (Math.abs(this.camera.fov - fov) <= 0.05) this.camera.fov = fov
       this.camera.updateProjectionMatrix()
     }
   }

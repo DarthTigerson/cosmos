@@ -20,7 +20,7 @@ import type { Navigator, Pt } from './paths'
 // ground height of the clips playing, so a change from a sitting clip made
 // for a floor chair to a lying one made for a bed blends without a pop.
 
-export type Posture = 'stand' | 'chair' | 'bedsit' | 'lie'
+export type Posture = 'stand' | 'chair' | 'armchair' | 'bedsit' | 'lie'
 export interface Root { x: number; z: number; yaw: number }
 
 export type Step =
@@ -291,6 +291,7 @@ export class Body {
     const by: Record<Posture, ClipName[]> = {
       stand: ['idle-female', 'happy-idle', 'idle', 'thinking'],
       chair: ['sit-idle', 'typing', 'sit-talk'],
+      armchair: ['sit-idle', 'sit-talk'],
       bedsit: ['sit-idle', 'lie-idle'],
       lie: ['lie-idle', 'sleep', 'lie-read', 'lie-talk'],
     }

@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js'
 import { rugTexture, screenTexture, seeded, wallTexture, woodTexture } from './textures'
 import { skyTexture } from './weather'
-import { DEFAULT_PLACE, PLACES, type Place, sideOf } from './places'
+import { ARMCHAIR, DEFAULT_PLACE, PLACES, type Place, sideOf } from './places'
 import { Shelf } from './shelf'
 
 // Everything in her room, built once. Units are metres, x to the right, z
@@ -56,8 +56,9 @@ export interface Built {
   // A movable object has been given a new place (before it slides there).
   arrange: (id: string, place: Place) => void
   screenMats: Set<THREE.Material>
-  // Her desk chair, and the books on her shelf.
+  // Her desk chair, the armchair in front of the TV, and the books on her shelf.
   chair: THREE.Group
+  armchair: THREE.Group
   shelf: Shelf
 }
 
@@ -71,7 +72,8 @@ export function buildRoom(scene: THREE.Scene): Built {
   const screenTex = keep(screenTexture(rnd))
   const skyTex = keep(skyTexture())
   // Thomas's camera as it shows on her TV is set later with setFeed.
-  const feedMat = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffffff, emissiveIntensity: 0.9, roughness: 0.2 })
+  // Matte: a picture, not a mirror, so lamps and the window leave no glare on it.
+  const feedMat = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffffff, emissiveIntensity: 0.9, roughness: 1, metalness: 0, envMapIntensity: 0 })
 
   const M = (color: number, o: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.75, ...o })
   const mat = {
@@ -86,12 +88,14 @@ export function buildRoom(scene: THREE.Scene): Built {
     brass: M(0xc79a55, { metalness: 0.9, roughness: 0.3 }),
     black: M(0x15171d, { roughness: 0.4 }),
     fabric: M(0xc4834a, { roughness: 0.95 }),
+    sofa: M(0x56688a, { roughness: 1 }),
+    sofaSoft: M(0x6f82a6, { roughness: 1 }),
     linen: M(0xe8e0cf, { roughness: 0.95 }),
     rug: M(0xffffff, { map: rugTex, roughness: 1 }),
     leaf: M(0x3f7a4d, { roughness: 0.8 }),
     pot: M(0xb9643c, { roughness: 0.7 }),
     screen: new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffffff, emissiveMap: screenTex, emissiveIntensity: 1.1, roughness: 0.3 }),
-    tvGlass: M(0x07080c, { roughness: 0.12, metalness: 0.4 }),
+    tvGlass: M(0x07080c, { roughness: 0.55, metalness: 0.1, envMapIntensity: 0.2 }),
     sky: new THREE.MeshBasicMaterial({ map: skyTex }),
     glow: new THREE.MeshStandardMaterial({ color: 0xffe0a8, emissive: 0xffc070, emissiveIntensity: 2.2 }),
   }
@@ -359,8 +363,10 @@ export function buildRoom(scene: THREE.Scene): Built {
   // ---------- TV on a media unit ----------
   let tvGlass: THREE.Mesh
   let tvLight: THREE.PointLight
+  let armchair: THREE.Group
   {
-    const g = inner(movable('tv'), 0.24)
+    const tvGroup = movable('tv')
+    const g = inner(tvGroup, 0.24)
     rounded(1.3, 0.42, 0.42, 0.03, mat.walnut, 0, 0.02, 0, g)
     for (const x of [-0.42, 0, 0.42]) box(0.4, 0.3, 0.01, mat.oak, x, 0.25, 0.215, g)
     for (const x of [-0.55, 0.55]) cyl(0.015, 0.01, 0.06, mat.brass, x, 0.0, 0.15, g)
@@ -374,6 +380,21 @@ export function buildRoom(scene: THREE.Scene): Built {
     box(0.2, 0.02, 0.14, mat.metal, 0, 0.46, -0.1, g)
     box(0.06, 0.06, 0.06, mat.black, -0.5, 0.48, 0.05, g) // speaker
     box(0.06, 0.06, 0.06, mat.black, 0.5, 0.48, 0.05, g)
+    // Her armchair, facing the TV from about 1.7 m: a child of the TV, so it
+    // goes where the TV goes. Its own origin is the middle of the seat on the
+    // floor (where her hips sit), its front toward +z, turned to face the TV.
+    // The top of the cushion is ARMCHAIR.seat high.
+    armchair = new THREE.Group()
+    armchair.position.set(0, 0, ARMCHAIR.z)
+    armchair.rotation.y = Math.PI
+    tvGroup.add(armchair)
+    const a = armchair
+    for (const x of [-0.32, 0.32]) for (const z of [-0.3, 0.28]) cyl(0.025, 0.02, 0.14, mat.walnut, x, 0.07, z, a)
+    rounded(0.78, 0.16, 0.74, 0.06, mat.sofa, 0, 0.12, -0.02, a) // the base
+    rounded(0.5, 0.1, 0.58, 0.07, mat.sofaSoft, 0, ARMCHAIR.seat - 0.1 - 0.02, 0.04, a) // the seat cushion
+    for (const s of [-1, 1]) rounded(0.13, 0.36, 0.7, 0.05, mat.sofa, s * 0.325, 0.12, -0.02, a) // the arms
+    rounded(0.78, 0.52, 0.14, 0.06, mat.sofa, 0, 0.3, -0.34, a).rotation.x = -0.1 // the back
+    rounded(0.4, 0.3, 0.1, 0.07, mat.fabric, -0.05, 0.46, -0.24, a).rotation.x = -0.25 // a cushion against it
   }
 
   // ---------- bookshelf ----------
@@ -569,6 +590,7 @@ export function buildRoom(scene: THREE.Scene): Built {
     },
     screenMats: new Set<THREE.Material>([mat.screen, mat.glow, feedMat, mat.sky, flash]),
     chair: chairGroup!,
+    armchair: armchair!,
     shelf,
   }
 }
