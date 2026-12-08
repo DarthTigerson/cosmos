@@ -136,6 +136,7 @@ export class RoomStage {
   private tvFrom = 0
   private tvDur = 0
   private tvWaiting = false
+  private tvRetry = false
   // Told when the video reaches its end (or cannot play), with its item id.
   onTvEnded: (itemId: string) => void = () => {}
   // A build is on her monitor (monitor.ts), so his camera keeps to the TV.
@@ -851,6 +852,14 @@ export class RoomStage {
     video.addEventListener('playing', () => { this.tvWaiting = false })
     video.addEventListener('error', () => {
       console.warn(`Her room: the TV cannot play ${now.title}: ${video.error?.message || 'the stream failed'}`)
+      // A transcode asked for again after a seek can fail while the server
+      // is still ending the last one: one more try before the TV gives up.
+      if (this.tvRetry && this.tvVideo === video) {
+        this.tvRetry = false
+        video.src = `${this.tvSrc}&start=${this.tvFrom.toFixed(1)}`
+        void video.play().catch(() => {})
+        return
+      }
       this.onTvEnded(id)
     })
     video.src = src
@@ -909,6 +918,7 @@ export class RoomStage {
     }
     this.tvFrom = t
     this.tvWaiting = true
+    this.tvRetry = true
     v.src = `${this.tvSrc}&start=${t.toFixed(1)}`
     void v.play().catch(() => {})
   }

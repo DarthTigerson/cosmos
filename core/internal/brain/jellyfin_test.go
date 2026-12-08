@@ -318,7 +318,7 @@ func TestStreamDirectOrTranscodedAndRangePassesThrough(t *testing.T) {
 		t.Fatal(err)
 	}
 	res.Body.Close()
-	if f.infos != 1 || !strings.Contains(f.lastQuery, "StartTimeTicks=905000000") || !strings.Contains(f.lastQuery, "PlaySessionId=ps1") {
+	if f.infos != 1 || !strings.Contains(f.lastQuery, "StartTimeTicks=905000000") || !strings.Contains(f.lastQuery, "PlaySessionId=ps1-905000000") {
 		t.Fatalf("seek: %d asks, %s", f.infos, f.lastQuery)
 	}
 	if _, err := r.b.JellyfinStream(context.Background(), "x/../y", h, 0); err == nil {

@@ -65,7 +65,10 @@ type tvState struct {
 	// transcode is the server's own transcoding address per item, so every
 	// request the player makes joins one transcode instead of starting more.
 	transcode map[string]string
-	auto      atomic.Bool
+	// encoding is the play session of the transcode last asked for, ended
+	// on the server when another starts or the TV stops so two never run.
+	encoding string
+	auto     atomic.Bool
 }
 
 type jfItem struct {
@@ -589,7 +592,12 @@ func (b *Brain) TVStop() *TVNow {
 	n := b.currentTV()
 	b.tv.mu.Lock()
 	b.tv.now = nil
+	old := b.tv.encoding
+	b.tv.encoding = ""
 	b.tv.mu.Unlock()
+	if old != "" {
+		go b.jfEndEncoding(old)
+	}
 	if n != nil {
 		b.Bus.Publish("tv", b.TVView())
 		b.Bus.Publish("room", nil)
@@ -722,7 +730,18 @@ func (b *Brain) jfTranscode(ctx context.Context, itemID string, start float64) (
 	pu, _ := url.Parse(u)
 	q := pu.Query()
 	if start > 0 {
-		q.Set("StartTimeTicks", fmt.Sprint(int64(start*10000000)))
+		// A seek is a session of its own: under the play's session the server
+		// hands back the transcode it is already making, from the beginning.
+		ticks := int64(start * 10000000)
+		q.Set("StartTimeTicks", fmt.Sprint(ticks))
+		q.Set("PlaySessionId", fmt.Sprintf("%s-%d", q.Get("PlaySessionId"), ticks))
+	}
+	b.tv.mu.Lock()
+	old := b.tv.encoding
+	b.tv.encoding = q.Get("PlaySessionId")
+	b.tv.mu.Unlock()
+	if old != "" && old != b.tv.encoding {
+		b.jfEndEncoding(old)
 	}
 	res, err := b.jfOpen(ctx, &http.Client{}, pu.Path, q, nil)
 	if err != nil {
@@ -737,6 +756,18 @@ func (b *Brain) jfTranscode(ctx context.Context, itemID string, start float64) (
 		return nil, fmt.Errorf("Jellyfin could not transcode it (%d)", res.StatusCode)
 	}
 	return res, nil
+}
+
+// jfEndEncoding asks the server to stop a transcode nobody reads any more,
+// so a seek does not wait behind it. Failing is harmless: the server ends
+// it on its own a little later.
+func (b *Brain) jfEndEncoding(session string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	q := url.Values{"DeviceId": {b.jfDeviceID()}, "PlaySessionId": {session}}
+	if res, err := b.jfDo(ctx, b.jfClient(), "DELETE", "/Videos/ActiveEncodings", q, nil, nil); err == nil {
+		res.Body.Close()
+	}
 }
 
 // JellyfinImage opens an item's poster.
