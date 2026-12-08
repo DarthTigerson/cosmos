@@ -680,6 +680,8 @@ export interface TVNow {
   // Who put it on: Thomas picked it for her, or she chose it.
   by: 'thomas' | 'clarke'
   sound: boolean
+  // The file plays as it is (seeking is instant), else it is transcoded.
+  direct: boolean
 }
 
 // GET /api/tv and the 'tv' signal.

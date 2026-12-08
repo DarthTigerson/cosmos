@@ -5,6 +5,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 )
 
@@ -108,7 +109,11 @@ func pass(w http.ResponseWriter, res *http.Response, keep ...string) {
 }
 
 func (s *Server) tvStream(w http.ResponseWriter, r *http.Request) {
-	res, err := s.B.JellyfinStream(r.Context(), r.PathValue("itemId"), r.Header)
+	start, _ := strconv.ParseFloat(r.URL.Query().Get("start"), 64)
+	if start < 0 || start != start || start > 1e6 {
+		start = 0
+	}
+	res, err := s.B.JellyfinStream(r.Context(), r.PathValue("itemId"), r.Header, start)
 	if err != nil {
 		log.Printf("tv: the stream of %s failed: %v", r.PathValue("itemId"), err)
 		fail(w, 502, err.Error())

@@ -286,7 +286,7 @@ func TestStreamDirectOrTranscodedAndRangePassesThrough(t *testing.T) {
 	f := newFakeJellyfin(t)
 	r.connectJellyfin(t, f)
 	h := http.Header{"Range": {"bytes=0-3"}}
-	res, err := r.b.JellyfinStream(context.Background(), jfMovie, h)
+	res, err := r.b.JellyfinStream(context.Background(), jfMovie, h, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +295,7 @@ func TestStreamDirectOrTranscodedAndRangePassesThrough(t *testing.T) {
 	if res.StatusCode != 206 || string(body) != "abcd" || f.lastRange != "bytes=0-3" || f.lastPath != "/Videos/"+jfMovie+"/stream" || !strings.Contains(f.lastQuery, "static=true") {
 		t.Fatalf("direct: %d %s %q %s %s", res.StatusCode, body, f.lastRange, f.lastPath, f.lastQuery)
 	}
-	res, err = r.b.JellyfinStream(context.Background(), jfMkv, http.Header{})
+	res, err = r.b.JellyfinStream(context.Background(), jfMkv, http.Header{}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +304,7 @@ func TestStreamDirectOrTranscodedAndRangePassesThrough(t *testing.T) {
 		t.Fatalf("transcode: %s %s %q", f.lastPath, f.lastQuery, f.lastRange)
 	}
 	// The player's next request joins the same transcode.
-	res, err = r.b.JellyfinStream(context.Background(), jfMkv, h)
+	res, err = r.b.JellyfinStream(context.Background(), jfMkv, h, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +312,16 @@ func TestStreamDirectOrTranscodedAndRangePassesThrough(t *testing.T) {
 	if f.infos != 1 || f.lastRange != "" {
 		t.Fatalf("one session per play: %d asks, range %q", f.infos, f.lastRange)
 	}
-	if _, err := r.b.JellyfinStream(context.Background(), "x/../y", h); err == nil {
+	// A seek asks for the same transcode from that point.
+	res, err = r.b.JellyfinStream(context.Background(), jfMkv, h, 90.5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if f.infos != 1 || !strings.Contains(f.lastQuery, "StartTimeTicks=905000000") || !strings.Contains(f.lastQuery, "PlaySessionId=ps1") {
+		t.Fatalf("seek: %d asks, %s", f.infos, f.lastQuery)
+	}
+	if _, err := r.b.JellyfinStream(context.Background(), "x/../y", h, 0); err == nil {
 		t.Fatal("ids are checked")
 	}
 }

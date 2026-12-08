@@ -1230,8 +1230,17 @@ button.face-pic:disabled { cursor: default; }
 .tv-poster { width: 52px; aspect-ratio: 2 / 3; border-radius: 6px; background: linear-gradient(160deg, #2b4a66, #6b3f5e); overflow: hidden; }
 .tv-poster.small { width: 34px; }
 .tv-poster img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.tv-bar { height: 3px; border-radius: 3px; background: var(--line); overflow: hidden; }
-.tv-bar i { display: block; height: 100%; background: var(--nova); }
+.tv-seek { display: flex; flex-direction: column; gap: 6px; }
+.tv-seek input[type='range'] { -webkit-appearance: none; appearance: none; width: 100%; height: 20px; margin: 0; background: transparent; cursor: pointer; }
+.tv-seek input[type='range']::-webkit-slider-runnable-track { height: 4px; border-radius: 4px; background: linear-gradient(to right, var(--nova) 0 var(--p, 0%), var(--line-strong) var(--p, 0%) 100%); }
+.tv-seek input[type='range']::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%; background: var(--text); border: 2px solid var(--nova); }
+.tv-seek input[type='range']:focus-visible { outline: 2px solid var(--nova); outline-offset: 2px; border-radius: 4px; }
+.tv-seek-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tv-time { font: 12px/1 var(--mono); color: var(--dim); font-variant-numeric: tabular-nums; }
+.tv-skips { display: flex; gap: 6px; }
+.tv-skip { min-height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tv-skip:hover { color: var(--text); border-color: var(--line-strong); }
+.tv-hint { font-size: 12px; color: var(--dim); min-height: 1.4em; }
 .tv-results { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; max-height: 240px; overflow-y: auto; }
 .tv-result { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 8px 10px; background: var(--panel); }
 .tv-result + .tv-result { border-top: 1px solid var(--line); }

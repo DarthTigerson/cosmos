@@ -136,6 +136,7 @@ export function HerRoom({ attending, typing = false, replying = false, screen, m
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tvId, tvSound])
   const tvProgress = useCallback(() => stage.current?.tvProgress() ?? null, [])
+  const tvSeek = useCallback((t: number) => stage.current?.tvSeek(t), [])
   useEffect(() => stage.current?.setBuilding(live?.clarke.building === true), [live?.clarke.building])
   useEffect(() => stage.current?.setShelf(live?.shelf ?? null), [live?.shelf])
   useEffect(() => stage.current?.setOutside(live?.outside ?? null), [live?.outside])
@@ -164,7 +165,7 @@ export function HerRoom({ attending, typing = false, replying = false, screen, m
       </div>
       <aside className={item.id === 'tv' ? 'room-card tv' : 'room-card'} aria-live="polite">
         {item.id === 'tv' ? (
-          <TvCard now={tv} progress={tvProgress} />
+          <TvCard now={tv} progress={tvProgress} seek={tvSeek} />
         ) : (
           <>
             <span className="eyebrow">{item.ability}</span>

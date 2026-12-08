@@ -128,6 +128,14 @@ export class RoomStage {
   private tvTex: THREE.VideoTexture | null = null
   private tvMat: THREE.MeshStandardMaterial | null = null
   private tvId = ''
+  // For seeking: the stream's address, whether the file plays as it is (the
+  // video seeks in it) or is transcoded (asked for again from the point, so
+  // its own clock starts at tvFrom), and its length from Jellyfin.
+  private tvSrc = ''
+  private tvDirect = false
+  private tvFrom = 0
+  private tvDur = 0
+  private tvWaiting = false
   // Told when the video reaches its end (or cannot play), with its item id.
   onTvEnded: (itemId: string) => void = () => {}
   // A build is on her monitor (monitor.ts), so his camera keeps to the TV.
@@ -839,11 +847,18 @@ export class RoomStage {
     video.volume = 0.6
     video.muted = !now.sound
     video.addEventListener('ended', () => this.onTvEnded(id))
+    video.addEventListener('waiting', () => { this.tvWaiting = true })
+    video.addEventListener('playing', () => { this.tvWaiting = false })
     video.addEventListener('error', () => {
       console.warn(`Her room: the TV cannot play ${now.title}: ${video.error?.message || 'the stream failed'}`)
       this.onTvEnded(id)
     })
     video.src = src
+    this.tvSrc = src
+    this.tvDirect = now.direct
+    this.tvFrom = 0
+    this.tvDur = now.duration_sec
+    this.tvWaiting = true
     void video.play().catch((e) => {
       // Sound may need a click first; play on, silent, rather than stall.
       console.warn(`Her room: the TV could not start with sound: ${(e as Error).message}`)
@@ -874,10 +889,28 @@ export class RoomStage {
   }
 
   // How far the film has played, for the TV card; null when nothing plays.
-  tvProgress(): { t: number; d: number } | null {
+  tvProgress(): { t: number; d: number; waiting: boolean } | null {
     const v = this.tvVideo
     if (!v) return null
-    return { t: v.currentTime, d: Number.isFinite(v.duration) ? v.duration : 0 }
+    const d = this.tvDirect && Number.isFinite(v.duration) && v.duration > 0 ? v.duration : this.tvDur
+    return { t: this.tvFrom + v.currentTime, d, waiting: this.tvWaiting }
+  }
+
+  // Jumps to t seconds in: a file seeks itself; a transcode starts again
+  // from there, which takes the server a few seconds.
+  tvSeek(t: number) {
+    const v = this.tvVideo
+    if (!v) return
+    const d = this.tvProgress()?.d ?? 0
+    t = Math.max(0, d > 0 ? Math.min(t, d - 1) : t)
+    if (this.tvDirect) {
+      v.currentTime = t
+      return
+    }
+    this.tvFrom = t
+    this.tvWaiting = true
+    v.src = `${this.tvSrc}&start=${t.toFixed(1)}`
+    void v.play().catch(() => {})
   }
 
   private dropTv() {

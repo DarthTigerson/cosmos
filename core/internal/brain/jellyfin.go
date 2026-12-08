@@ -42,6 +42,9 @@ type TVNow struct {
 	By string `json:"by"`
 	// Sound is whether the app plays its sound; it follows the setting.
 	Sound bool `json:"sound"`
+	// Direct is whether the file plays as it is, so the player seeks in it
+	// itself; else a seek asks for the transcode again from that point.
+	Direct bool `json:"direct"`
 }
 
 // TVItem is one match in the library.
@@ -538,7 +541,7 @@ func (b *Brain) TVPlay(ctx context.Context, itemID, by string) (TVNow, error) {
 		by = "clarke"
 	}
 	n := TVNow{ItemID: it.ID, Title: it.Name, Year: it.ProductionYear, Series: it.series(), Kind: it.Type,
-		StartedAt: b.Now(), DurationSec: int(it.RunTimeTicks / 10000000), By: by}
+		StartedAt: b.Now(), DurationSec: int(it.RunTimeTicks / 10000000), By: by, Direct: it.browserPlayable()}
 	b.tv.mu.Lock()
 	if b.tv.direct == nil {
 		b.tv.direct = map[string]bool{}
@@ -608,8 +611,8 @@ func (b *Brain) TVEnded(itemID string) {
 // browser plays it, else the server's own transcode to h264/aac in an mp4,
 // which a <video> plays without extra libraries. Range requests go
 // through to a file so it can be seeked; a transcode is made as it plays
-// and is read from the start.
-func (b *Brain) JellyfinStream(ctx context.Context, itemID string, header http.Header) (*http.Response, error) {
+// and is read from the start, or from start seconds in when he seeks.
+func (b *Brain) JellyfinStream(ctx context.Context, itemID string, header http.Header, start float64) (*http.Response, error) {
 	if !jfID.MatchString(itemID) {
 		return nil, errors.New("that is not a Jellyfin item")
 	}
@@ -624,7 +627,7 @@ func (b *Brain) JellyfinStream(ctx context.Context, itemID string, header http.H
 		direct = it.browserPlayable()
 	}
 	if !direct {
-		return b.jfTranscode(ctx, itemID)
+		return b.jfTranscode(ctx, itemID, start)
 	}
 	q := url.Values{"MediaSourceId": {itemID}, "DeviceId": {b.jfDeviceID()}, "static": {"true"}}
 	h := http.Header{}
@@ -711,13 +714,17 @@ func (b *Brain) jfTranscodeURL(ctx context.Context, itemID string) (string, erro
 	return u, nil
 }
 
-func (b *Brain) jfTranscode(ctx context.Context, itemID string) (*http.Response, error) {
+func (b *Brain) jfTranscode(ctx context.Context, itemID string, start float64) (*http.Response, error) {
 	u, err := b.jfTranscodeURL(ctx, itemID)
 	if err != nil {
 		return nil, err
 	}
 	pu, _ := url.Parse(u)
-	res, err := b.jfOpen(ctx, &http.Client{}, pu.Path, pu.Query(), nil)
+	q := pu.Query()
+	if start > 0 {
+		q.Set("StartTimeTicks", fmt.Sprint(int64(start*10000000)))
+	}
+	res, err := b.jfOpen(ctx, &http.Client{}, pu.Path, q, nil)
 	if err != nil {
 		return nil, err
 	}
