@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { connectApi, copyText, useLoad, useSignals } from '../api'
+import { connectApi, copyText, phoneApi, useLoad, useSignals } from '../api'
 import { isZero } from '../format'
 import { Problem, Screen } from '../parts'
-import type { ConnectView } from '../types'
+import type { ConnectView, PhoneCode, PhoneView } from '../types'
 
 function ago(at: string): string {
   const minutes = Math.round((Date.now() - new Date(at).getTime()) / 60000)
@@ -14,16 +14,20 @@ function ago(at: string): string {
   return `${days} day${days === 1 ? '' : 's'} ago`
 }
 
-// What vIDE needs to use her, and the sealed universe she practises in.
+// Her phone app, what vIDE needs to use her, and the sealed universe she
+// practises in.
 export function Connect({ name }: { name: string }) {
   const { data, error, reload } = useLoad<ConnectView>('/api/connect')
+  const phone = useLoad<PhoneView>('/api/phone')
   useSignals((s) => {
     if (s.kind === 'practice') reload()
+    if (s.kind === 'phones') phone.reload()
   })
   return (
-    <Screen eyebrow="Connect" title={`${name} and vIDE`}>
-      <p className="sub">Two links, one each way. Nothing here goes past this Mac and the one beside it.</p>
-      <Problem message={error} />
+    <Screen eyebrow="Connect" title={`Reach ${name}`}>
+      <p className="sub">Your phone, and vIDE. Nothing here goes past your own devices.</p>
+      <Problem message={error || phone.error} />
+      {phone.data && <Phone view={phone.data} name={name} reload={phone.reload} />}
       {data && (
         <>
           <Bridge view={data} name={name} reload={reload} />
@@ -31,6 +35,146 @@ export function Connect({ name }: { name: string }) {
         </>
       )}
     </Screen>
+  )
+}
+
+function Phone({ view, name, reload }: { view: PhoneView; name: string; reload: () => void }) {
+  const [code, setCode] = useState<PhoneCode | null>(null)
+  const [now, setNow] = useState(Date.now())
+  const [sure, setSure] = useState('')
+  const [copied, setCopied] = useState(false)
+  const [problem, setProblem] = useState('')
+  const left = code ? Math.max(0, new Date(code.expires_at).getTime() - now) : 0
+  useEffect(() => {
+    if (!code) return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [code])
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), 1800)
+    return () => clearTimeout(timer)
+  }, [copied])
+  // A phone that just paired used the code up.
+  const paired = view.phones.length
+  useEffect(() => setCode(null), [paired])
+
+  const run = async (work: () => Promise<unknown>) => {
+    setProblem('')
+    try {
+      await work()
+      reload()
+    } catch (e) {
+      setProblem((e as Error).message)
+    }
+  }
+  const choices = view.addresses.filter((a) => !a.thunderbolt)
+  const on = view.listen.split(':')[0]
+  const status = view.listening ? { cls: 'blue', text: `on · ${view.listening}` } : view.error ? { cls: 'red', text: view.error } : { cls: 'dim', text: 'off' }
+  const mmss = `${Math.floor(left / 60000)}:${String(Math.floor(left / 1000) % 60).padStart(2, '0')}`
+
+  return (
+    <section className="pr-card cn-card" aria-labelledby="phone-h">
+      <div className="cn-head">
+        <h2 id="phone-h">Talk to {name} from your phone</h2>
+        <span className={`pr-pill ${status.cls}`}>{status.text}</span>
+      </div>
+      <p className="muted cn-text">A small app on your phone's Home Screen, reached through your Cloudflare tunnel. Each phone pairs once with a code and gets its own key, which you can take back here.</p>
+
+      <div className="field">
+        <label htmlFor="ph-addr">Listen on</label>
+        <select id="ph-addr" value={view.listen ? on : ''} onChange={(e) => void run(() => phoneApi.change(e.target.value))}>
+          <option value="">Off</option>
+          {choices.map((a) => (
+            <option key={a.ip} value={a.ip}>
+              {a.name} · {a.ip}
+            </option>
+          ))}
+        </select>
+        <span className="sub">Set a fixed IP for this Mac in your router, so this does not change.</span>
+      </div>
+
+      {view.listening && (
+        <>
+          <div className="field">
+            <span className="field-label">On the phone, open</span>
+            <Line>
+              <span className="cn-val">{view.url}</span>
+              <button type="button" className="secondary" onClick={() => void copyText(view.url).then(() => setCopied(true))}>
+                {copied ? 'Copied' : 'Copy'}
+              </button>
+            </Line>
+          </div>
+
+          <div className="field">
+            <span className="field-label">Certificate profile</span>
+            <Line>
+              <span className="cn-val">Cosmos.mobileconfig</span>
+              <button type="button" className="secondary" onClick={() => void run(phoneApi.reveal)}>
+                Show in Finder
+              </button>
+            </Line>
+            <span className="sub">AirDrop it to the phone, install it, then turn it on in Settings › General › About › Certificate Trust Settings. Once per phone.</span>
+          </div>
+
+          <div className="field">
+            <span className="field-label">Phones</span>
+            {view.phones.length === 0 && <p className="muted">No phone paired yet.</p>}
+            {view.phones.map((p) => (
+              <div key={p.id} className="ph-row">
+                <div className="ph-who">
+                  <span>{p.name}</span>
+                  <span className="sub">
+                    paired {new Date(p.added_at).toLocaleDateString([], { day: 'numeric', month: 'short' })} · {p.last_seen ? `used ${ago(p.last_seen)}` : 'not used yet'} · notifications {p.notify ? 'on' : 'off'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className={sure === p.id ? 'secondary danger' : 'secondary'}
+                  onClick={() => {
+                    if (sure !== p.id) return setSure(p.id)
+                    setSure('')
+                    void run(() => phoneApi.forget(p.id))
+                  }}
+                  onBlur={() => setSure('')}
+                >
+                  {sure === p.id ? 'Sure? It stops working' : 'Remove'}
+                </button>
+              </div>
+            ))}
+          </div>
+
+          {code && left > 0 ? (
+            <div className="ph-code" role="status">
+              <span className="ph-digits">{code.code}</span>
+              <span className="sub">
+                Type this in the {name} app on the phone. It works once, for {mmss}.
+              </span>
+              <button type="button" className="secondary" onClick={() => setCode(null)}>
+                Done
+              </button>
+            </div>
+          ) : (
+            <div className="pr-go">
+              <button
+                type="button"
+                className="primary"
+                onClick={() =>
+                  void run(async () => {
+                    setCode(await phoneApi.code())
+                    setNow(Date.now())
+                  })
+                }
+              >
+                Pair a phone
+              </button>
+              <span className="sub">Add the page to the Home Screen first, then pair from there.</span>
+            </div>
+          )}
+        </>
+      )}
+      <Problem message={problem} />
+    </section>
   )
 }
 

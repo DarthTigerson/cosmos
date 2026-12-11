@@ -11,8 +11,9 @@ import { ARMCHAIR } from './places'
 //
 //   activity    where she is           what she does there
 //   ---------   --------------------   --------------------------------------
-//   talking     desk chair             sit-idle; typing while he types or she
-//                                      replies; sit-talk while she speaks
+//   talking     desk chair             sit-idle; sit-think while a reply is
+//                                      being made, typing only while her words
+//                                      come out; sit-talk while she speaks
 //   reading     shelf, then bed        stands at the shelf, takes a book, lies
 //                                      down and reads (lie-read), now and then
 //                                      a lie-idle or lie-nod
@@ -40,6 +41,9 @@ export interface Inputs {
   // The user is typing, or a message was just sent or answered.
   attending: boolean
   typing: boolean
+  // A reply is being made, but none of her words are out yet.
+  thinking?: boolean
+  // Her words are being written.
   replying: boolean
   // A workshop build is running: she works at the desk.
   building?: boolean
@@ -253,7 +257,12 @@ export class Behaviour {
     const a = this.activity()
     const i = this.inp
     const busy = i.typing || i.replying || !!i.building
-    if (posture === 'chair') return this.speakingFor > 0 ? 'sit-talk' : busy ? 'typing' : 'sit-idle'
+    if (posture === 'chair') {
+      // She types only while she writes. His typing is not hers.
+      if (this.speakingFor > 0) return 'sit-talk'
+      if (i.replying || i.building) return 'typing'
+      return i.thinking ? 'sit-think' : 'sit-idle'
+    }
     if (posture === 'bedsit' || posture === 'armchair') return 'sit-idle'
     if (posture === 'lie') {
       if (a === 'asleep') return 'sleep'

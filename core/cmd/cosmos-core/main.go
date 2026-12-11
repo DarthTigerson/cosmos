@@ -149,11 +149,14 @@ func main() {
 	senses := voice.DefaultSenses(speaker.Dir)
 	defer senses.Stop()
 	b.Senses, b.SightDir = senses, filepath.Join(*data, "sight")
-	apiServer := &api.Server{B: b, Token: token, Launch: launch, ModelDirs: modelDirs, Voice: speaker, Hearing: hearing, Senses: senses, Addr: ln.Addr().String()}
+	apiServer := &api.Server{B: b, Token: token, Launch: launch, ModelDirs: modelDirs, Voice: speaker, Hearing: hearing, Senses: senses, Addr: ln.Addr().String(), DataDir: *data}
 	srv := &http.Server{Handler: apiServer.Handler()}
 	// The Bridge's extra listener, when the user has chosen an address.
 	apiServer.ApplyBridgeListener()
 	defer apiServer.StopBridgeListener()
+	// The phone's listener, when the user has chosen an address.
+	apiServer.ApplyPhoneListener()
+	defer apiServer.StopPhoneListener()
 	fmt.Printf("listening on http://%s\n", ln.Addr())
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

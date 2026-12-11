@@ -1,4 +1,5 @@
-// Line icons for the side nav, drawn on a 24px grid with the text colour.
+// Icons for the side nav, drawn on a 24px grid with the text colour: a
+// 1.8px line, and for the page that is open a faint amber wash under it.
 const paths: Record<string, string> = {
   nova: 'M12 3c.6 4.2 1.8 5.4 6 6-4.2.6-5.4 1.8-6 6-.6-4.2-1.8-5.4-6-6 4.2-.6 5.4-1.8 6-6zM18.5 15.5c.3 1.6.9 2.2 2.5 2.5-1.6.3-2.2.9-2.5 2.5-.3-1.6-.9-2.2-2.5-2.5 1.6-.3 2.2-.9 2.5-2.5z',
   mind: 'M9 4.5a3 3 0 0 0-3 3 3 3 0 0 0-2 5.2A3 3 0 0 0 6.5 18 2.5 2.5 0 0 0 12 19V5.5A2.5 2.5 0 0 0 9 4.5zM15 4.5a3 3 0 0 1 3 3 3 3 0 0 1 2 5.2 3 3 0 0 1-2.5 5.3A2.5 2.5 0 0 1 12 19',
@@ -17,7 +18,8 @@ const paths: Record<string, string> = {
 
 export function NavIcon({ name }: { name: string }) {
   return (
-    <svg className="nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg className="nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path className="nav-icon-wash" d={paths[name]} stroke="none" />
       <path d={paths[name]} />
     </svg>
   )

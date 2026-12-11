@@ -79,12 +79,13 @@ const sky = () => stage.setOutside({ sky: 'clear', code: 0, temp_c: 18, wind_kph
 sky()
 
 // ---- state and switches ----
-const state = { activity: 'idle' as RoomActivity, attending: false, typing: false, replying: false, speaking: false, building: false, looking: null as RoomId | null }
+const state = { activity: 'idle' as RoomActivity, attending: false, typing: false, thinking: false, replying: false, speaking: false, building: false, looking: null as RoomId | null }
 const apply = () => {
   stage.setActivity(state.activity)
   stage.setAttending(state.attending || state.typing || state.replying)
   stage.setTyping(state.typing)
   stage.setReplying(state.replying)
+  stage.setThinking(state.thinking)
   stage.setSpeaking(state.speaking)
   stage.setBuilding(state.building)
   stage.setLooking(state.looking)
@@ -199,6 +200,7 @@ for (const a of ACTIVITIES) button(rAct, a, () => { stopScript(); state.activity
 const rIn = row('Inputs')
 button(rIn, 'attending', () => { state.attending = !state.attending; apply() }, () => state.attending)
 button(rIn, 'typing', () => { state.typing = !state.typing; apply() }, () => state.typing)
+button(rIn, 'thinking', () => { state.thinking = !state.thinking; apply() }, () => state.thinking)
 button(rIn, 'replying', () => { state.replying = !state.replying; apply() }, () => state.replying)
 button(rIn, 'building', () => { state.building = !state.building; apply() }, () => state.building)
 button(rIn, 'speaking', () => { state.speaking = !state.speaking; apply() }, () => state.speaking)
@@ -271,6 +273,7 @@ window.__lab = {
   setAttending: (on: boolean) => { state.attending = on; apply() },
   setTyping: (on: boolean) => { state.typing = on; apply() },
   setReplying: (on: boolean) => { state.replying = on; apply() },
+  setThinking: (on: boolean) => { state.thinking = on; apply() },
   setSpeaking: (on: boolean) => { state.speaking = on; apply() },
   setBuilding: (on: boolean) => { state.building = on; apply() },
   look: (id: RoomId | null) => { state.looking = id; apply() },

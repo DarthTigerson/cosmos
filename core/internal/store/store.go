@@ -193,6 +193,12 @@ func (s *Store) SetEventMeta(id int64, meta []byte) error {
 	return err
 }
 
+// SetEventText replaces an event's words.
+func (s *Store) SetEventText(id int64, text string) error {
+	_, err := s.db.Exec(`UPDATE events SET text=? WHERE id=?`, text, id)
+	return err
+}
+
 func (s *Store) SetEventImportance(id int64, importance int) error {
 	_, err := s.db.Exec(`UPDATE events SET importance=? WHERE id=?`, importance, id)
 	return err

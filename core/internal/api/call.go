@@ -31,6 +31,11 @@ import (
 //   - {"type":"speak","id":3,"text":"…","voice":""}: say this;
 //   - {"type":"played","id":3}: that sound started playing.
 //
+// From the phone (phonecall.go) also:
+//   - {"type":"call","call":"…","kind":"voice"}: which call this is, and
+//     whether it is a voice or a video call now;
+//   - {"type":"end"}: the call is over; answered by {"type":"ended"}.
+//
 // Down, to the app:
 //   - {"type":"ready","detector":"silero"}: listening;
 //   - {"type":"start"}, {"type":"dropped"}: something began, and was not speech;
@@ -50,6 +55,8 @@ type upMsg struct {
 	ID       int64  `json:"id"`
 	Text     string `json:"text"`
 	Voice    string `json:"voice"`
+	Call     string `json:"call"`
+	Kind     string `json:"kind"`
 }
 
 // frameCodec keeps whether a frame was text or binary.
@@ -90,6 +97,16 @@ type call struct {
 	out chan any
 	ctx context.Context
 
+	// phone: the call is from a paired phone, so it is the user: there is
+	// no waiting for her name and no asking whose voice it was.
+	phone bool
+	// The phone's call: its id, whether it was ever a video call, and
+	// when this connection opened. recorded is set once it is in the thread.
+	callID   string
+	video    bool
+	opened   time.Time
+	recorded bool
+
 	mu          sync.Mutex
 	byName      bool
 	herSpeaking bool
@@ -115,15 +132,15 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request) {
 		// The app's own pages are file:// or a local address; the token
 		// has already been checked.
 		Handshake: func(*websocket.Config, *http.Request) error { return nil },
-		Handler:   func(ws *websocket.Conn) { s.runCall(ws) },
+		Handler:   func(ws *websocket.Conn) { s.runCall(ws, false) },
 	}
 	srv.ServeHTTP(w, r)
 }
 
-func (s *Server) runCall(ws *websocket.Conn) {
+func (s *Server) runCall(ws *websocket.Conn, phone bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	c := &call{s: s, ws: ws, out: make(chan any, 64), ctx: ctx, byName: true, hers: map[string]bool{}, timings: map[int64]*timing{}}
+	c := &call{s: s, ws: ws, out: make(chan any, 64), ctx: ctx, byName: !phone, phone: phone, opened: time.Now(), hers: map[string]bool{}, timings: map[int64]*timing{}}
 	s.callMu.Lock()
 	if s.current != nil {
 		s.current.ws.Close() // one call at a time; the newer wins
@@ -143,7 +160,14 @@ func (s *Server) runCall(ws *websocket.Conn) {
 		c.mu.Unlock()
 		// What she overheard goes with her ears.
 		s.B.ForgetRoom()
+		if phone {
+			s.endPhoneCall(c)
+			s.B.Bus.Publish("phone_call", map[string]bool{"on": false})
+		}
 	}()
+	if phone {
+		s.B.Bus.Publish("phone_call", map[string]bool{"on": true})
+	}
 
 	// One writer, so frames never interleave.
 	done := make(chan struct{})
@@ -247,9 +271,16 @@ func (c *call) control(raw []byte) {
 	}
 	switch m.Type {
 	case "mode":
+		if c.phone {
+			return // on the phone it is always the user
+		}
 		c.mu.Lock()
 		c.byName = m.ByName
 		c.mu.Unlock()
+	case "call", "end":
+		if c.phone {
+			c.phoneControl(m)
+		}
 	case "her":
 		c.mu.Lock()
 		c.herSpeaking = m.Speaking
@@ -279,6 +310,11 @@ func (c *call) confirmed(sofar []int16) {
 	if !open || !her {
 		return
 	}
+	if c.phone {
+		// The phone takes its own voice out of what it hears.
+		c.send(map[string]string{"type": "cut"})
+		return
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(c.ctx, 3*time.Second)
 		defer cancel()
@@ -299,7 +335,15 @@ func (c *call) hear(pcm []int16, pause time.Duration) {
 	defer cancel()
 	wav := voice.WAV(pcm)
 	spoke := make(chan brain.Speaker, 1)
-	go func() { spoke <- c.s.B.WhoSpoke(ctx, wav) }()
+	go func() {
+		if c.phone {
+			// A paired phone is the user; the voice heard at the desk
+			// does not sound the same through a phone.
+			spoke <- brain.Speaker{Who: "you", Name: cfg.UserName}
+			return
+		}
+		spoke <- c.s.B.WhoSpoke(ctx, wav)
+	}()
 	c.mu.Lock()
 	needName := c.byName && !c.inWindow()
 	c.mu.Unlock()

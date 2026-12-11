@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 // Launch describes a llama-server the core starts itself when the endpoint
@@ -141,9 +142,34 @@ type Config struct {
 	BridgeLessons bool   `json:"bridge_lessons"`
 	ListenBridge  string `json:"listen_bridge"`
 
+	// The phone: a small web app on its own listener, over HTTPS with a
+	// certificate made on this computer. ListenPhone is an address of this
+	// computer (with a port, 7719 if none); empty keeps it off. Phones are
+	// the ones paired with it. Both are changed only by the phone's routes.
+	ListenPhone string  `json:"listen_phone"`
+	Phones      []Phone `json:"phones"`
+
 	// Jellyfin is her TV's library (see Jellyfin). It is changed only by
 	// its own routes, never with the rest of the settings.
 	Jellyfin Jellyfin `json:"jellyfin"`
+}
+
+// Phone is one paired phone. Its key is kept only as a SHA-256 hash, so
+// the config file alone cannot be used to talk to her.
+type Phone struct {
+	ID      string    `json:"id"`
+	Name    string    `json:"name"`
+	KeyHash string    `json:"key_hash"`
+	AddedAt time.Time `json:"added_at"`
+	// Push is where to send its notifications; nil keeps them off.
+	Push *PushSub `json:"push,omitempty"`
+}
+
+// PushSub is a phone's Web Push subscription: only the address Apple gave
+// it, since the pushes sent there are empty.
+type PushSub struct {
+	Endpoint string    `json:"endpoint"`
+	Since    time.Time `json:"since"`
 }
 
 // Jellyfin is the user's own media server, for her TV. Only the address,

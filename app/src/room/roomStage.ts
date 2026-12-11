@@ -466,6 +466,8 @@ export class RoomStage {
   // The user is typing; she is writing a reply; her voice is playing.
   setTyping(on: boolean) { this.inputs.typing = on; this.behaviour?.set({ typing: on }) }
   setReplying(on: boolean) { this.inputs.replying = on; this.behaviour?.set({ replying: on }) }
+  // A reply is being made and none of it is written yet: she thinks.
+  setThinking(on: boolean) { this.inputs.thinking = on; this.behaviour?.set({ thinking: on }) }
   setSpeaking(on: boolean) {
     if (on && !this.inputs.speaking) this.glanceUntil = this.t + 1.8
     this.inputs.speaking = on
@@ -758,7 +760,7 @@ export class RoomStage {
   // The clips to have ready for an activity, the first of them at once.
   private clipsFor(a: RoomActivity | undefined): ClipName[] {
     switch (a) {
-      case 'talking': return ['sit-idle', 'idle-female', 'sit-down', 'stand-up', 'typing', 'sit-to-type', 'type-to-sit', 'sit-talk']
+      case 'talking': return ['sit-idle', 'idle-female', 'sit-down', 'stand-up', 'typing', 'sit-to-type', 'type-to-sit', 'sit-talk', 'sit-think']
       case 'asleep': return ['sleep', 'idle-female', 'sit-down', 'lie-down', 'stand-up']
       case 'resting': return ['lie-idle', 'idle-female', 'sit-down', 'lie-down', 'stand-up', 'lie-nod', 'lie-talk']
       case 'reading': return ['lie-read', 'idle-female', 'sit-down', 'lie-down', 'stand-up', 'lie-idle', 'lie-nod']
@@ -945,18 +947,16 @@ export class RoomStage {
     this.tvId = ''
   }
 
-  // Thomas's camera always shows on the TV, and on her desk monitor too in
-  // the desk shot (a video call); with no camera both keep their usual look.
+  // Thomas's camera shows on the TV, never on her desk monitor: the monitor
+  // is hers (chat, tools, builds). With no camera the TV keeps its look.
   private applyScreens() {
     const b = this.built
     const on = !!this.video
-    // His camera is always on the TV; her monitor also shows it in the desk
-    // shot, unless she is building.
     const tvFeed = on
     // Something playing takes the TV; his camera comes back when it stops.
     b.tvGlass.material = this.tvMat ?? (tvFeed ? b.feedMat : b.tvGlassMat)
     this.tvBase = tvFeed || this.tvMat ? 0.9 : 0
-    b.deskScreen.material = on && this.deskShot && !this.building ? b.feedMat : this.deskScreenMat
+    b.deskScreen.material = this.deskScreenMat
   }
 
   // ---------- the camera ----------
@@ -1333,7 +1333,7 @@ export class RoomStage {
     }
     // The clips that move her head themselves leave less to the drift on top.
     const clip = body?.clip ?? ''
-    const headClip = /^(talk-|nod|gaze|sit-talk|lie-talk|lie-nod|typing|look-around|thinking)/.test(clip)
+    const headClip = /^(talk-|nod|gaze|sit-talk|lie-talk|lie-nod|typing|look-around|thinking|sit-think)/.test(clip)
     const mood = {
       drift: lying ? 0.2 : headClip || watching ? 0.35 : 1,
       breath: beh?.asleep ? 0.55 : 1,
@@ -1376,8 +1376,6 @@ export class RoomStage {
 
   private updateCamera(dt: number) {
     const seated = this.body?.posture === 'chair'
-    // Your camera takes the monitor only while she is at the desk and the
-    // smart camera is in its desk shot; otherwise the monitor shows chat/tools.
     const deskShot = seated && this.smart.shot === 'desk'
     if (seated !== this.seated || deskShot !== this.deskShot) {
       this.seated = seated

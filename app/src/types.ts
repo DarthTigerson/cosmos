@@ -34,6 +34,9 @@ export interface EventMeta {
   // Pictures the user sent with a message.
   image_ids?: number[]
   subject?: string
+  // A call from the phone: voice or video, and how long it lasted.
+  call?: 'voice' | 'video'
+  seconds?: number
 }
 
 // One sighting of a face; person_id -1 is the user.
@@ -71,7 +74,7 @@ export interface Senses {
 export interface StreamEvent {
   id: number
   at: string
-  kind: 'user_msg' | 'nova_msg' | 'initiative' | 'appraisal' | 'journal' | 'sleep' | 'system' | 'tool' | 'mistake'
+  kind: 'user_msg' | 'nova_msg' | 'initiative' | 'appraisal' | 'journal' | 'sleep' | 'system' | 'tool' | 'mistake' | 'call'
   actor: string
   text: string
   importance: number
@@ -429,7 +432,7 @@ export interface ModelsView {
 }
 
 export interface Signal {
-  kind: 'step' | 'message' | 'mood' | 'state' | 'proposals' | 'sleep' | 'sessions' | 'lists' | 'podcasts' | 'books' | 'practice' | 'writing' | 'room' | 'room_look' | 'page_shot' | 'tv' | 'build' | 'memories' | 'people' | 'interrupted'
+  kind: 'step' | 'message' | 'mood' | 'state' | 'proposals' | 'sleep' | 'sessions' | 'lists' | 'podcasts' | 'books' | 'practice' | 'writing' | 'room' | 'room_look' | 'page_shot' | 'tv' | 'build' | 'memories' | 'people' | 'interrupted' | 'phones' | 'search' | 'phone_call'
   data: unknown
 }
 
@@ -439,6 +442,15 @@ export interface StepSignal {
   state: 'running' | 'done'
   ok?: boolean
   ms?: number
+}
+
+// A web search as it happens (the "search" signal): the query while it runs,
+// then what came back.
+export interface SearchSignal {
+  query: string
+  state: 'running' | 'done'
+  ok?: boolean
+  results?: { title: string; site: string; url: string; snippet: string }[]
 }
 
 // The Mac itself, read by the Electron shell (electron/system.cjs).
@@ -632,6 +644,23 @@ export interface ConnectView {
   lessons: boolean
   last_used: string
   universe: { name: string; url: string; has_token: boolean; connected: boolean; error: string; tools: number }
+}
+
+// The phone: its listener, and the phones paired with it.
+export interface PhoneView {
+  listen: string
+  listening: string
+  error: string
+  url: string
+  profile: string
+  addresses: { name: string; ip: string; thunderbolt: boolean }[]
+  phones: { id: string; name: string; added_at: string; last_seen: string; notify: boolean }[]
+}
+
+export interface PhoneCode {
+  code: string
+  expires_at: string
+  url: string
 }
 
 export interface UniverseTest {

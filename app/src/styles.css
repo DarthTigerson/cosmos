@@ -56,6 +56,8 @@ a:hover { color: #a9d3ee; }
 .nav-link[aria-current='page'] .nav-icon { color: var(--nova); }
 .nav-link.last { margin-top: auto; }
 .nav-icon { flex: none; }
+.nav-icon-wash { fill: var(--nova); fill-opacity: 0; transition: fill-opacity 0.15s ease; }
+.nav-link[aria-current='page'] .nav-icon-wash { fill-opacity: 0.25; }
 .nav-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .nav-link .badge { margin-left: auto; }
 .nav-dot { display: none; position: absolute; top: 8px; right: 12px; width: 7px; height: 7px; border-radius: 50%; background: var(--nova); box-shadow: 0 0 0 2px var(--nav); }
@@ -1186,6 +1188,12 @@ button.face-pic:disabled { cursor: default; }
 .cn-line .secondary { white-space: nowrap; }
 .cn-val { flex: 1; min-width: 0; min-height: 44px; display: flex; align-items: center; background: var(--ground); border: 1px solid var(--line); border-radius: 10px; padding: 0 14px; font: 400 14px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cn-mono { flex: 1; min-width: 0; background: var(--ground); font: 400 14px var(--mono); }
+.ph-row { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 10px; background: var(--nav); }
+.ph-who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.ph-row .danger { color: var(--danger); border-color: #5b2a2a; }
+.ph-code { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 16px; border-radius: 10px; background: var(--nav); border: 1px solid var(--line-strong); }
+.ph-digits { font: 500 28px var(--mono); letter-spacing: 0.12em; color: var(--nova); }
+.ph-code .sub { flex: 1; min-width: 200px; }
 .cn-opt { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border-radius: 10px; background: var(--nav); font-size: 14px; }
 .cn-opt input { margin-top: 3px; flex: none; }
 .cn-opt label { display: flex; flex-direction: column; gap: 2px; }
@@ -1252,3 +1260,8 @@ button.face-pic:disabled { cursor: default; }
 .room-label { display: flex; flex-direction: column; align-items: center; gap: 1px; text-align: center; white-space: nowrap; text-shadow: 0 1px 4px var(--ground); }
 .room-label b { font: 600 14px/1.2 var(--display); color: var(--text); }
 .room-label span { font: 400 11px/1.2 var(--body); color: var(--muted); }
+
+/* The mark a call from the phone leaves in the thread. */
+.messages > .call-chip { align-self: center; display: flex; align-items: center; gap: 10px; padding: 7px 14px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.messages > .call-chip svg { color: var(--nova); }
+.messages > .call-chip .when { font-size: 12px; font-weight: 400; color: var(--muted); }

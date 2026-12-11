@@ -33,6 +33,8 @@ export interface ClipSpec {
   y?: 'first' | 'last'
   // The hips' horizontal travel is root motion (see above).
   motion?: boolean
+  // Seated: the hips and legs come from this clip, the rest from file.
+  seat?: 'sit-idle'
   // Hips' height above the surface in cm, where the pose is not flat on the
   // back (measured by the room self test: the lowest part of her against
   // the bed's surface, labTest.ts); LIE_CM when not given.
@@ -44,6 +46,7 @@ export const SPECS = {
   'idle-female': { file: 'idle-female', loop: true },
   'happy-idle': { file: 'happy-idle', loop: true },
   thinking: { file: 'thinking', loop: true },
+  'sit-think': { file: 'thinking', loop: true, seat: 'sit-idle' },
   'look-around': { file: 'look-around', loop: false },
   gaze: { file: 'gaze', loop: true },
   nod: { file: 'nod', loop: false },
@@ -162,8 +165,9 @@ export class ClipBank {
     if (!p) {
       const spec: ClipSpec = SPECS[name]
       p = loadMixamoAnimation(`${this.base}${spec.file}.fbx`, this.vrm)
-        .then((clip) => {
+        .then(async (clip) => {
           if (clip.tracks.length === 0) throw new Error('no tracks fit her model')
+          if (spec.seat) clip = await this.seated(clip, spec.seat)
           const l = build(clip, spec)
           this.done.set(name, l)
           return l
@@ -175,6 +179,29 @@ export class ClipBank {
       this.pending.set(name, p)
     }
     return p
+  }
+
+  // seated keeps a standing clip's upper body and sits it down: the hips
+  // and legs are the seat clip's, so she stays in the chair while her
+  // arms and head do what the clip does.
+  private async seated(clip: THREE.AnimationClip, seat: ClipName): Promise<THREE.AnimationClip> {
+    const base = await this.want(seat)
+    if (!base) throw new Error(`it needs ${seat}, which did not load`)
+    const lower = new Set<string>()
+    for (const bone of ['hips', 'leftUpperLeg', 'leftLowerLeg', 'leftFoot', 'leftToes', 'rightUpperLeg', 'rightLowerLeg', 'rightFoot', 'rightToes'] as const) {
+      const node = this.vrm.humanoid?.getNormalizedBoneNode(bone)
+      if (node) lower.add(node.name)
+    }
+    const of = (t: THREE.KeyframeTrack) => t.name.split('.')[0]
+    const tracks = [
+      ...clip.tracks.filter((t) => !lower.has(of(t))),
+      ...base.clip.tracks.filter((t) => lower.has(of(t))).map((t) => t.clone()),
+    ]
+    const out = new THREE.AnimationClip(clip.name, clip.duration, tracks)
+    // build() reads the hips' scale from the clip it was loaded as.
+    const s = hipsScaleOf.get(base.clip)
+    if (s !== undefined) hipsScaleOf.set(out, s)
+    return out
   }
 
   // Loaded one after another so the background does not starve the frame.

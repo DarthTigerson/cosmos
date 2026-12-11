@@ -46,6 +46,9 @@ type Server struct {
 
 	callMu  sync.Mutex
 	current *call
+	// calls are the phone's calls, for the mark each leaves in the thread
+	// (see phonecall.go).
+	calls phoneCalls
 
 	// Addr is where the core listens, for the Connect screen to show.
 	Addr string
@@ -55,6 +58,22 @@ type Server struct {
 	extraOn   string
 	extraErr  string
 	bridgeCli http.Client
+
+	// DataDir holds the phone's certificates. The phone's listener (see
+	// config ListenPhone), its pairing code and when each phone was last
+	// seen are kept under phoneMu.
+	DataDir    string
+	phoneMu    sync.Mutex
+	phone      *http.Server
+	phoneOn    string // the setting it was started for
+	phoneAt    string // where it really listens
+	phoneErr   string
+	pairCode   string
+	pairUntil  time.Time
+	pairMisses int
+	phoneLast  map[string]time.Time
+	// push is the phone's notifications (see push.go).
+	push pushState
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -213,6 +232,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/tv/ended", s.auth(s.tvEnded))
 	mux.HandleFunc("GET /api/tv/stream/{itemId}", s.auth(s.tvStream))
 	mux.HandleFunc("GET /api/events", s.auth(s.events))
+	mux.HandleFunc("GET /api/phone", s.auth(s.phoneInfo))
+	mux.HandleFunc("PUT /api/phone", s.auth(s.putPhone))
+	mux.HandleFunc("POST /api/phone/code", s.auth(s.newPhoneCode))
+	mux.HandleFunc("DELETE /api/phone/{id}", s.auth(s.forgetPhone))
+	mux.HandleFunc("POST /api/phone/reveal", s.auth(s.revealPhoneProfile))
 	return cors(mux)
 }
 
@@ -262,7 +286,7 @@ func (s *Server) today(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"state": s.B.State(), "messages": []store.Event{}}
 	open, _ := s.B.S.OpenSessions()
 	if cur, ok := s.B.CurrentSession(); ok {
-		msgs, err := s.B.S.SessionEvents(cur.ID, 0, "user_msg", "nova_msg", "initiative")
+		msgs, err := s.B.S.SessionEvents(cur.ID, 0, "user_msg", "nova_msg", "initiative", "call")
 		if err != nil {
 			fail(w, 500, err.Error())
 			return
@@ -330,7 +354,7 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "no such session")
 		return
 	}
-	msgs, _ := s.B.S.SessionEvents(id, 0, "user_msg", "nova_msg", "initiative")
+	msgs, _ := s.B.S.SessionEvents(id, 0, "user_msg", "nova_msg", "initiative", "call")
 	writeJSON(w, 200, map[string]any{"session": sess, "messages": msgs})
 }
 
@@ -1516,6 +1540,7 @@ func (s *Server) putConfig(w http.ResponseWriter, r *http.Request) {
 	// settings page opened before it was renewed cannot bring the old one back.
 	c.BridgeKey = s.B.Cfg.Get().BridgeKey
 	c.Jellyfin = s.B.Cfg.Get().Jellyfin
+	c.ListenPhone, c.Phones = s.B.Cfg.Get().ListenPhone, s.B.Cfg.Get().Phones
 	if strings.TrimSpace(c.PracticeServer) == "" {
 		c.PracticeServer = "universe"
 	}

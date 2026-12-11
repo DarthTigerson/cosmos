@@ -108,6 +108,9 @@ export function Avatar({ state, working, onSay, view, mindCount, readOut, onRead
   aloud.current = voice
   const busy = useRef(working)
   busy.current = working
+  // While a call from the phone is on, her voice is on the phone: the
+  // Mac stays quiet.
+  const onPhone = useRef(false)
   // Set when you cut in: the rest of the reply she was giving is not
   // said. The next reply she starts lifts it.
   const hushed = useRef(false)
@@ -257,7 +260,15 @@ export function Avatar({ state, working, onSay, view, mindCount, readOut, onRead
   // soon as the next one has begun; the last waits for the finished
   // reply, since the end of a draft is the part most likely to change.
   useSignals((s) => {
-    if (!aloud.current) return
+    if (s.kind === 'phone_call') {
+      onPhone.current = !!(s.data as { on?: boolean } | null)?.on
+      if (onPhone.current) {
+        speaker.current?.stop()
+        said.current = []
+      }
+      return
+    }
+    if (!aloud.current || onPhone.current) return
     const sp = speaker.current!
     if (s.kind === 'step') {
       const step = s.data as StepSignal

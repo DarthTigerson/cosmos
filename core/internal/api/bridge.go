@@ -255,31 +255,10 @@ func (s *Server) bridgeChat(w http.ResponseWriter, r *http.Request) {
 
 // ---------- the extra listener ----------
 
-// bridgeListenAddress turns the setting into an address to listen on, or
-// says why it cannot be one: it must be an address of this computer, not
-// the loopback one (already served) and not "everywhere".
+// bridgeListenAddress turns the Bridge's setting into an address to
+// listen on (see listenAddress).
 func bridgeListenAddress(setting string) (string, error) {
-	setting = strings.TrimSpace(setting)
-	if setting == "" {
-		return "", nil
-	}
-	host, port, err := net.SplitHostPort(setting)
-	if err != nil {
-		host, port = setting, bridgeDefaultPort
-	}
-	ip := net.ParseIP(host)
-	if ip == nil || ip.To4() == nil {
-		return "", errors.New("that is not an IPv4 address")
-	}
-	if ip.IsLoopback() || ip.IsUnspecified() {
-		return "", errors.New("pick an address other computers can reach, not this computer's own or \"everywhere\"")
-	}
-	for _, a := range localAddresses() {
-		if a.IP == ip.String() {
-			return net.JoinHostPort(ip.String(), port), nil
-		}
-	}
-	return "", errors.New("that address does not belong to this computer")
+	return listenAddress(setting, bridgeDefaultPort)
 }
 
 // ApplyBridgeListener makes the extra listener match the setting: started,

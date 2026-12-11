@@ -4,6 +4,7 @@ import { Avatar, type HerView } from '../avatar/Avatar'
 import { HerRoom } from '../room/HerRoom'
 import type { MonitorData } from '../room/monitor'
 import { useBuild } from '../room/useBuild'
+import { useSearch } from '../room/useSearch'
 import { asksToLook, glance } from '../avatar/glance'
 import { FaceAsk, FacePicture } from '../faces'
 import { clock, longDate, when } from '../format'
@@ -283,7 +284,8 @@ export function Nova({ state, chatHidden = false }: { state: State | null; chatH
       // Shown straight away; the next reload replaces it with the stored copy.
       const msg = s.data as StreamEvent
       setExtra((list) => (list.some((m) => m.id === msg.id) ? list : [...list, msg]))
-      if ((s.data as StreamEvent).kind === 'initiative') reload()
+      // A call's mark goes where the call began, so the thread is read again.
+      if ((s.data as StreamEvent).kind === 'initiative' || (s.data as StreamEvent).kind === 'call') reload()
     }
     if (s.kind === 'writing') setWriting((s.data as { text: string }).text)
     if (s.kind === 'interrupted') setWriting('')
@@ -424,16 +426,23 @@ export function Nova({ state, chatHidden = false }: { state: State | null; chatH
   const current = live?.find((s) => s.running)
   const steps: LiveStep[] = sending && live ? live : (data?.last_run?.steps ?? []).map((s) => ({ ...s, running: false }))
 
-  // What her desk monitor shows: the last messages and her reply as it is
-  // written, her steps while a reply runs, and a build while she makes one.
+  // What her desk monitor shows: her side of this screen, with the last
+  // messages, the pictures sent and her reply as it is written, her steps
+  // while a reply runs, a web search she makes, and a build while she makes one.
   const build = useBuild()
+  const search = useSearch()
   const screen: MonitorData = {
     name,
-    messages: messages.filter((m) => m.kind === 'user_msg' || m.kind === 'nova_msg').map((m) => ({ mine: m.kind === 'user_msg', text: m.text })),
+    eyebrow: `${longDate(new Date())}${data?.session && messages.length > 0 ? ` · started ${clock(data.session.started_at)}` : ''}`,
+    title: data?.session?.title || name,
+    messages: messages
+      .filter((m) => m.kind === 'user_msg' || m.kind === 'nova_msg')
+      .map((m) => ({ mine: m.kind === 'user_msg', text: m.text, at: clock(m.at), images: m.kind === 'user_msg' ? m.meta?.image_ids : undefined })),
     writing,
     steps: steps.map((s) => ({ name: s.name, running: s.running, ok: s.ok, ms: s.ms })),
     running: sending,
     build,
+    search,
   }
 
   const mind = data?.intentions ?? []
@@ -516,6 +525,18 @@ export function Nova({ state, chatHidden = false }: { state: State | null; chatH
                   </div>
                 )}
                 <Linked text={m.text} />
+              </div>
+            ) : m.kind === 'call' ? (
+              <div className="call-chip" key={m.id}>
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  {m.meta?.call === 'video' ? (
+                    <path d="M4 6.5h10a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 16V8A1.5 1.5 0 0 1 4 6.5zM15.5 10.5l5-3v9l-5-3" />
+                  ) : (
+                    <path d="M6.8 3.5h2.4l1.4 4-2 1.4a10.5 10.5 0 0 0 6.5 6.5l1.4-2 4 1.4v2.4a2 2 0 0 1-2.2 2A16 16 0 0 1 4.8 5.7a2 2 0 0 1 2-2.2z" />
+                  )}
+                </svg>
+                <span>{m.text}</span>
+                <span className="when">{clock(m.at)}</span>
               </div>
             ) : m.kind === 'initiative' ? (
               <article className="reach" key={m.id}>
@@ -725,7 +746,7 @@ export function Nova({ state, chatHidden = false }: { state: State | null; chatH
           </div>
         </div>
         {/* One room for every view but Text; the rail's views only change where she is seen from. */}
-        {view !== 'text' && <HerRoom name={name} attending={attending} typing={text.trim().length > 0} replying={sending} screen={screen} mode={view === 'room' ? 'room' : 'laptop'} close={view === 'compact'} />}
+        {view !== 'text' && <HerRoom name={name} attending={attending} typing={text.trim().length > 0} thinking={sending && !writing} replying={writing !== ''} screen={screen} mode={view === 'room' ? 'room' : 'laptop'} close={view === 'compact'} />}
         {state && (
           <Avatar
             state={state}

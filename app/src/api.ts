@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { BatteryStatus, ConnectView, MemoryBreakdown, MemoryUsage, PracticeCommit, PracticeDetail, PracticeReviewBody, PracticeRun, Signal, UniverseTest } from './types'
+import type { BatteryStatus, ConnectView, MemoryBreakdown, MemoryUsage, PhoneCode, PhoneView, PracticeCommit, PracticeDetail, PracticeReviewBody, PracticeRun, Signal, UniverseTest } from './types'
 
 interface Conn {
   baseUrl: string
@@ -209,6 +209,13 @@ export const connectApi = {
   change: (body: { lessons?: boolean; listen?: string }) => api<ConnectView>('/api/connect', { method: 'PUT', body }),
   saveUniverse: (url: string, token: string) => api<ConnectView['universe']>('/api/connect/universe', { method: 'POST', body: { url, token } }),
   testUniverse: (url: string, token: string) => api<UniverseTest>('/api/connect/universe/test', { method: 'POST', body: { url, token } }),
+}
+
+export const phoneApi = {
+  change: (listen: string) => api<PhoneView>('/api/phone', { method: 'PUT', body: { listen } }),
+  code: () => api<PhoneCode>('/api/phone/code', { method: 'POST' }),
+  forget: (id: string) => api<PhoneView>(`/api/phone/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  reveal: () => api<{ ok: boolean }>('/api/phone/reveal', { method: 'POST' }),
 }
 
 // pictureAddress is where one screenshot kept with a practice run is served;

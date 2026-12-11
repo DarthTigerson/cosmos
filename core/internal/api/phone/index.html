@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Clarke">
+<meta name="theme-color" content="#0b0e17">
+<title>Clarke</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+<script src="/call.js" defer></script>
+</head>
+<body>
+
+<section id="pair" class="pair" hidden>
+  <img class="pair-face" src="/her-192.png" alt="">
+  <h1>Talk to <span class="her-name">Clarke</span> from your phone</h1>
+  <p class="muted">Ask the Mac for a pairing code and type it here. This phone then gets its own key.</p>
+  <form id="pair-form" class="pair-form" autocomplete="off">
+    <input id="pair-code" inputmode="text" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX" maxlength="9" aria-label="Pairing code">
+    <button type="submit" class="primary">Pair</button>
+  </form>
+  <p id="pair-error" class="error" hidden></p>
+  <p class="hint">Add this page to your Home Screen first (Share › Add to Home Screen), then pair from there.</p>
+</section>
+
+<section id="chat" class="chat" hidden>
+  <header class="bar">
+    <button id="menu-open" class="icon-btn" aria-label="Menu"><span data-icon="menu"></span></button>
+    <div class="face">
+      <img class="her-face" src="/her-96.png" srcset="/her-96.png 1x, /her-192.png 2x" alt="">
+      <span id="status-dot" class="presence"></span>
+    </div>
+    <div class="who">
+      <div class="her-name name">Clarke</div>
+      <div class="mood-line"><span id="mood" class="mood"></span><span id="status-text">…</span></div>
+    </div>
+    <button id="call-open" class="icon-btn call-btn" aria-label="Call Clarke" aria-haspopup="menu" aria-expanded="false"><span data-icon="video"></span></button>
+  </header>
+
+  <button id="oncall" class="oncall" hidden><span class="oncall-dot"></span><span>On a call · <span id="oncall-time">00:00</span></span><span class="oncall-back">Back to the call</span></button>
+
+  <div id="call-menu" class="call-menu" hidden>
+    <div id="call-scrim" class="call-scrim"></div>
+    <div class="call-drop" role="menu">
+      <button data-call="voice" role="menuitem"><span data-icon="phone"></span><span>Phone call</span></button>
+      <div class="call-sep"></div>
+      <button data-call="video" role="menuitem"><span data-icon="video"></span><span>Video call</span></button>
+    </div>
+  </div>
+
+  <main id="thread" class="thread" aria-live="polite"></main>
+
+  <footer class="composer">
+    <div id="shots" class="shots" hidden></div>
+    <p id="send-error" class="error" hidden></p>
+    <div class="row">
+      <button id="camera" class="round" aria-label="Take a photo"><span data-icon="camera"></span></button>
+      <input id="camera-input" type="file" accept="image/*" capture="environment" hidden>
+      <textarea id="draft" rows="1" placeholder="Message Clarke" aria-label="Message"></textarea>
+      <button id="send" class="round send" aria-label="Send"><span data-icon="send"></span></button>
+    </div>
+  </footer>
+
+  <div id="drawer" class="drawer" hidden>
+    <nav class="panel">
+      <div class="panel-head">
+        <button id="menu-close" class="icon-btn" aria-label="Close menu"><span data-icon="close"></span></button>
+      </div>
+
+      <div class="card">
+        <div class="card-top">
+          <img class="her-face" src="/her-96.png" srcset="/her-96.png 1x, /her-192.png 2x" alt="">
+          <div class="card-who">
+            <span class="her-name card-name">Clarke</span>
+            <span class="card-state"><span id="card-icon" class="state-icon"></span><span id="card-state">…</span><span id="card-mood" class="mood"></span></span>
+          </div>
+        </div>
+        <div id="card-now" class="card-now" hidden></div>
+      </div>
+
+      <button id="new-session" class="new"><span data-icon="newc" class="on-amber"></span>New conversation</button>
+
+      <div class="label">Conversations</div>
+      <div id="sessions" class="sessions"></div>
+
+      <div class="options">
+        <div class="size">
+          <span class="option-label"><span data-icon="text"></span>Text size</span>
+          <div id="text-size" class="segments" role="group" aria-label="Text size"></div>
+        </div>
+        <div class="push-row">
+          <span data-icon="bell"></span>
+          <span class="push-text">
+            <span>Notifications</span>
+            <span id="push-state" class="push-state">…</span>
+          </span>
+          <button id="push-switch" class="switch" role="switch" aria-checked="false" aria-label="Notifications" disabled><span class="knob"></span></button>
+        </div>
+        <div class="conn-row">
+          <span data-icon="conn"></span>
+          <span id="conn-text" class="grow">Connecting to the Mac…</span>
+          <span id="conn-dot" class="dot"></span>
+        </div>
+      </div>
+    </nav>
+    <div id="scrim" class="scrim"></div>
+  </div>
+</section>
+
+<!-- A call with her, voice or video, over the chat. -->
+<section id="call" class="call voice" hidden aria-label="Call">
+  <div class="her-video" aria-hidden="true">
+    <img class="her-stand" src="/her-192.png" alt="">
+    <canvas id="her-3d" class="her-3d"></canvas>
+    <div class="her-glow"></div>
+    <div class="shade-top"></div>
+    <div class="shade-bottom"></div>
+  </div>
+
+  <div class="call-top">
+    <button id="call-down" class="call-round" aria-label="Back to the chat (the call keeps going)"><span data-cicon="down"></span></button>
+    <div class="call-hint"><span data-cicon="lock"></span><span>Through your tunnel</span></div>
+    <div class="call-hint off"><span class="off-dot"></span><span>Tunnel off</span></div>
+    <div class="vid-who">
+      <div class="her-name vid-name">Clarke</div>
+      <div class="vid-line"><span class="call-time">00:00</span><span class="sep">·</span><span data-cicon="lock-small"></span><span class="dim">tunnel</span></div>
+    </div>
+    <div class="call-spacer"></div>
+  </div>
+
+  <div class="v-face">
+    <div class="ring"></div>
+    <div class="ring two"></div>
+    <img class="v-img" src="/her-192.png" alt="">
+    <div class="muted-badge"><span data-cicon="mic-off-small"></span></div>
+  </div>
+  <div class="her-name v-name">Clarke</div>
+  <div class="v-time"><span class="call-time">00:00</span><span class="paused"> · paused</span></div>
+  <div class="talk">
+    <div id="call-state" class="v-state" role="status"></div>
+    <div class="muted-note">You're muted — <span class="she">she</span> can't hear you</div>
+    <div id="call-caption" class="caption" hidden><div class="cap-old"></div><div class="cap-new"></div></div>
+  </div>
+
+  <div id="call-off" class="off-card" hidden>
+    <div class="off-top">
+      <span data-cicon="screen-off"></span>
+      <div class="off-text"><span id="off-title" class="off-title">The tunnel is off or the Mac is asleep</span><span id="off-body" class="off-body">Trying to reach her again…</span></div>
+    </div>
+    <div class="off-actions">
+      <button id="off-retry" class="off-retry"><span class="spin" aria-hidden="true"></span><span id="off-retry-text">Try again</span></button>
+      <button id="off-back" class="off-back">Back to chat</button>
+    </div>
+  </div>
+
+  <div class="grow"></div>
+
+  <div id="you-tile" class="you-tile" hidden>
+    <video id="you" playsinline muted autoplay></video>
+    <div class="you-off"><span data-cicon="cam-off"></span></div>
+    <span class="you-label">You</span>
+  </div>
+
+  <div id="call-controls" class="call-controls"></div>
+</section>
+
+</body>
+</html>

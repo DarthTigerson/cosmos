@@ -29,7 +29,7 @@ const OBJECTS: { id: RoomId; name: string; ability: string; about: string }[] = 
 // mode 'room' fills the rail with the room and the smart camera; 'laptop' only
 // keeps the one room alive and puts its canvas where the avatar's stage is,
 // seen from her laptop's camera (close: the face only).
-export function HerRoom({ attending, typing = false, replying = false, screen, mode = 'room', close = false }: { name?: string; attending: boolean; typing?: boolean; replying?: boolean; screen?: MonitorData; mode?: 'room' | 'laptop'; close?: boolean }) {
+export function HerRoom({ attending, typing = false, thinking = false, replying = false, screen, mode = 'room', close = false }: { name?: string; attending: boolean; typing?: boolean; thinking?: boolean; replying?: boolean; screen?: MonitorData; mode?: 'room' | 'laptop'; close?: boolean }) {
   const view = useLoad<RoomView>('/api/room')
   const stage = useRef<RoomStage | null>(null)
   useSignals((s) => {
@@ -111,6 +111,7 @@ export function HerRoom({ attending, typing = false, replying = false, screen, m
     if (screen) stage.current?.setScreen(screen)
   })
   useEffect(() => stage.current?.setReplying(replying), [replying])
+  useEffect(() => stage.current?.setThinking(thinking), [thinking])
   // Whether her voice is playing, from the one Speaker (avatar/herVoice.ts).
   useEffect(() => {
     stage.current?.setSpeaking(herSpeaking())
