@@ -176,13 +176,17 @@ var reflectSchema = json.RawMessage(`{"type":"object","properties":{
    "question":{"type":"string","maxLength":160},
    "why":{"type":"string","maxLength":160}},
   "required":["question","why"]}},
+ "look_up":{"type":"array","maxItems":3,"items":{"type":"object","properties":{
+   "topic":{"type":"string","maxLength":80},
+   "why":{"type":"string","maxLength":160}},
+  "required":["topic","why"]}},
  "proposals":{"type":"array","maxItems":3,"items":{"type":"object","properties":{
    "kind":{"type":"string","enum":["value","writing","unwrite","planning","bug"]},
    "target":{"type":"string"},
    "reason":{"type":"string"},
    "after":{"type":"string"}},
   "required":["kind","target","reason","after"]}}},
- "required":["journal","reflections","share","wonder","proposals"]}`)
+ "required":["journal","reflections","share","wonder","look_up","proposals"]}`)
 
 var tidySchema = json.RawMessage(`{"type":"object","properties":{
  "merge":{"type":"array","maxItems":5,"items":{"type":"object","properties":{

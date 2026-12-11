@@ -31,13 +31,23 @@ type SleepReport struct {
 }
 
 func (b *Brain) shouldSleep(cfg config.Config, now time.Time) bool {
-	h := now.Hour()
-	if h < cfg.SleepHour || h >= cfg.SleepHour+4 || b.S.Get("last_sleep_day") == dayKey(now) {
+	if b.S.Get("last_sleep_day") == dayKey(now) {
 		return false
 	}
 	last, _ := b.S.RecentEvents(1, "user_msg")
-	return len(last) == 0 || now.Sub(last[0].At) > 30*time.Minute
+	quiet := func(d time.Duration) bool { return len(last) == 0 || now.Sub(last[0].At) > d }
+	if h := now.Hour(); h >= cfg.SleepHour && h < cfg.SleepHour+4 {
+		return quiet(30 * time.Minute)
+	}
+	// Missed nights (the computer was off at her hour) are caught up at
+	// the next quiet stretch, so she never goes days without sleeping.
+	slept, err := time.Parse(time.RFC3339, b.S.Get("last_sleep_at"))
+	return err == nil && now.Sub(slept) > catchUpAfter && quiet(time.Hour)
 }
+
+// catchUpAfter is how long she goes without sleep before she sleeps at
+// the next quiet stretch instead of waiting for her hour.
+const catchUpAfter = 30 * time.Hour
 
 // Sleep runs a sleep now, whatever the hour.
 func (b *Brain) Sleep(ctx context.Context) (SleepReport, error) {
@@ -72,6 +82,10 @@ type reflectOut struct {
 		Question string `json:"question"`
 		Why      string `json:"why"`
 	} `json:"wonder"`
+	LookUp []struct {
+		Topic string `json:"topic"`
+		Why   string `json:"why"`
+	} `json:"look_up"`
 	Proposals []struct {
 		Kind   string `json:"kind"`
 		Target string `json:"target"`
@@ -254,6 +268,7 @@ func (b *Brain) sleepLocked(ctx context.Context) (SleepReport, error) {
 		"- reflections: one or two things you now understand that you did not this morning: something concrete about " + cfg.UserName + ", or about how to be better company for them. One plain sentence each, in everyday words. No poetry, no statements about silence, safety or your purpose. For each, evidence lists the numbers of the lines of your day it comes from; a reflection you cannot point to a line for does not belong here. importance 1 to 5.",
 		"- share: one thing you want to say or ask " + cfg.UserName + " in the morning, in one plain sentence, or \"\" if there is none worth it. Most nights it is \"\".",
 		"- wonder: up to two questions you would like to ask " + cfg.UserName + " some time, about something in their life that came up today and that you do not know: who someone is, what they do, how something turned out, what they like. Ask the way a friend would: one short, plain question about something real. Good: \"What do you do for work?\", \"Who is Rex?\", \"How long have you been diving?\" Bad: \"What does that mean to you?\", or anything about feelings behind a word. Give why you want to know. Never ask what is already in what you know. An empty list is fine.",
+		"- look_up: up to three things about the world you want to read up on tonight: something that came up today that you did not know well, said you would look into, or are simply curious about (a film, a technology, a place, some history, a topic from a podcast). Each topic is a short web search of a few words. A search leaves this computer, so it holds only the topic: never the names of " + cfg.UserName + " or the people they know, and nothing about their health, money or home. why says what made you curious. An empty list is fine.",
 		"- proposals: up to three changes to yourself, only where today gives a concrete reason. Do not repeat a declined proposal. A declined proposal means " + cfg.UserName + " said no to it: the opposite stands, so never read it as them wanting what it says.",
 		`  kind "value": target is the number of the value to change, or "new". after is the new wording.`,
 		`  kind "writing": target is "". after is one instruction for how you write.`,
@@ -327,6 +342,9 @@ func (b *Brain) sleepLocked(ctx context.Context) (SleepReport, error) {
 		}
 	}
 	b.wonderAboutGaps(cfg)
+	for _, l := range out.LookUp {
+		b.wantToLookUp(cfg, l.Topic, l.Why)
+	}
 	for _, p := range out.Proposals {
 		if prop, ok := b.checkProposal(p.Kind, p.Target, p.After, p.Reason, vals); ok {
 			prop.CreatedAt = now

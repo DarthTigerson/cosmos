@@ -260,10 +260,19 @@ func (b *Brain) runTool(ctx context.Context, c StepCall) (any, error) {
 		if !b.Cfg.Get().WebSearch {
 			return nil, errors.New("looking things up online is switched off in Settings")
 		}
+		// Her desk monitor shows the search as it happens: the query, then
+		// what came back.
+		b.Bus.Publish("search", map[string]any{"query": c.Query, "state": "running"})
 		found, err := b.Web.Search(ctx, c.Query)
 		if err != nil {
+			b.Bus.Publish("search", map[string]any{"query": c.Query, "state": "done", "ok": false, "results": []any{}})
 			return nil, err
 		}
+		shown := []map[string]any{}
+		for _, r := range found {
+			shown = append(shown, map[string]any{"title": r.Title, "site": siteOf(r.URL), "url": r.URL, "snippet": r.Snippet})
+		}
+		b.Bus.Publish("search", map[string]any{"query": c.Query, "state": "done", "ok": true, "results": shown})
 		if len(found) == 0 {
 			return map[string]any{"searched_for": c.Query, "results": []any{}, "note": "The search found nothing."}, nil
 		}

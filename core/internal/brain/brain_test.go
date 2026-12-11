@@ -1423,6 +1423,8 @@ type fakeWeb struct {
 	results []WebResult
 	shows   []PodcastShow
 	asked   []string
+	// page is what Read gives back, when set.
+	page string
 }
 
 func (f *fakeWeb) Search(_ context.Context, q string) ([]WebResult, error) {
@@ -1432,6 +1434,9 @@ func (f *fakeWeb) Search(_ context.Context, q string) ([]WebResult, error) {
 
 func (f *fakeWeb) Read(_ context.Context, address string) (WebPage, error) {
 	f.asked = append(f.asked, address)
+	if f.page != "" {
+		return WebPage{Title: "A page", URL: address, Text: f.page}, nil
+	}
 	return WebPage{Title: "A page", URL: address, Text: "Some text."}, nil
 }
 
@@ -1543,6 +1548,59 @@ func TestWebSearchTurn(t *testing.T) {
 	r.say("and the second tallest?")
 	if len(web.asked) != 1 {
 		t.Fatalf("nothing may go online when the setting is off: %v", web.asked)
+	}
+}
+
+// Her desk monitor shows a search as it happens: the query first, then the
+// results exactly as they came back, and nothing more.
+func TestWebSearchIsShownOnHerMonitor(t *testing.T) {
+	r := newRig(t)
+	web := &fakeWeb{results: []WebResult{{Title: "List of tallest lighthouses", URL: "https://www.wikipedia.org/wiki/Lighthouses", Snippet: "Jeddah Light is 133 metres tall."}}}
+	r.b.Web = web
+	r.fake.Handlers["route"] = func(q llm.Request) (string, error) {
+		return `{"intent":"web","mode":"once","steps":[{"tool":"web.search","query":"tallest lighthouse"}]}`, nil
+	}
+	r.fake.Handlers["writer"] = func(q llm.Request) (string, error) {
+		return "Jeddah Light, at 133 metres, according to Wikipedia.", nil
+	}
+	sig, stop := r.b.Bus.Subscribe()
+	var seen []map[string]any
+	got := make(chan struct{})
+	go func() {
+		defer close(got)
+		for s := range sig {
+			if s.Kind == "search" {
+				seen = append(seen, s.Data.(map[string]any))
+				if len(seen) == 2 {
+					return
+				}
+			}
+		}
+	}()
+	if _, err := r.say("what is the tallest lighthouse in the world?"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-got:
+	case <-time.After(2 * time.Second):
+	}
+	stop()
+	if len(seen) != 2 {
+		t.Fatalf("want a running and a done search signal, got %v", seen)
+	}
+	if seen[0]["state"] != "running" || seen[0]["query"] != "tallest lighthouse" {
+		t.Errorf("the first signal should say what she searched for: %v", seen[0])
+	}
+	done := seen[1]
+	results, _ := done["results"].([]map[string]any)
+	if done["state"] != "done" || done["ok"] != true || len(results) != 1 {
+		t.Fatalf("the second signal should carry the results: %v", done)
+	}
+	want := map[string]any{"title": "List of tallest lighthouses", "site": "wikipedia.org", "url": "https://www.wikipedia.org/wiki/Lighthouses", "snippet": "Jeddah Light is 133 metres tall."}
+	for k, v := range want {
+		if results[0][k] != v {
+			t.Errorf("result %s = %v, want %v", k, results[0][k], v)
+		}
 	}
 }
 
@@ -2572,5 +2630,97 @@ func TestRestingIsLyingInBedAwake(t *testing.T) {
 	v := r.b.HerRoom()
 	if v.Clarke.At != "bed" || v.Clarke.Activity != "resting" {
 		t.Errorf("resting: %+v", v.Clarke)
+	}
+}
+
+func TestWhatSheWonderedSheReadsUpOnAndTellsThem(t *testing.T) {
+	r := newRig(t)
+	cfg := r.b.Cfg.Get()
+	cfg.WebSearch = true
+	r.b.Cfg.Set(cfg)
+	r.b.S.SavePerson(store.Person{Name: "Gabriele", Relationship: "friend"}, r.now)
+	web := &fakeWeb{
+		results: []WebResult{{Title: "Qwen4", URL: "https://example.com/qwen4", Snippet: "An open model."}, {Title: "More", URL: "https://example.org/more", Snippet: "More."}},
+		page:    strings.Repeat("Qwen4 is a mixture of experts model with 35 billion parameters and about 3 billion active per token. ", 5),
+	}
+	r.b.Web = web
+	r.b.wantToLookUp(cfg, "Qwen4 language model", "He said I run on it now.")
+	r.b.wantToLookUp(cfg, "what Gabriele does at Gentoo", "He mentioned it.")
+	r.b.wantToLookUp(cfg, cfg.UserName+" birthday", "")
+	var list []toLearn
+	r.b.S.GetJSON(learnKey, &list)
+	if len(list) != 1 || list[0].Topic != "Qwen4 language model" {
+		t.Fatalf("a topic naming someone must not go online; got %+v", list)
+	}
+	var asked string
+	r.fake.Handlers["learn"] = func(q llm.Request) (string, error) {
+		asked = q.Messages[0].Content
+		return "Qwen4 has 35 billion parameters, about 3 billion active per token (example.com).", nil
+	}
+	r.b.learnAsleep(context.Background())
+	if !strings.Contains(asked, "mixture of experts") {
+		t.Errorf("she did not read the page, only the results:\n%s", asked)
+	}
+	read := 0
+	for _, a := range web.asked {
+		if strings.HasPrefix(a, "https://") {
+			read++
+		}
+	}
+	if read != learnPages {
+		t.Errorf("want %d pages read, got %d: %v", learnPages, read, web.asked)
+	}
+	held, _ := r.b.S.Intentions()
+	found := false
+	for _, i := range held {
+		if i.Kind == "found" && i.Text == "Qwen4 language model" && strings.Contains(i.Facts, "35 billion") && i.Reason != "" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("she kept nothing to tell them about: %+v", held)
+	}
+}
+
+func TestMissedNightsAreSleptAtTheNextQuietStretch(t *testing.T) {
+	r := newRig(t)
+	cfg := r.b.Cfg.Get()
+	cfg.SleepHour = 2
+	at := func(day, hour int) time.Time { return time.Date(2026, 11, day, hour, 0, 0, 0, time.Local) }
+
+	// Slept last night: no sleep in the afternoon.
+	r.b.S.Set("last_sleep_at", at(20, 3).Format(time.RFC3339))
+	r.b.S.Set("last_sleep_day", "2026-11-20")
+	if r.b.shouldSleep(cfg, at(20, 15)) {
+		t.Error("she slept last night and should not sleep in the afternoon")
+	}
+	// Three nights missed: she sleeps at the next quiet stretch.
+	if !r.b.shouldSleep(cfg, at(23, 15)) {
+		t.Error("after three nights without sleep she should catch up")
+	}
+	// But not while they are talking.
+	r.b.S.AddEvent(store.Event{At: at(23, 14).Add(30 * time.Minute), Kind: "user_msg", Text: "hey"})
+	if r.b.shouldSleep(cfg, at(23, 15)) {
+		t.Error("she should not fall asleep half an hour after being talked to")
+	}
+	// Her own hour still works as before.
+	if !r.b.shouldSleep(cfg, at(24, 3)) {
+		t.Error("she should sleep at her hour")
+	}
+}
+
+func TestNumbersSaidAnotherWayAreStillTheFacts(t *testing.T) {
+	facts := `{"says":"Trickone has 1,798 followers and 1150 subscribers. Michael Reeves was born in 1997. The tower is 2,400,000 bricks."}`
+	for _, draft := range []string{
+		"They have about 1.8K followers and 1.2K subscribers.",
+		"He was born in '97.",
+		"About 2.4 million bricks.",
+	} {
+		if bad := unsupportedNumbers(draft, facts); len(bad) > 0 {
+			t.Errorf("%q: flagged %v, but they are in the facts", draft, bad)
+		}
+	}
+	if bad := unsupportedNumbers("He has 5 million followers.", facts); len(bad) == 0 {
+		t.Error("a number in none of the facts was let through")
 	}
 }

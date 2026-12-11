@@ -79,6 +79,16 @@ func unsupportedNumbers(draft string, given ...string) []string {
 			if n >= 13 && n <= 23 && n == math.Trunc(n) {
 				allowed[n-12] = true
 			}
+			// Rounded to one place, and in thousands or millions: "1.8K"
+			// for 1,798 (read as 1.798) or for 1798, "2.4 million".
+			for _, v := range []float64{n, n / 1000, n / 1e6} {
+				allowed[math.Round(v*10)/10] = true
+				allowed[math.Round(v)] = true
+			}
+			// "'97" for 1997.
+			if n >= 1900 && n < 2100 && n == math.Trunc(n) {
+				allowed[math.Mod(n, 100)] = true
+			}
 		}
 	}
 	bad := []string{}
