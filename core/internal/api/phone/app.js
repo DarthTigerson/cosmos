@@ -406,16 +406,35 @@ $('camera').addEventListener('click', () => {
   $('camera-input').click()
 })
 
+// No capture attribute: iOS then offers the photo library (where his
+// screenshots are), the camera and files, and several can be picked at once.
 $('camera-input').addEventListener('change', async (e) => {
-  const file = e.target.files && e.target.files[0]
+  const files = Array.from(e.target.files || [])
   e.target.value = ''
-  if (!file) return
-  const uri = await shrink(file)
-  if (uri) {
-    shots = shots.concat([uri]).slice(0, maxShots)
-    drawShots()
-  }
+  await addShots(files)
 })
+
+// A picture pasted into the message box (a screenshot copied from the
+// thumbnail, say) goes with the message too; a paste with no picture in it
+// is left alone.
+$('draft').addEventListener('paste', (e) => {
+  const files = Array.from(e.clipboardData ? e.clipboardData.items : [])
+    .filter((i) => i.kind === 'file' && i.type.startsWith('image/'))
+    .map((i) => i.getAsFile())
+    .filter(Boolean)
+  if (files.length === 0) return
+  e.preventDefault()
+  addShots(files)
+})
+
+async function addShots(files) {
+  for (const file of files.filter((f) => f.type.startsWith('image/') || f.type === '')) {
+    if (shots.length >= maxShots) break
+    const uri = await shrink(file)
+    if (uri) shots = shots.concat([uri]).slice(0, maxShots)
+  }
+  drawShots()
+}
 
 // shrink turns a photo into a JPEG data: address no bigger than shotSide.
 async function shrink(file) {

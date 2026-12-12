@@ -9,6 +9,7 @@ import { asksToLook, glance } from '../avatar/glance'
 import { FaceAsk, FacePicture } from '../faces'
 import { clock, longDate, when } from '../format'
 import { Linked, Meters, Problem } from '../parts'
+import { ScreenPicker } from '../ScreenPicker'
 import type { Run, State, Step, StepSignal, StreamEvent, Today } from '../types'
 
 // At most this many pictures go with one message, each no bigger than this
@@ -200,6 +201,11 @@ export function Nova({ state, chatHidden = false }: { state: State | null; chatH
   // Pictures chosen for the next message, as data: addresses.
   const [pictures, setPictures] = useState<string[]>([])
   const picker = useRef<HTMLInputElement>(null)
+  // The screenshot picker is open (desktop app only), and a picture is being
+  // dragged over the chat.
+  const [shooting, setShooting] = useState(false)
+  const [dropping, setDropping] = useState(false)
+  const dragDepth = useRef(0)
   const [sendError, setSendError] = useState('')
   const [live, setLive] = useState<LiveStep[] | null>(null)
   // Her reply as she writes it, before the finished one arrives.
@@ -346,8 +352,29 @@ export function Nova({ state, chatHidden = false }: { state: State | null; chatH
     void attach(files)
   }
 
-  function onDrop(e: DragEvent<HTMLFormElement>) {
-    if (!Array.from(e.dataTransfer.types).includes('Files')) return
+  // A picture dragged anywhere onto the chat, the message box too, goes with
+  // the next message; dropped elsewhere in the window it would open in
+  // place of the app.
+  const dragsFiles = (e: DragEvent) => Array.from(e.dataTransfer.types).includes('Files')
+  function onDragEnter(e: DragEvent<HTMLElement>) {
+    if (!dragsFiles(e)) return
+    dragDepth.current++
+    setDropping(true)
+  }
+  function onDragLeave(e: DragEvent<HTMLElement>) {
+    if (!dragsFiles(e)) return
+    dragDepth.current = Math.max(0, dragDepth.current - 1)
+    if (dragDepth.current === 0) setDropping(false)
+  }
+  function onDragOver(e: DragEvent<HTMLElement>) {
+    if (!dragsFiles(e)) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'copy'
+  }
+  function onDrop(e: DragEvent<HTMLElement>) {
+    dragDepth.current = 0
+    setDropping(false)
+    if (!dragsFiles(e)) return
     e.preventDefault()
     void attach(Array.from(e.dataTransfer.files))
   }
@@ -495,7 +522,12 @@ export function Nova({ state, chatHidden = false }: { state: State | null; chatH
 
   return (
     <div className="split">
-      <main className="chat" hidden={chatHidden}>
+      <main className="chat" hidden={chatHidden} onDragEnter={onDragEnter} onDragLeave={onDragLeave} onDragOver={onDragOver} onDrop={onDrop}>
+        {dropping && (
+          <div className="drop-hint" aria-hidden="true">
+            Drop to send to {name}
+          </div>
+        )}
         <header className="screen-head">
           <div>
             <span className="eyebrow">
@@ -640,7 +672,8 @@ export function Nova({ state, chatHidden = false }: { state: State | null; chatH
           <div ref={end} />
         </div>
 
-        <form className="composer" onSubmit={send} onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
+        <form className="composer" onSubmit={send}>
+          {shooting && <ScreenPicker onPick={(p) => setPictures((old) => [...old, p].slice(0, maxPictures))} onClose={() => setShooting(false)} />}
           {pictures.length > 0 && (
             <ul className="attached" aria-label="Pictures to send">
               {pictures.map((p, i) => (
@@ -669,6 +702,22 @@ export function Nova({ state, chatHidden = false }: { state: State | null; chatH
               <path d="M21 11.5l-8.6 8.6a5.5 5.5 0 01-7.8-7.8l9-9a3.7 3.7 0 015.2 5.2l-9 9a1.8 1.8 0 01-2.6-2.6l8.3-8.3" />
             </svg>
           </button>
+          {window.cosmos?.screens && (
+            <button
+              type="button"
+              className={`attach shoot${shooting ? ' on' : ''}`}
+              title="Send a screenshot"
+              aria-label="Send a screenshot"
+              aria-expanded={shooting}
+              disabled={pictures.length >= maxPictures}
+              onClick={() => setShooting((on) => !on)}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="13" rx="2" />
+                <path d="M8 21h8M12 17v4M7 8h2M7 8v2M17 13h-2M17 13v-2" />
+              </svg>
+            </button>
+          )}
           <label htmlFor="say" className="visually-hidden">
             Message {name}
           </label>

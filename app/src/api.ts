@@ -7,6 +7,12 @@ interface Conn {
 }
 
 declare global {
+  interface ScreenSource {
+    id: string
+    name: string
+    screen: boolean
+    thumb: string
+  }
   interface Window {
     cosmos?: {
       conn(): Promise<Conn>
@@ -14,6 +20,10 @@ declare global {
       memoryBreakdown(): Promise<MemoryBreakdown>
       battery(): Promise<BatteryStatus | null>
       copy?(text: string): Promise<void>
+      // Screenshots for her: what can be taken (with small pictures), then one at full size.
+      screens?(): Promise<{ access: string; sources: ScreenSource[]; error?: string }>
+      screenshot?(id: string): Promise<string | null>
+      screenSettings?(): Promise<void>
       renderPage?(req: { files: { path: string; base64: string }[]; page: string; width: number; height: number; full_page: boolean; wait_ms: number }): Promise<{ image?: string; error?: string }>
       setZoom(factor: number): void
       onTextSize(handler: (dir: 'larger' | 'smaller' | 'reset') => void): () => void

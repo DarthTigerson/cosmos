@@ -1,6 +1,6 @@
 // The Electron shell. It owns the window and nothing else: Nova's mind is
 // the cosmos-core process, which this file starts and stops.
-const { app, BrowserWindow, Menu, clipboard, ipcMain, dialog, shell, session, systemPreferences } = require('electron')
+const { app, BrowserWindow, Menu, clipboard, desktopCapturer, ipcMain, dialog, shell, session, systemPreferences } = require('electron')
 const { spawn } = require('node:child_process')
 const crypto = require('node:crypto')
 const fs = require('node:fs')
@@ -266,6 +266,40 @@ app.whenReady().then(async () => {
       return { error: String((err && err.message) || err) }
     }
   })
+  // Screenshots for her (the chat's screenshot button): the screens and the
+  // windows open now, each with a small picture to choose by, and then the
+  // one chosen at full size. Cosmos's own windows are left out, so she is
+  // never sent a picture of her own chat. Nothing is taken until he picks.
+  const ownWindows = () => new Set(BrowserWindow.getAllWindows().map((w) => w.getMediaSourceId()))
+  const screenAccess = () => (process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted')
+  ipcMain.handle('cosmos:screens', async () => {
+    try {
+      const own = ownWindows()
+      const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 360, height: 225 } })
+      return {
+        access: screenAccess(),
+        sources: sources
+          .filter((s) => !own.has(s.id) && !s.thumbnail.isEmpty())
+          .map((s) => ({ id: s.id, name: s.name, screen: s.id.startsWith('screen:'), thumb: s.thumbnail.toDataURL() })),
+      }
+    } catch (err) {
+      return { access: screenAccess(), sources: [], error: String((err && err.message) || err) }
+    }
+  })
+  ipcMain.handle('cosmos:screenshot', async (_e, id) => {
+    if (typeof id !== 'string' || ownWindows().has(id)) return null
+    // The picture is fitted inside this box, its shape kept.
+    const sources = await desktopCapturer.getSources({ types: [id.startsWith('screen:') ? 'screen' : 'window'], thumbnailSize: { width: 2560, height: 2560 } }).catch(() => [])
+    const s = sources.find((x) => x.id === id)
+    if (!s || s.thumbnail.isEmpty()) return null
+    const img = s.thumbnail
+    const { width, height } = img.getSize()
+    const scale = Math.min(1, 1600 / Math.max(width, height))
+    const fitted = scale < 1 ? img.resize({ width: Math.round(width * scale), height: Math.round(height * scale), quality: 'best' }) : img
+    return 'data:image/jpeg;base64,' + fitted.toJPEG(88).toString('base64')
+  })
+  // Where macOS lets him turn on Screen Recording for Cosmos.
+  ipcMain.handle('cosmos:screen-settings', () => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'))
   setMenu()
   const win = createWindow()
   if (process.env.COSMOS_SCREENSHOT_DIR) screenshots(win, process.env.COSMOS_SCREENSHOT_DIR)
