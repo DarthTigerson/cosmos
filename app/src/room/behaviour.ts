@@ -98,6 +98,9 @@ export class Behaviour {
   // Her book, told when she takes and puts it down.
   onBook: (on: boolean) => void = () => {}
   onReach: () => void = () => {}
+  // An errand under way (her mug, carried somewhere): how it ends, run once
+  // when she gets there or straight away when something cuts it short.
+  private errandEnd: (() => void) | null = null
   // What she is doing, for the lab and for the life layer.
   state = 'idle'
   // Looks at the TV for a moment now and then while sitting.
@@ -272,6 +275,44 @@ export class Behaviour {
     return this.lastIdle
   }
 
+  // Carries something from one thing to another (her mug): up if she sits,
+  // over to where it is, takes it, on to where it goes, puts it down, and
+  // back to what she was doing. A null end is her hand: nothing to walk to.
+  // Lying down or asleep she does not get up for it: false, and the caller
+  // just moves it.
+  errand(from: RoomId | null, to: RoomId | null, take: () => void, done: () => void): boolean {
+    const b = this.body
+    const a = this.activity()
+    if (!this.started || a === 'asleep' || a === 'resting' || a === 'reading' || b.endPosture === 'lie' || b.endPosture === 'bedsit') return false
+    this.endErrand()
+    this.errandEnd = done
+    const steps: Step[] = [...this.getUp()]
+    const visit = (id: RoomId, fn: () => void) => {
+      const s = this.world.spot(id)
+      steps.push(
+        { k: 'walk', to: s.pos, yaw: s.face, ry: 0 },
+        { k: 'loop', clip: 'idle-female', secs: 0.5, ry: 0, yaw: s.face, fade: 0.3 },
+        { k: 'call', fn },
+        { k: 'loop', clip: 'idle-female', secs: 0.6, ry: 0, yaw: s.face },
+      )
+    }
+    if (from) visit(from, take)
+    else steps.push({ k: 'call', fn: take })
+    if (to) visit(to, () => this.endErrand())
+    else steps.push({ k: 'call', fn: () => this.endErrand() })
+    // Then back to what she was doing.
+    steps.push({ k: 'call', fn: () => { this.goalKey = '' } })
+    this.rest = ''
+    b.run(steps)
+    return true
+  }
+
+  private endErrand() {
+    const end = this.errandEnd
+    this.errandEnd = null
+    end?.()
+  }
+
   // ---- the frame ----
 
   update(dt: number) {
@@ -286,7 +327,10 @@ export class Behaviour {
       return
     }
     // Told to be at another thing while standing about: go there.
-    if (g.key === 'stand' && b.posture === 'stand' && this.lastAt && this.lastAt !== this.inp.at && !b.locked) b.run(this.standSteps())
+    if (g.key === 'stand' && b.posture === 'stand' && this.lastAt && this.lastAt !== this.inp.at && !b.locked) {
+      this.endErrand()
+      b.run(this.standSteps())
+    }
     this.lastAt = this.inp.at
 
     // Sitting or lying, she stays on the chair or the bed as it slides.
@@ -344,6 +388,7 @@ export class Behaviour {
   // Moved furniture takes her with it while she sits or lies on it.
   retarget() {
     const b = this.body
+    if (this.errandEnd) return
     if (this.goalKey === 'stand' && b.posture === 'stand' && !b.locked) b.run(this.standSteps())
     // On her way to the bed or the desk, which has moved: plan the way again.
     else if ((this.goalKey === 'bed' || this.goalKey === 'chair' || this.goalKey === 'watchbed' || this.goalKey === 'watchchair') && b.posture === 'stand' && !b.locked) this.goalKey = ''
@@ -351,6 +396,7 @@ export class Behaviour {
 
   private replan(g: { key: string; posture: Posture }) {
     const b = this.body
+    this.endErrand()
     this.onOuting = false
     this.nextVariation = rand(20, 40)
     let steps: Step[] = []

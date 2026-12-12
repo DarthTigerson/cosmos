@@ -54,6 +54,8 @@ type RoomView struct {
 	Outside *Outside `json:"outside,omitempty"`
 	// TV is what plays on her TV; nil when nothing does.
 	TV *TVNow `json:"tv,omitempty"`
+	// Mug is where her mug is and when she last filled it (mug.go).
+	Mug Mug `json:"mug"`
 }
 
 // ShelfBook is one book on her shelf.
@@ -416,6 +418,7 @@ func (b *Brain) HerRoom() RoomView {
 	for _, t := range roomThings {
 		v.Objects = append(v.Objects, RoomObject{ID: t.ID, Name: t.Name, Ability: t.Ability, Status: status[t.ID], Place: l[t.ID], Movable: t.Home != ""})
 	}
+	v.Mug = b.mug()
 	return v
 }
 
@@ -573,6 +576,7 @@ func (b *Brain) roomNote() string {
 		}
 		sb.WriteString(": " + strings.ReplaceAll(thingUse[o.ID], "{user}", user))
 	}
+	sb.WriteString("\n" + b.mugNote(user))
 	read := 0
 	for _, bk := range v.Shelf {
 		if bk.Status == "done" {

@@ -226,6 +226,8 @@ func (b *Brain) routeSystem(cfg config.Config) string {
 		`"what films do I have with Harrison Ford?" -> {"intent":"self","mode":"once","steps":[{"tool":"tv.find","query":"Harrison Ford"}]}`,
 		`"turn the tv off" -> {"intent":"self","mode":"once","steps":[{"tool":"tv.stop"}]}`,
 		`"put the radio under the window" -> {"intent":"self","mode":"once","steps":[{"tool":"room.move","name":"radio","place":"under-window"}]}`,
+		`"put your mug on the windowsill" -> {"intent":"self","mode":"once","steps":[{"tool":"room.mug","place":"windowsill"}]}`,
+		`"grab a coffee with me" -> {"intent":"self","mode":"once","steps":[{"tool":"room.coffee"}]}`,
 		`"How are you feeling today?" -> {"intent":"chat","mode":"once","steps":[]}`,
 		`"Cancel my dentist appointment" -> {"intent":"calendar","mode":"steps","steps":[{"tool":"calendar.list","from":"` + today + `","to":"` + week + `"}]}`,
 	}, "\n")

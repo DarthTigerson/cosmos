@@ -38,7 +38,7 @@ type StepCall struct {
 	Items []string        `json:"items,omitempty"`
 }
 
-var toolNames = []string{"weather.now", "memory.search", "people.find", "calendar.list", "calendar.find", "calendar.add", "calendar.remove", "web.search", "web.read", "lists.add", "lists.show", "lists.done", "lists.remove", "podcasts.heard", "podcasts.listen", "podcasts.find", "books.read", "self.check", "room.go", "room.look", "room.move", "room.rest", "tv.play", "tv.stop", "tv.find", "sleep.now", "workshop.build"}
+var toolNames = []string{"weather.now", "memory.search", "people.find", "calendar.list", "calendar.find", "calendar.add", "calendar.remove", "web.search", "web.read", "lists.add", "lists.show", "lists.done", "lists.remove", "podcasts.heard", "podcasts.listen", "podcasts.find", "books.read", "self.check", "room.go", "room.look", "room.move", "room.rest", "room.mug", "room.coffee", "tv.play", "tv.stop", "tv.find", "sleep.now", "workshop.build"}
 
 const toolHelp = `- weather.now: the weather now, today and tomorrow for a place, compared with her own log of recent days. Args: place (leave empty for the home location).
 - memory.search: look up what she remembers. Args: query.
@@ -63,6 +63,8 @@ const toolHelp = `- weather.now: the weather now, today and tomorrow for a place
 - sleep.now: go to bed and sleep now, when they ask her to go to sleep or say goodnight and tell her to sleep. After this reply she walks to bed, sleeps, and stays asleep until they talk to her again. No args.
 - workshop.build: build something for them (a web page, a small game, a tool) in a sealed universe, on her computer, in the background. It takes a while: she says she has started and will show it in this chat when it is done. Use it when they ask her to build, make or code something. Args: brief (what to build, in their words, with what they said about how it should look and work).
 - room.move: move a piece of furniture in her room to another place. It is her room: she may rearrange it when she wants or when asked. Args: name (computer, tv, bookshelf, radio, mirror or bed), place (back-left, back-middle, under-window, back-right, left-wall, by-door, front-middle, front-right or right-side).
+- room.mug: carry her mug (amber, "World's Best Daughter", a present from the user) somewhere else in her room, or pick it up and hold it. Only she moves it. Args: place (desk, nightstand, windowsill, bookshelf, tv, radio or hand).
+- room.coffee: make herself a coffee in her mug and hold it, when they ask her to have one or join them for a coffee, or when she fancies one. No args.
 - lists.add: put things on one of their lists. Args: list ("shopping", "to-do", or any name they use), items (each thing as its own short entry, in their words).
 - lists.show: read a list. Args: list (leave empty for all lists).
 - lists.done: tick things off a list once they are bought or done. Args: list (may be empty), items.
@@ -219,6 +221,12 @@ func (b *Brain) runTool(ctx context.Context, c StepCall) (any, error) {
 
 	case "room.move":
 		return b.moveThing(c.Name, c.Place)
+
+	case "room.mug":
+		return b.moveMug(c.Place)
+
+	case "room.coffee":
+		return b.makeCoffee(), nil
 
 	case "room.rest":
 		b.setRoomChoice(restingKey, "bed", 20*time.Minute)

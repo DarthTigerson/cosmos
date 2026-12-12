@@ -60,6 +60,9 @@ export interface Built {
   chair: THREE.Group
   armchair: THREE.Group
   shelf: Shelf
+  // Where her mug can stand (mug.ts): a point on top of each surface, the
+  // mug's base on it, riding with its furniture.
+  surfaces: Record<string, THREE.Object3D>
 }
 
 export function buildRoom(scene: THREE.Scene): Built {
@@ -101,6 +104,13 @@ export function buildRoom(scene: THREE.Scene): Built {
   }
 
   const groups: Record<string, THREE.Group> = {}
+  const surfaces: Record<string, THREE.Object3D> = {}
+  const surface = (id: string, x: number, y: number, z: number, parent: THREE.Object3D) => {
+    const a = new THREE.Object3D()
+    a.position.set(x, y, z)
+    parent.add(a)
+    surfaces[id] = a
+  }
   const box = (w: number, h: number, d: number, m: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = scene, cast = true) => {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m)
     mesh.position.set(x, y, z)
@@ -275,6 +285,7 @@ export function buildRoom(scene: THREE.Scene): Built {
     box(0.035, h, 0.05, mat.trim, 0, cy, -0.02, g)
     box(w, 0.035, 0.05, mat.trim, 0, cy + 0.12, -0.02, g)
     box(w + 0.3, 0.04, 0.24, mat.trim, 0, win.y0 - 0.06, 0.1, g) // sill
+    surface('windowsill', 0.24, win.y0 - 0.04, 0.13, g)
     // Curtains, gathered at each side. Each hangs from a pivot at the rod,
     // so the wind can swing it.
     for (const s of [-1, 1]) {
@@ -326,10 +337,7 @@ export function buildRoom(scene: THREE.Scene): Built {
     box(0.22, 0.015, 0.14, mat.metal, 0, 0.765, -0.17, d)
     box(0.42, 0.018, 0.13, M(0x2b2f3b), 0, 0.77, 0.08, d) // keyboard
     box(0.07, 0.02, 0.1, M(0x2b2f3b), 0.3, 0.77, 0.09, d) // mouse
-    const mug = cyl(0.04, 0.035, 0.09, M(0xd8cfc0), -0.45, 0.805, 0.04, d)
-    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.025, 0.007, 8, 14), mug.material)
-    handle.position.set(-0.405, 0.81, 0.04)
-    d.add(handle)
+    surface('desk', -0.45, 0.76, 0.04, d) // her mug's place, by the keyboard
     // Notebooks and a little desk lamp.
     box(0.2, 0.02, 0.26, M(0x9c3d35), -0.42, 0.77, -0.15, d).rotation.y = 0.2
     box(0.19, 0.02, 0.25, M(0x2f5f7a), -0.41, 0.79, -0.14, d).rotation.y = 0.1
@@ -380,6 +388,7 @@ export function buildRoom(scene: THREE.Scene): Built {
     box(0.2, 0.02, 0.14, mat.metal, 0, 0.46, -0.1, g)
     box(0.06, 0.06, 0.06, mat.black, -0.5, 0.48, 0.05, g) // speaker
     box(0.06, 0.06, 0.06, mat.black, 0.5, 0.48, 0.05, g)
+    surface('tv', 0.34, 0.46, 0.08, g)
     // Her armchair, facing the TV from about 1.7 m: a child of the TV, so it
     // goes where the TV goes. Its own origin is the middle of the seat on the
     // floor (where her hips sit), its front toward +z, turned to face the TV.
@@ -404,6 +413,7 @@ export function buildRoom(scene: THREE.Scene): Built {
     const g = inner(movable('bookshelf'), 0.025)
     const hgt = 1.9, d = 0.34, len = 1.4
     box(len, 0.03, d, mat.oak, 0, hgt, d / 2, g)
+    surface('bookshelf', 0.45, hgt + 0.015, d / 2 + 0.02, g)
     for (const x of [-len / 2, len / 2]) box(0.03, hgt, d, mat.oak, x, hgt / 2, d / 2, g)
     box(len, hgt, 0.02, mat.oak, 0, hgt / 2, 0.01, g)
     for (let s = 0; s < 5; s++) box(len - 0.04, 0.025, d - 0.02, mat.oak, 0, 0.06 + s * 0.38, d / 2 + 0.01, g)
@@ -417,6 +427,7 @@ export function buildRoom(scene: THREE.Scene): Built {
   {
     const g = inner(movable('radio'), 0.55)
     cyl(0.24, 0.24, 0.03, mat.oak, 0, 0.55, 0, g, 32)
+    surface('radio', -0.05, 0.565, 0.15, g)
     for (let i = 0; i < 3; i++) {
       const a = (i / 3) * Math.PI * 2
       const leg = cyl(0.015, 0.012, 0.55, mat.walnut, Math.cos(a) * 0.17, 0.275, Math.sin(a) * 0.17, g)
@@ -485,6 +496,8 @@ export function buildRoom(scene: THREE.Scene): Built {
     const n = nightstand
     rounded(0.42, 0.5, 0.38, 0.03, mat.oak, 0, 0.02, 0, n)
     box(0.36, 0.01, 0.01, mat.brass, 0, 0.36, 0.195, n)
+    // The mug stands on the bed's side of the lamp (arrange keeps it there).
+    surface('nightstand', -0.1, 0.54, 0.13, n)
     cyl(0.05, 0.07, 0.24, M(0xd8cfc0), 0, 0.66, 0, n)
     const shadeMat = M(0xf2e2c4, { emissive: 0xffb86a, emissiveIntensity: 0.6, roughness: 1, side: THREE.DoubleSide })
     shades.push(shadeMat)
@@ -586,11 +599,15 @@ export function buildRoom(scene: THREE.Scene): Built {
     textures, reflector, bulbs,
     // Only the bed has anything that changes with where it stands.
     arrange: (id, place) => {
-      if (id === 'bed') nightstand.position.x = sideOf(place) * 1.05
+      if (id === 'bed') {
+        nightstand.position.x = sideOf(place) * 1.05
+        surfaces.nightstand.position.x = -sideOf(place) * 0.1
+      }
     },
     screenMats: new Set<THREE.Material>([mat.screen, mat.glow, feedMat, mat.sky, flash]),
     chair: chairGroup!,
     armchair: armchair!,
     shelf,
+    surfaces,
   }
 }

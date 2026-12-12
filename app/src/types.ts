@@ -759,4 +759,7 @@ export interface RoomView {
   objects: RoomObject[]
   // What plays on her TV; missing when nothing does.
   tv?: TVNow
+  // Her mug: on a surface (desk, nightstand, windowsill, bookshelf, tv,
+  // radio) or 'hand', and when she last made a coffee in it.
+  mug?: { spot: string; filled_at?: string }
 }

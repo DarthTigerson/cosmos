@@ -35,6 +35,8 @@ const stepShapes = `{"anyOf":[
  {"type":"object","properties":{"tool":{"const":"room.look"},"name":{"type":"string","enum":["computer","tv","bookshelf","radio","window","mirror","bed","door"]}},"required":["tool","name"]},
  {"type":"object","properties":{"tool":{"const":"workshop.build"},"brief":{"type":"string","maxLength":600}},"required":["tool","brief"]},
  {"type":"object","properties":{"tool":{"const":"room.rest"}},"required":["tool"]},
+ {"type":"object","properties":{"tool":{"const":"room.mug"},"place":{"type":"string","enum":["desk","nightstand","windowsill","bookshelf","tv","radio","hand"]}},"required":["tool","place"]},
+ {"type":"object","properties":{"tool":{"const":"room.coffee"}},"required":["tool"]},
  {"type":"object","properties":{"tool":{"const":"tv.play"},"query":{"type":"string","maxLength":120}},"required":["tool","query"]},
  {"type":"object","properties":{"tool":{"const":"tv.find"},"query":{"type":"string","maxLength":120}},"required":["tool","query"]},
  {"type":"object","properties":{"tool":{"const":"tv.stop"}},"required":["tool"]},

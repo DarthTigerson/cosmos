@@ -13,6 +13,7 @@ import { Body } from './body'
 import { Monitor, type MonitorData } from './monitor'
 import { SmartCamera, type ShotName, type Subject } from './camera'
 import { BookProp } from './book'
+import { MUG_NEAR, MugProp } from './mug'
 import { ClipBank, type ClipName, SPECS } from './clips'
 import { Navigator, type Pt, type Rect } from './paths'
 import type { RoomActivity, ShelfBook, TVNow } from '../types'
@@ -103,6 +104,13 @@ export class RoomStage {
   private body: Body | null = null
   private behaviour: Behaviour | null = null
   private book: BookProp | null = null
+  // Her mug (mug.ts): where the core says it is, where it is now (it is
+  // 'hand' while she carries it), and where it is drawn.
+  private mug: MugProp
+  private mugWant = 'desk'
+  private mugAt = 'desk'
+  private mugDrawn = ''
+  private mugKnown = false
   private inputs: Inputs = { activity: 'idle', attending: false, typing: false, replying: false, speaking: false, looking: null, at: 'computer' }
   private footprints = new Map<string, Rect>()
   private readingId: number | null = null
@@ -193,6 +201,7 @@ export class RoomStage {
     this.scene.environmentIntensity = 0.25
 
     this.built = buildRoom(this.scene)
+    this.mug = new MugProp(this.scene, this.built.surfaces, () => this.body?.yaw ?? this.yaw, this.reduced)
     for (const item of items) this.addLabel(item)
     this.scene.add(this.gaze)
 
@@ -439,6 +448,39 @@ export class RoomStage {
     const s = spotOf(id, this.side(id))
     g.updateWorldMatrix(true, false)
     return into.set(...s.look).applyMatrix4(g.matrixWorld)
+  }
+
+  // ---------- her mug ----------
+
+  // Where the core says her mug is, and when she filled it. The first time
+  // it simply is there; after that she carries it over herself
+  // (Behaviour.errand), unless she is in bed and it just goes.
+  setMug(m: { spot: string; filled_at?: string } | null) {
+    if (!m) return
+    this.mug.setFilled(m.filled_at)
+    const first = !this.mugKnown
+    this.mugKnown = true
+    if (m.spot === this.mugWant && !first) return
+    this.mugWant = m.spot
+    const from = this.mugAt
+    if (from === m.spot) return
+    const done = () => { this.mugAt = m.spot }
+    const near = (spot: string) => (spot === 'hand' ? null : MUG_NEAR[spot] ?? null)
+    if (first || this.reduced || !this.behaviour?.errand(near(from), near(m.spot), () => { this.mugAt = 'hand' }, done)) done()
+  }
+
+  // In her hand while she sits at her desk it stands on the desk, and while
+  // she lies down (or before her model is in) on the nightstand.
+  private drawMug() {
+    let spot = this.mugAt
+    if (spot === 'hand') {
+      const p = this.body?.posture
+      if (!this.body || p === 'lie' || p === 'bedsit' && this.inputs.activity !== 'watching') spot = 'nightstand'
+      else if (p === 'chair') spot = 'desk'
+    }
+    if (spot === this.mugDrawn) return
+    this.mugDrawn = spot
+    this.mug.put(spot)
   }
 
   // ---------- her ----------
@@ -743,6 +785,8 @@ export class RoomStage {
       this.behaviour.set(this.inputs)
       this.book = new BookProp(vrm)
       this.behaviour.onBook = (on) => this.book?.show(on)
+      this.mug.setHand(vrm.humanoid?.getRawBoneNode('leftHand') ?? null)
+      this.mugDrawn = ''
       this.scene.add(vrm.scene)
       this.scene.remove(this.stand)
       if (vrm.lookAt) vrm.lookAt.target = this.gaze
@@ -1348,6 +1392,8 @@ export class RoomStage {
     if (this.vrm?.expressionManager) this.fl.express(this.vrm.expressionManager, dt)
     this.vrm?.update(dt)
     this.book?.update(dt)
+    this.drawMug()
+    this.mug.update(dt)
     this.updateCamera(dt)
     this.renderer.render(this.scene, this.camera)
     this.labels.render(this.scene, this.camera)
@@ -1465,6 +1511,7 @@ export class RoomStage {
     this.dropFeed()
     this.dropTv()
     this.book?.dispose()
+    this.mug.dispose()
     this.body?.dispose()
     if (this.vrm) VRMUtils.deepDispose(this.vrm.scene)
     if (this.falling) this.falling.dispose()
