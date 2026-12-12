@@ -228,6 +228,8 @@ func (b *Brain) routeSystem(cfg config.Config) string {
 		`"put the radio under the window" -> {"intent":"self","mode":"once","steps":[{"tool":"room.move","name":"radio","place":"under-window"}]}`,
 		`"put your mug on the windowsill" -> {"intent":"self","mode":"once","steps":[{"tool":"room.mug","place":"windowsill"}]}`,
 		`"grab a coffee with me" -> {"intent":"self","mode":"once","steps":[{"tool":"room.coffee"}]}`,
+		`"show me a picture of the Curiosity rover" -> {"intent":"web","mode":"once","steps":[{"tool":"web.picture","query":"Curiosity rover"}]}`,
+		`"what does Sam look like again?" -> {"intent":"self","mode":"once","steps":[{"tool":"people.picture","name":"Sam"}]}`,
 		`"How are you feeling today?" -> {"intent":"chat","mode":"once","steps":[]}`,
 		`"Cancel my dentist appointment" -> {"intent":"calendar","mode":"steps","steps":[{"tool":"calendar.list","from":"` + today + `","to":"` + week + `"}]}`,
 	}, "\n")
@@ -968,6 +970,15 @@ func (b *Brain) compose(ctx context.Context, t *trace, cfg config.Config, mood M
 	if strings.Contains(factsJSON, "room.look") {
 		eyes = b.eyesStill()
 	}
+	// The page she just read, to see as well as read, and the pictures she
+	// is sending, so she says only what is in them.
+	page := ""
+	if strings.Contains(factsJSON, "on_screen") {
+		page = b.screenStill()
+	}
+	b.sending.mu.Lock()
+	sending := append([]string{}, b.sending.seen...)
+	b.sending.mu.Unlock()
 	if said := saidOf(ctx); cfg.Sees() {
 		// The camera's still, her own eyes' still and the pasted pictures
 		// ride together on the newest message.
@@ -978,6 +989,10 @@ func (b *Brain) compose(ctx context.Context, t *trace, cfg config.Config, mood M
 		if eyes != "" {
 			pics = append(pics, eyes)
 		}
+		if page != "" {
+			pics = append(pics, page)
+		}
+		pics = append(pics, sending...)
 		pics = append(pics, said.Pictures...)
 		if len(pics) > 0 {
 			msgs[len(msgs)-1].Images = pics
@@ -1696,6 +1711,8 @@ func (b *Brain) HandleMessage(ctx context.Context, text string) (Reply, error) {
 	b.markAnswered()
 
 	t := &trace{b: b, steps: append([]store.Step{}, saidOf(ctx).Heard...)}
+	// Pictures left from a turn that was cut short do not ride on this one.
+	b.takeSent()
 
 	// The conversation she is shown has only what was said. A step that
 	// failed a moment ago is not in it, so "try again" would mean nothing
@@ -1865,7 +1882,12 @@ func (b *Brain) HandleMessage(ctx context.Context, text string) (Reply, error) {
 	}
 	run, _ = b.S.AddRun(run)
 	sure, basis := sureness(cfg, facts, verified)
-	meta, _ := json.Marshal(map[string]any{"run_id": run.ID, "verified": verified, "sure": sure, "basis": basis})
+	about := map[string]any{"run_id": run.ID, "verified": verified, "sure": sure, "basis": basis}
+	// The pictures she sends go under her words, each with where it is from.
+	if ids, _, from := b.takeSent(); len(ids) > 0 {
+		about["image_ids"], about["image_from"] = ids, from
+	}
+	meta, _ := json.Marshal(about)
 	replyEv, err := b.S.AddEvent(store.Event{At: b.Now(), Kind: "nova_msg", Actor: cfg.CompanionName, Text: draft, Importance: 2, Meta: meta, SessionID: sess.ID})
 	if err != nil {
 		return Reply{}, err

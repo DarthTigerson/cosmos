@@ -28,6 +28,9 @@ type Brain struct {
 	Bus     *Bus
 	Weather WeatherSource
 	Web     WebSource
+	// Browser is her own sealed browser for reading pages; nil reads
+	// them plainly.
+	Browser PageBrowser
 	// PodDir is where podcast artwork and transcripts are kept. Empty
 	// switches podcasts off.
 	// E finds memories by meaning. Nil means word matching only.
@@ -101,6 +104,10 @@ type Brain struct {
 	// SightDir is where the pictures she keeps are written.
 	SightDir string
 	view     inView
+	// What her browser last showed, and the pictures going with the
+	// reply being made (browser.go, pictures.go).
+	screen  onScreen
+	sending sendBox
 }
 
 // lockForMessage takes the model for a message, ahead of background work.

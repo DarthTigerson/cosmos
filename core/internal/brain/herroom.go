@@ -56,6 +56,9 @@ type RoomView struct {
 	TV *TVNow `json:"tv,omitempty"`
 	// Mug is where her mug is and when she last filled it (mug.go).
 	Mug Mug `json:"mug"`
+	// Screen is the page her browser last showed, for her monitor; nil
+	// when none is up (browser.go).
+	Screen *ScreenPage `json:"screen,omitempty"`
 }
 
 // ShelfBook is one book on her shelf.
@@ -419,6 +422,7 @@ func (b *Brain) HerRoom() RoomView {
 		v.Objects = append(v.Objects, RoomObject{ID: t.ID, Name: t.Name, Ability: t.Ability, Status: status[t.ID], Place: l[t.ID], Movable: t.Home != ""})
 	}
 	v.Mug = b.mug()
+	v.Screen = b.Screen()
 	return v
 }
 

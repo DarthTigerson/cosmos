@@ -149,6 +149,11 @@ func main() {
 	senses := voice.DefaultSenses(speaker.Dir)
 	defer senses.Stop()
 	b.Senses, b.SightDir = senses, filepath.Join(*data, "sight")
+	// Her own sealed browser, the app's Electron, started when she first reads a page.
+	if br := brain.FindBrowser(); br != nil {
+		b.Browser = br
+		defer br.Stop()
+	}
 	apiServer := &api.Server{B: b, Token: token, Launch: launch, ModelDirs: modelDirs, Voice: speaker, Hearing: hearing, Senses: senses, Addr: ln.Addr().String(), DataDir: *data}
 	srv := &http.Server{Handler: apiServer.Handler()}
 	// The Bridge's extra listener, when the user has chosen an address.

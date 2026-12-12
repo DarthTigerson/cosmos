@@ -1,6 +1,7 @@
 package brain
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -2722,5 +2723,157 @@ func TestNumbersSaidAnotherWayAreStillTheFacts(t *testing.T) {
 	}
 	if bad := unsupportedNumbers("He has 5 million followers.", facts); len(bad) == 0 {
 		t.Error("a number in none of the facts was let through")
+	}
+}
+
+func TestReachOutOpensItsOwnSessionUnlessOneMatches(t *testing.T) {
+	r := newRig(t)
+	r.fake.Handlers["writer"] = func(llm.Request) (string, error) { return "I looked it up last night.", nil }
+	cfg := r.b.Cfg.Get()
+	sessionOf := func() int64 {
+		evs, _ := r.b.S.RecentEvents(1, "initiative")
+		if len(evs) != 1 {
+			t.Fatalf("want an initiative, got %+v", evs)
+		}
+		return evs[0].SessionID
+	}
+	deliver := func(topic string) {
+		i, _ := r.b.S.AddIntention(store.Intention{Kind: "found", Text: topic, Reason: "curious", TriggerAt: r.now, ExpiresAt: r.now.Add(time.Hour), CreatedAt: r.now})
+		if err := r.b.deliver(context.Background(), cfg, i); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// In the middle of a talk about something else: a session of its own,
+	// and his talk stays the current one.
+	if _, err := r.say("what should I cook tonight?"); err != nil {
+		t.Fatal(err)
+	}
+	talk, _ := r.b.CurrentSession()
+	r.now = r.now.Add(5 * time.Minute)
+	deliver("Mark Rober")
+	if got := sessionOf(); got == talk.ID {
+		t.Fatal("a reach-out about something else joined the session he is talking in")
+	}
+	if cur, _ := r.b.CurrentSession(); cur.ID != talk.ID {
+		t.Fatalf("the current session moved to the reach-out's (%d) while he was talking (%d)", cur.ID, talk.ID)
+	}
+
+	// A talk where the topic came up takes it.
+	r.now = r.now.Add(time.Minute)
+	if _, err := r.say("have you seen any of Mark Rober's videos?"); err != nil {
+		t.Fatal(err)
+	}
+	rober, _ := r.b.CurrentSession()
+	first := sessionOf()
+	r.now = r.now.Add(3 * time.Hour)
+	if _, err := r.say("anyway, what is the weather like?"); err != nil {
+		t.Fatal(err)
+	}
+	weather, _ := r.b.CurrentSession()
+	if weather.ID == rober.ID {
+		t.Fatal("the rig should have started a new session after the long silence")
+	}
+	r.now = r.now.Add(time.Minute)
+	deliver("Mark Rober")
+	if got := sessionOf(); got != rober.ID && got != first {
+		t.Fatalf("the second reach-out about Mark Rober went to session %d, not the talk about him (%d) or the first note (%d)", got, rober.ID, first)
+	}
+}
+
+// fakeBrowser stands in for her browser: every page is the same rendered
+// HTML, with one picture.
+type fakeBrowser struct {
+	html  string
+	read  []string
+	shots int
+}
+
+func (f *fakeBrowser) Read(_ context.Context, address string) (BrowsedPage, error) {
+	f.read = append(f.read, address)
+	return BrowsedPage{URL: address, Title: "Rendered", HTML: f.html, Shot: []byte("jpeg"),
+		Pictures: []WebPicture{{URL: "https://example.com/rover.jpg", Alt: "The rover on Mars"}}}, nil
+}
+
+func (f *fakeBrowser) Picture(_ context.Context, address string) ([]byte, error) {
+	f.shots++
+	return bytes.Repeat([]byte{0xff}, 20_000), nil
+}
+
+func TestWebReadUsesHerBrowserForScriptPages(t *testing.T) {
+	r := newRig(t)
+	cfg := r.b.Cfg.Get()
+	cfg.WebSearch = true
+	r.b.Cfg.Set(cfg)
+	r.b.Web = &fakeWeb{page: "Plain reader text."}
+	br := &fakeBrowser{html: `<html><head><title>Rover</title></head><body><article><p>` + strings.Repeat("The rover drove across the crater floor today. ", 20) + `</p></article></body></html>`}
+	r.b.Browser = br
+	out, err := r.b.runTool(context.Background(), StepCall{Tool: "web.read", URL: "https://example.com/rover"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := out.(map[string]any)
+	if !strings.Contains(m["text"].(string), "crater floor") || m["on_screen"] == nil {
+		t.Fatalf("the page should be read from what her browser rendered and be on her monitor: %+v", m)
+	}
+	if s := r.b.Screen(); s == nil || s.Site != "example.com" {
+		t.Fatalf("the page should be on her monitor, got %+v", s)
+	}
+}
+
+func TestWebPictureGoesUnderHerReply(t *testing.T) {
+	r := newRig(t)
+	cfg := r.b.Cfg.Get()
+	cfg.WebSearch = true
+	r.b.Cfg.Set(cfg)
+	r.b.SightDir = t.TempDir()
+	r.b.Web = &fakeWeb{results: []WebResult{{Title: "Curiosity rover", URL: "https://example.com/curiosity", Snippet: "A car-sized rover."}}}
+	br := &fakeBrowser{html: `<html><body><article><p>` + strings.Repeat("Curiosity is a car-sized rover. ", 20) + `</p></article></body></html>`}
+	r.b.Browser = br
+	r.fake.Handlers["route"] = func(llm.Request) (string, error) {
+		return `{"intent":"web","mode":"once","steps":[{"tool":"web.picture","query":"Curiosity rover"}]}`, nil
+	}
+	r.fake.Handlers["writer"] = func(llm.Request) (string, error) { return "Here it is, from example.com.", nil }
+	if _, err := r.say("show me a picture of the Curiosity rover"); err != nil {
+		t.Fatal(err)
+	}
+	evs, _ := r.b.S.RecentEvents(1, "nova_msg")
+	var meta struct {
+		ImageIDs  []int64  `json:"image_ids"`
+		ImageFrom []string `json:"image_from"`
+	}
+	if len(evs) != 1 || json.Unmarshal(evs[0].Meta, &meta) != nil || len(meta.ImageIDs) != 1 || meta.ImageFrom[0] != "example.com" {
+		t.Fatalf("her reply should carry the picture and where it is from, got %+v", evs)
+	}
+
+	// Someone they know is never looked for online.
+	r.b.S.SavePerson(store.Person{Name: "Bethany", Relationship: "wife"}, r.now)
+	web := &fakeWeb{}
+	r.b.Web = web
+	out, err := r.b.runTool(context.Background(), StepCall{Tool: "web.picture", Query: "Bethany at the beach"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(web.asked) != 0 || out.(map[string]any)["not_searched"] == nil {
+		t.Fatalf("a picture of someone they know went online: %v %+v", web.asked, out)
+	}
+}
+
+func TestPeoplePictureSendsHerOwnPicture(t *testing.T) {
+	r := newRig(t)
+	r.b.SightDir = t.TempDir()
+	p, _ := r.b.S.SavePerson(store.Person{Name: "Bethany", Relationship: "wife"}, r.now)
+	img, err := r.b.keepPicture("face", []byte("jpeg"), r.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.b.S.AddFace(store.Face{At: r.now, ImageID: img.ID, PersonID: p.ID, Status: "confirmed", Score: 0.9})
+	out, err := r.b.runTool(context.Background(), StepCall{Tool: "people.picture", Name: "Bethany"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, _, from := r.b.takeSent()
+	if len(ids) != 1 || ids[0] != img.ID || from[0] != "your memory" {
+		t.Fatalf("her own picture of Bethany should go with the reply: %+v %v", out, ids)
 	}
 }

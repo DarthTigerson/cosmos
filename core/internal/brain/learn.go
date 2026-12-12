@@ -70,19 +70,9 @@ func (b *Brain) wantToLookUp(cfg config.Config, topic, why string) {
 	if len(tokens(topic)) == 0 {
 		return
 	}
-	padded := " " + norm(topic) + " "
-	names := []string{cfg.UserName}
-	if people, err := b.S.People(); err == nil {
-		for _, p := range people {
-			names = append(names, p.Name)
-			names = append(names, p.Aliases...)
-		}
-	}
-	for _, n := range names {
-		if n = norm(n); n != "" && strings.Contains(padded, " "+n+" ") {
-			b.Log.Printf("learn: not looking up %q: it names someone", topic)
-			return
-		}
+	if b.namesSomeone(cfg, topic) != "" {
+		b.Log.Printf("learn: not looking up %q: it names someone", topic)
+		return
 	}
 	var list []toLearn
 	b.S.GetJSON(learnKey, &list)
@@ -133,15 +123,21 @@ func (b *Brain) learnAsleep(ctx context.Context) {
 		// is skipped for the next one.
 		var pages strings.Builder
 		read := 0
+		var picture int64
 		for _, r := range found {
 			if read == learnPages || ctx.Err() != nil {
 				break
 			}
-			page, err := b.Web.Read(ctx, r.URL)
+			page, seen, err := b.readPage(ctx, r.URL)
 			if err != nil || page.IsFeed || len(tokens(page.Text)) < 40 {
 				continue
 			}
 			read++
+			// The first good picture a page she read leads with goes with
+			// what she tells him in the morning.
+			if picture == 0 && seen != nil {
+				picture = b.keepWebPicture(ctx, seen)
+			}
 			pages.WriteString("\n--- " + siteOf(page.URL) + ": " + page.Title + " ---\n" + clip(page.Text, learnPageText) + "\n")
 		}
 		res, err := b.L.Complete(ctx, llm.Request{
@@ -166,7 +162,7 @@ func (b *Brain) learnAsleep(ctx context.Context) {
 		}
 		b.Log.Printf("learn: looked up %q, read %d pages, kept %d facts", topic, read, len(kept))
 		if len(kept) > 0 {
-			b.foundOut(topic, why, kept)
+			b.foundOut(topic, why, kept, picture)
 		}
 	}
 	b.S.SetJSON(learnKey, list)
@@ -174,7 +170,7 @@ func (b *Brain) learnAsleep(ctx context.Context) {
 
 // foundOut saves what she read up on to tell the user about once she is
 // up: from the morning, or now if the night is already over.
-func (b *Brain) foundOut(topic, why string, facts []string) {
+func (b *Brain) foundOut(topic, why string, facts []string, picture int64) {
 	cfg := b.Cfg.Get()
 	now := b.Now()
 	morning := dayStart(now).Add(time.Duration(cfg.QuietTo) * time.Hour)
@@ -185,7 +181,7 @@ func (b *Brain) foundOut(topic, why string, facts []string) {
 		morning = now
 	}
 	b.S.AddIntention(store.Intention{Kind: "found", Text: topic, Reason: why, Facts: strings.Join(facts, "\n"),
-		TriggerAt: morning, ExpiresAt: morning.Add(36 * time.Hour), Importance: 2, CreatedAt: now})
+		TriggerAt: morning, ExpiresAt: morning.Add(36 * time.Hour), Importance: 2, CreatedAt: now, ImageID: picture})
 }
 
 // learnedNotes are the things she looked up on her own that fit this

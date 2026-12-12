@@ -103,6 +103,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/runs/{id}", s.auth(s.run))
 	mux.HandleFunc("GET /api/mind", s.auth(s.mind))
 	mux.HandleFunc("GET /api/room", s.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, s.B.HerRoom()) }))
+	// The page on her monitor, as her browser pictured it (kept in memory only).
+	mux.HandleFunc("GET /api/room/screen", s.auth(func(w http.ResponseWriter, r *http.Request) {
+		shot := s.B.ScreenShot()
+		if len(shot) == 0 {
+			fail(w, 404, "nothing is on her monitor")
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Write(shot)
+	}))
 	mux.HandleFunc("POST /api/room/eyes", s.auth(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			ID    int64  `json:"id"`

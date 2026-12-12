@@ -250,6 +250,92 @@ func reachOutTitle(i store.Intention) string {
 	return "From her"
 }
 
+// reachOutSession is where something she raises goes. Each thing gets a
+// conversation of its own, never dropped into the one the user is in the
+// middle of, unless an open session is already about the same thing: the
+// talk where the topic came up, or an earlier note of the same kind today
+// ("Weather", "Morning note"). It becomes the current session only when
+// the user is not talking, so their next words stay where they were.
+func (b *Brain) reachOutSession(now time.Time, i store.Intention) store.Session {
+	talking := false
+	if cur, ok := b.CurrentSession(); ok {
+		if last, _ := b.S.SessionEvents(cur.ID, 1, "user_msg"); len(last) > 0 {
+			talking = now.Sub(last[0].At) <= sessionWarm
+		}
+	}
+	sess, ok := b.matchingSession(now, i)
+	if !ok {
+		sess, _ = b.S.AddSession(store.Session{StartedAt: now, EndedAt: now, StartedBy: "nova", Title: reachOutTitle(i)})
+	}
+	if !talking {
+		b.setCurrent(sess.ID, false)
+	}
+	b.Bus.Publish("sessions", nil)
+	return sess
+}
+
+// How far back an open session may be to take a reach-out about the same
+// thing, and how much of it is read to tell.
+const (
+	matchWithin = 3 * 24 * time.Hour
+	matchRead   = 60
+)
+
+// matchingSession finds the newest open session already about what a
+// reach-out raises: one she opened for the same thing (the same title, on
+// the same day for the daily kinds), or one where its topic (what she
+// read up on, the show, the book) was named in the talk.
+func (b *Brain) matchingSession(now time.Time, i store.Intention) (store.Session, bool) {
+	open, _ := b.S.OpenSessions()
+	title := reachOutTitle(i)
+	topic := norm(reachOutTopic(i))
+	for _, s := range open {
+		if now.Sub(s.EndedAt) > matchWithin {
+			continue
+		}
+		if s.StartedBy == "nova" && s.Title == title && title != "From her" {
+			daily := i.Kind == "brief" || i.Kind == "weather" || i.Kind == "reflection" || i.Kind == "followup"
+			if !daily || sameDay(s.StartedAt, now) {
+				return s, true
+			}
+		}
+		if topic == "" {
+			continue
+		}
+		said := norm(s.Title)
+		evs, _ := b.S.SessionEvents(s.ID, matchRead, "user_msg", "nova_msg", "initiative")
+		for _, e := range evs {
+			said += " " + norm(e.Text)
+		}
+		if strings.Contains(" "+said+" ", " "+topic+" ") {
+			return s, true
+		}
+	}
+	return store.Session{}, false
+}
+
+// reachOutTopic is the named thing a reach-out is about, to find the talk
+// it came from; "" for the kinds that are not about one.
+func reachOutTopic(i store.Intention) string {
+	switch i.Kind {
+	case "found":
+		return i.Text
+	case "podcast":
+		show, _, _ := strings.Cut(strings.TrimPrefix(i.Reason, "heard on "), ":")
+		return show
+	case "book":
+		title, _, _ := strings.Cut(strings.TrimPrefix(i.Reason, "read "), " by ")
+		return title
+	}
+	return ""
+}
+
+func sameDay(a, b time.Time) bool {
+	ay, am, ad := a.Date()
+	by, bm, bd := b.Date()
+	return ay == by && am == bm && ad == bd
+}
+
 // instructionFor tells the writer what she is reaching out about.
 func (b *Brain) instructionFor(cfg config.Config, i store.Intention) (string, string) {
 	facts := i.Facts
@@ -325,27 +411,16 @@ func (b *Brain) deliver(ctx context.Context, cfg config.Config, i store.Intentio
 	}
 	now := b.Now()
 	about := map[string]any{"intention_id": i.ID, "kind": i.Kind, "reason": i.Reason}
-	// A picture goes with it: the face she is asking about.
-	if i.ImageID != 0 {
+	// A picture goes with it: the face she is asking about, or one from a
+	// page she read up on.
+	if i.ImageID != 0 && i.Kind == "face" {
 		about["image_id"] = i.ImageID
 		about["subject"] = i.Subject
+	} else if i.ImageID != 0 {
+		about["image_ids"] = []int64{i.ImageID}
 	}
 	meta, _ := json.Marshal(about)
-	// It joins the session in progress if there is a warm one, otherwise
-	// it opens a session of her own.
-	sess, ok := b.CurrentSession()
-	// Each thing she raises gets a conversation of its own. It joins the
-	// current one only when the user is in the middle of it: they wrote
-	// there a moment ago. Two reach-outs never share a session.
-	talking := false
-	if ok {
-		if last, _ := b.S.SessionEvents(sess.ID, 1, "user_msg"); len(last) > 0 {
-			talking = now.Sub(last[0].At) <= sessionWarm
-		}
-	}
-	if !talking {
-		sess = b.startSession(now, "nova", reachOutTitle(i))
-	}
+	sess := b.reachOutSession(now, i)
 	ev, err := b.S.AddEvent(store.Event{At: now, Kind: "initiative", Actor: cfg.CompanionName, Text: text, Importance: 2, Meta: meta, SessionID: sess.ID})
 	if err != nil {
 		return err

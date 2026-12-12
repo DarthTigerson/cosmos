@@ -46,6 +46,13 @@ export interface MonitorSearch {
   results: { title: string; site: string; snippet: string }[]
 }
 
+// A page she read, as her browser pictured it.
+export interface MonitorPage {
+  title: string
+  site: string
+  picture: ImageBitmap
+}
+
 export interface MonitorData {
   name: string
   // The session's heading, as the chat shows it: the date and start in small
@@ -60,6 +67,7 @@ export interface MonitorData {
   running: boolean
   build?: MonitorBuild | null
   search?: MonitorSearch | null
+  page?: MonitorPage | null
 }
 
 const W = 1024
@@ -209,6 +217,7 @@ export class Monitor {
       data.steps.map((s) => `${s.name}${s.running ? '+' : s.ok ? '.' : '!'}`).join(','),
       data.build ? `${data.build.id}:${data.build.n}:${data.build.pictureId}:${data.build.ended}:${data.build.line}` : '',
       s ? `${s.query}:${s.done ? 1 : 0}:${s.ok ? 1 : 0}:${s.results.length}` : '',
+      data.page ? `${data.page.site}:${data.page.title}:${data.page.picture.width}x${data.page.picture.height}` : '',
     ].join('|')
     // Only the pictures of the last few messages can be on screen.
     for (const m of data.messages.slice(-6)) for (const id of m.images ?? []) this.picture(id)
@@ -284,7 +293,9 @@ export class Monitor {
     g.fillRect(0, 0, W, H)
     const b = this.data.build
     const s = this.data.search
+    const p = this.data.page
     if (b) this.drawBuild(b)
+    else if (p) this.drawPage(p)
     else if (s) this.drawSearch(s)
     else if (this.tools) this.drawTools()
     else this.drawChat()
@@ -411,6 +422,36 @@ export class Monitor {
     g.fillStyle = C.text
     lines.forEach((l, k) => g.fillText(l, PAD, top + 38 + LH * k + LH / 2))
     return top
+  }
+
+  // A page she read: its site over its title, then the page as her browser
+  // pictured it, from the top, filling the width.
+  private drawPage(p: MonitorPage) {
+    const g = this.g
+    const { name, writing, running } = this.data
+    this.head(`reading · ${p.site}`, p.title || p.site, C.sys)
+    const footer = writing ? `${name} is writing` : running ? `${name} is reading` : ''
+    const top = TOP - 12
+    const bottom = footer ? H - 64 : H - 20
+    const w = W - PAD * 2
+    const s = w / p.picture.width
+    const h = Math.min(bottom - top, p.picture.height * s)
+    g.save()
+    g.beginPath()
+    g.roundRect(PAD, top, w, h, 10)
+    g.clip()
+    g.drawImage(p.picture, 0, 0, p.picture.width, h / s, PAD, top, w, h)
+    g.restore()
+    g.strokeStyle = C.line
+    g.lineWidth = 2
+    g.beginPath()
+    g.roundRect(PAD, top, w, h, 10)
+    g.stroke()
+    if (footer) {
+      g.font = F.who
+      g.fillStyle = writing ? C.nova : C.sys
+      g.fillText(footer, PAD, H - 34)
+    }
   }
 
   // A web search, as a search page in the same look: the query in its field,

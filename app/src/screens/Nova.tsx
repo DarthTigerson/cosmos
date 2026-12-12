@@ -5,6 +5,7 @@ import { HerRoom } from '../room/HerRoom'
 import type { MonitorData } from '../room/monitor'
 import { useBuild } from '../room/useBuild'
 import { useSearch } from '../room/useSearch'
+import { useBrowse } from '../room/useBrowse'
 import { asksToLook, glance } from '../avatar/glance'
 import { FaceAsk, FacePicture } from '../faces'
 import { clock, longDate, when } from '../format'
@@ -458,18 +459,20 @@ export function Nova({ state, chatHidden = false }: { state: State | null; chatH
   // while a reply runs, a web search she makes, and a build while she makes one.
   const build = useBuild()
   const search = useSearch()
+  const page = useBrowse()
   const screen: MonitorData = {
     name,
     eyebrow: `${longDate(new Date())}${data?.session && messages.length > 0 ? ` · started ${clock(data.session.started_at)}` : ''}`,
     title: data?.session?.title || name,
     messages: messages
       .filter((m) => m.kind === 'user_msg' || m.kind === 'nova_msg')
-      .map((m) => ({ mine: m.kind === 'user_msg', text: m.text, at: clock(m.at), images: m.kind === 'user_msg' ? m.meta?.image_ids : undefined })),
+      .map((m) => ({ mine: m.kind === 'user_msg', text: m.text, at: clock(m.at), images: m.meta?.image_ids })),
     writing,
     steps: steps.map((s) => ({ name: s.name, running: s.running, ok: s.ok, ms: s.ms })),
     running: sending,
     build,
     search,
+    page,
   }
 
   const mind = data?.intentions ?? []
@@ -578,6 +581,7 @@ export function Nova({ state, chatHidden = false }: { state: State | null; chatH
                 <p>
                   <Linked text={m.text} />
                 </p>
+                {m.meta?.image_ids && m.meta.image_ids.length > 0 && <HerPictures ids={m.meta.image_ids} from={m.meta.image_from} />}
                 {m.meta?.image_id && m.meta.subject ? (
                   <FaceAsk subject={m.meta.subject} image={m.meta.image_id} user={state?.user ?? 'you'} />
                 ) : (
@@ -647,6 +651,7 @@ export function Nova({ state, chatHidden = false }: { state: State | null; chatH
                     <Linked text={line} />
                   </p>
                 ))}
+                {m.meta?.image_ids && m.meta.image_ids.length > 0 && <HerPictures ids={m.meta.image_ids} from={m.meta.image_from} />}
               </article>
             ),
           )}
@@ -836,6 +841,21 @@ export function Nova({ state, chatHidden = false }: { state: State | null; chatH
         )}
       </aside>
       )}
+    </div>
+  )
+}
+
+// Pictures she sent with her words: one she found online or one of her own
+// of someone they know, each with where it is from. A tap enlarges it.
+function HerPictures({ ids, from }: { ids: number[]; from?: string[] }) {
+  return (
+    <div className="her-pics">
+      {ids.map((id, i) => (
+        <figure key={id}>
+          <FacePicture id={id} size={220} alt={from?.[i] ? `A picture from ${from[i]}` : 'A picture she sent'} />
+          {from?.[i] && <figcaption>{from[i] === 'your memory' ? 'From her memory' : `From ${from[i]}`}</figcaption>}
+        </figure>
+      ))}
     </div>
   )
 }

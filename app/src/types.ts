@@ -31,8 +31,10 @@ export interface EventMeta {
   about?: string
   // A picture that goes with it, and what answering it settles.
   image_id?: number
-  // Pictures the user sent with a message.
+  // Pictures the user sent with a message, or she sent with hers, and
+  // where each of hers is from (a site, or "your memory").
   image_ids?: number[]
+  image_from?: string[]
   subject?: string
   // A call from the phone: voice or video, and how long it lasted.
   call?: 'voice' | 'video'
@@ -432,7 +434,7 @@ export interface ModelsView {
 }
 
 export interface Signal {
-  kind: 'step' | 'message' | 'mood' | 'state' | 'proposals' | 'sleep' | 'sessions' | 'lists' | 'podcasts' | 'books' | 'practice' | 'writing' | 'room' | 'room_look' | 'page_shot' | 'tv' | 'build' | 'memories' | 'people' | 'interrupted' | 'phones' | 'search' | 'phone_call'
+  kind: 'step' | 'message' | 'mood' | 'state' | 'proposals' | 'sleep' | 'sessions' | 'lists' | 'podcasts' | 'books' | 'practice' | 'writing' | 'room' | 'room_look' | 'page_shot' | 'tv' | 'build' | 'memories' | 'people' | 'interrupted' | 'phones' | 'search' | 'browse' | 'phone_call'
   data: unknown
 }
 

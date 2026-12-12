@@ -226,6 +226,9 @@ function bubble(m) {
   }
   const photoOnly = m.text === '(picture)' && (ids.length > 0 || (m.shots || []).length > 0)
   if (m.text && !photoOnly) box.append(el('div', 'bubble', m.text))
+  // Where her pictures are from: a site, or her own memory.
+  const from = (!mine && m.meta && m.meta.image_from) || []
+  if (from.length) box.append(el('div', 'time', from.map((f) => (f === 'your memory' ? 'From her memory' : 'From ' + f)).join(' · ')))
   box.append(el('div', 'time', m.pending ? 'Sending…' : clock(m.at)))
   return box
 }

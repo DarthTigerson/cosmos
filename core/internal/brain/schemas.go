@@ -26,6 +26,8 @@ const stepShapes = `{"anyOf":[
  {"type":"object","properties":{"tool":{"const":"calendar.remove"},"id":{"type":"integer"}},"required":["tool","id"]},
  {"type":"object","properties":{"tool":{"const":"web.search"},"query":{"type":"string","maxLength":120}},"required":["tool","query"]},
  {"type":"object","properties":{"tool":{"const":"web.read"},"url":{"type":"string","maxLength":300}},"required":["tool","url"]},
+ {"type":"object","properties":{"tool":{"const":"web.picture"},"query":{"type":"string","maxLength":120}},"required":["tool","query"]},
+ {"type":"object","properties":{"tool":{"const":"people.picture"},"name":{"type":"string","maxLength":60}},"required":["tool","name"]},
  {"type":"object","properties":{"tool":{"const":"podcasts.heard"},"query":{"type":"string","maxLength":120}},"required":["tool","query"]},
  {"type":"object","properties":{"tool":{"const":"podcasts.listen"},"query":{"type":"string","maxLength":120}},"required":["tool","query"]},
  {"type":"object","properties":{"tool":{"const":"podcasts.find"},"query":{"type":"string","maxLength":120}},"required":["tool","query"]},
