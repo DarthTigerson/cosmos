@@ -1,0 +1,652 @@
+package brain
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"cosmos/core/internal/store"
+)
+
+// Her room, the place she lives (room.go is the other kind: the talk
+// around her). Each thing in it is something she can really do: the
+// bookshelf is her books, the radio her podcasts, the window the
+// weather. The room gives her abilities a shape she and the user can
+// both point at, and is where she will one day make things and see
+// herself.
+
+// RoomObject is one thing in her room and how it is right now.
+type RoomObject struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Ability string `json:"ability"`
+	Status  string `json:"status"`
+	// Place is where it stands (see places); "" for what is built into the
+	// walls. Movable is whether she can move it.
+	Place   string `json:"place"`
+	Movable bool   `json:"movable"`
+}
+
+// RoomView is her room as the app shows it.
+type RoomView struct {
+	Clarke struct {
+		At    string `json:"at"`
+		Doing string `json:"doing"`
+		// Looking is the thing she has turned to look at, or "".
+		Looking string `json:"looking"`
+		// Activity is what her body is doing: asleep, reading, talking or
+		// idle. The app picks her motions from it.
+		Activity string `json:"activity"`
+		// Building is true while she builds something for them at her computer.
+		Building bool `json:"building"`
+	} `json:"clarke"`
+	Objects []RoomObject `json:"objects"`
+	// Shelf is every book she has, in the order they came, for her
+	// bookshelf to show: read ones with their covers, the one she is
+	// reading, and those waiting.
+	Shelf []ShelfBook `json:"shelf"`
+	// Outside is what her window shows: the latest weather reading where
+	// the user lives, and the local hour for the light. Nil when she has
+	// not looked outside for a while.
+	Outside *Outside `json:"outside,omitempty"`
+	// TV is what plays on her TV; nil when nothing does.
+	TV *TVNow `json:"tv,omitempty"`
+	// Mug is where her mug is and when she last filled it (mug.go).
+	Mug Mug `json:"mug"`
+	// Screen is the page her browser last showed, for her monitor; nil
+	// when none is up (browser.go).
+	Screen *ScreenPage `json:"screen,omitempty"`
+}
+
+// ShelfBook is one book on her shelf.
+type ShelfBook struct {
+	ID       int64  `json:"id"`
+	Title    string `json:"title"`
+	Author   string `json:"author"`
+	Status   string `json:"status"`
+	HasCover bool   `json:"has_cover"`
+	Part     int    `json:"part"`
+	Parts    int    `json:"parts"`
+	Reading  bool   `json:"reading"`
+}
+
+// shelfSlots is how many books her bookshelf holds: the rest is room to
+// grow.
+const shelfSlots = 60
+
+// Outside is the weather as her window draws it.
+type Outside struct {
+	Sky     string    `json:"sky"` // clear, cloudy, overcast, fog, drizzle, rain, snow, storm
+	Code    int       `json:"code"`
+	TempC   float64   `json:"temp_c"`
+	WindKph float64   `json:"wind_kph"`
+	RainMm  float64   `json:"rain_mm"`
+	At      time.Time `json:"at"`
+	Hour    float64   `json:"hour"` // local time, 13.5 is half past one
+}
+
+// skyOf sorts a WMO code into the few skies her window can draw.
+func skyOf(code int) string {
+	switch {
+	case code <= 1:
+		return "clear"
+	case code == 2:
+		return "cloudy"
+	case code == 3:
+		return "overcast"
+	case code == 45 || code == 48:
+		return "fog"
+	case code >= 51 && code <= 57:
+		return "drizzle"
+	case code >= 71 && code <= 77, code == 85, code == 86:
+		return "snow"
+	case code >= 95:
+		return "storm"
+	default:
+		return "rain"
+	}
+}
+
+// The places things can stand, in the order she reads them, and how she
+// says each. The app knows where each one is on the floor.
+var places = []struct {
+	ID, Words string
+	Big       bool
+}{
+	{"back-left", "against the back wall, on the left", true},
+	{"back-middle", "against the back wall, in the middle", true},
+	{"under-window", "under the window", false},
+	{"back-right", "in the back right corner", true},
+	{"left-wall", "against the left wall", true},
+	{"by-door", "by the door", false},
+	{"front-middle", "at the front, in the middle", true},
+	{"front-right", "at the front, on the right", true},
+	{"right-side", "on the right side", false},
+}
+
+// The things in her room. The window and the door are part of the walls.
+var roomThings = []struct {
+	ID, Name, Ability, Home string
+	Big                     bool
+}{
+	{"computer", "Computer", "Workshop + tools", "back-middle", true},
+	{"tv", "TV", "Shows + videos", "back-left", false},
+	{"bookshelf", "Bookshelf", "Books", "left-wall", true},
+	{"radio", "Radio", "Podcasts", "by-door", false},
+	{"window", "Window", "Weather", "", false},
+	{"mirror", "Mirror", "Her look", "back-right", false},
+	{"bed", "Bed", "Sleep + journal", "front-right", true},
+	{"door", "Door", "Conversation", "", false},
+}
+
+var roomIDs = func() []string {
+	var ids []string
+	for _, t := range roomThings {
+		ids = append(ids, t.ID)
+	}
+	return ids
+}()
+
+func placeWords(id string) string {
+	for _, p := range places {
+		if p.ID == id {
+			return p.Words
+		}
+	}
+	return ""
+}
+
+const (
+	turnedInKey = "room_turned_in"
+	restingKey  = "room_resting"
+	layoutKey   = "room_layout"
+	herAtKey    = "room_her_at"
+	lookingKey  = "room_looking"
+)
+
+// layout is where each movable thing stands now: her own arrangement over
+// the starting one.
+func (b *Brain) layout() map[string]string {
+	l := map[string]string{}
+	for _, t := range roomThings {
+		if t.Home != "" {
+			l[t.ID] = t.Home
+		}
+	}
+	var mine map[string]string
+	if json.Unmarshal([]byte(b.S.Get(layoutKey)), &mine) == nil {
+		for id, p := range mine {
+			if _, ok := l[id]; ok && placeWords(p) != "" {
+				l[id] = p
+			}
+		}
+	}
+	return l
+}
+
+// moveThing puts a thing in a place. Whatever stood there swaps with it, so
+// nothing ends up on top of something else; big things only go where
+// they fit.
+func (b *Brain) moveThing(id, place string) (map[string]any, error) {
+	var thing *struct {
+		ID, Name, Ability, Home string
+		Big                     bool
+	}
+	for i := range roomThings {
+		if roomThings[i].ID == id {
+			thing = &roomThings[i]
+		}
+	}
+	if thing == nil || thing.Home == "" {
+		return nil, fmt.Errorf("%q cannot be moved: it is part of the walls or not in your room", id)
+	}
+	big := map[string]bool{}
+	for _, p := range places {
+		big[p.ID] = p.Big
+	}
+	if placeWords(place) == "" {
+		return nil, fmt.Errorf("there is no place called %q in your room", place)
+	}
+	if thing.Big && !big[place] {
+		return nil, fmt.Errorf("the %s is too big for %s", strings.ToLower(thing.Name), placeWords(place))
+	}
+	l := b.layout()
+	from := l[id]
+	res := map[string]any{"moved": thing.Name, "to": placeWords(place)}
+	for other, p := range l {
+		if p == place && other != id {
+			for _, t := range roomThings {
+				if t.ID == other && t.Big && !big[from] {
+					return nil, fmt.Errorf("the %s stands there, and it is too big to go %s instead", strings.ToLower(t.Name), placeWords(from))
+				}
+			}
+			l[other] = from
+			res["swapped_with"] = other
+			res["which_went"] = placeWords(from)
+		}
+	}
+	l[id] = place
+	raw, _ := json.Marshal(l)
+	b.S.Set(layoutKey, string(raw))
+	b.Bus.Publish("room", nil)
+	return res, nil
+}
+
+// A choice of hers that lasts a while: where she went, what she looks at.
+type roomChoice struct {
+	Object string    `json:"object"`
+	Until  time.Time `json:"until"`
+}
+
+func (b *Brain) roomChoice(key string) string {
+	var c roomChoice
+	if json.Unmarshal([]byte(b.S.Get(key)), &c) != nil || b.Now().After(c.Until) {
+		return ""
+	}
+	return c.Object
+}
+
+func (b *Brain) setRoomChoice(key, object string, d time.Duration) {
+	raw, _ := json.Marshal(roomChoice{Object: object, Until: b.Now().Add(d)})
+	b.S.Set(key, string(raw))
+	b.Bus.Publish("room", nil)
+}
+
+func knownThing(id string) bool {
+	for _, t := range roomIDs {
+		if t == id {
+			return true
+		}
+	}
+	return false
+}
+
+// Her eyes. When she looks at something, the app (if her room is on the
+// screen) renders one still from her avatar's eyes and sends it back. The
+// still rides with her reply, as a picture she took herself; it is never
+// stored.
+type roomEyes struct {
+	mu      sync.Mutex
+	next    int64
+	waiting map[int64]chan string
+	last    struct {
+		image string
+		at    time.Time
+	}
+}
+
+// Seen is the app handing back the still for a look.
+func (b *Brain) Seen(id int64, image string) bool {
+	b.eyes.mu.Lock()
+	defer b.eyes.mu.Unlock()
+	ch, ok := b.eyes.waiting[id]
+	if ok && strings.HasPrefix(image, "data:image/") {
+		ch <- image
+		delete(b.eyes.waiting, id)
+	}
+	return ok
+}
+
+// lookAt turns her to a thing and waits briefly for the still from her
+// eyes. With no room on the screen there is no still.
+func (b *Brain) lookAt(ctx context.Context, id string) map[string]any {
+	b.setRoomChoice(lookingKey, id, 3*time.Minute)
+	b.eyes.mu.Lock()
+	if b.eyes.waiting == nil {
+		b.eyes.waiting = map[int64]chan string{}
+	}
+	b.eyes.next++
+	n, ch := b.eyes.next, make(chan string, 1)
+	b.eyes.waiting[n] = ch
+	b.eyes.mu.Unlock()
+	b.Bus.Publish("room_look", map[string]any{"id": n, "object": id})
+
+	res := map[string]any{"looked_at": id}
+	select {
+	case img := <-ch:
+		b.eyes.mu.Lock()
+		b.eyes.last.image, b.eyes.last.at = img, b.Now()
+		b.eyes.mu.Unlock()
+		res["seen"] = "A still from your own eyes is with this message. Describe only what is in it."
+	case <-time.After(8 * time.Second):
+		res["seen"] = "Nothing: your room is not open on the screen, so your eyes have no picture. Say you turned to look, not what it looks like."
+	case <-ctx.Done():
+	}
+	b.eyes.mu.Lock()
+	delete(b.eyes.waiting, n)
+	b.eyes.mu.Unlock()
+	return res
+}
+
+// eyesStill hands the newest still from her eyes to the reply being
+// written, once.
+func (b *Brain) eyesStill() string {
+	b.eyes.mu.Lock()
+	defer b.eyes.mu.Unlock()
+	img := b.eyes.last.image
+	if img == "" || b.Now().Sub(b.eyes.last.at) > 2*time.Minute {
+		return ""
+	}
+	b.eyes.last.image = ""
+	return img
+}
+
+// HerRoom is where she is, what she is doing, and how each thing in her room
+// is right now.
+func (b *Brain) HerRoom() RoomView {
+	cfg := b.Cfg.Get()
+	now := b.Now()
+	var v RoomView
+
+	asleep := b.S.Get("state") == "asleep"
+	b.bookMu.Lock()
+	reading := b.bookOn
+	b.bookMu.Unlock()
+	lastTalk := time.Time{}
+	if last, _ := b.S.RecentEvents(1, "user_msg"); len(last) > 0 {
+		lastTalk = last[0].At
+	}
+	went := b.roomChoice(herAtKey)
+	resting := b.roomChoice(restingKey) != ""
+	tv := b.currentTV()
+	v.TV = tv
+	switch {
+	// Asked to go to sleep, she stays in bed asleep after her sleep is
+	// done, until they talk to her again.
+	case !asleep && b.turnedIn():
+		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity = "bed", "Asleep", "asleep"
+	case !asleep && resting:
+		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity = "bed", "Lying in bed, awake", "resting"
+	// She reads in bed, with the book from her shelf.
+	case asleep && reading != 0:
+		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity = "bed", "Reading in bed while she sleeps", "reading"
+	case asleep:
+		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity = "bed", "Asleep", "asleep"
+	// Building something for them: she sits at her computer. The app does
+	// not know "building" yet, and stands about for an unknown activity,
+	// so it is reported as talking, which sits her at the desk.
+	case b.BuildActive() != 0:
+		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity, v.Clarke.Building = "computer", "Building something at her computer", "talking", true
+	// Something is on her TV: she sits on the edge of the bed or stands
+	// facing it, whichever the start of it falls on.
+	case tv != nil:
+		v.Clarke.At, v.Clarke.Activity = "tv", "watching"
+		if tv.StartedAt.Unix()%2 == 0 {
+			v.Clarke.At = "bed"
+		}
+		v.Clarke.Doing = "Watching " + tv.Title
+	case went != "":
+		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity = went, "By her "+strings.ToLower(thingName(went)), "idle"
+	case reading != 0:
+		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity = "bed", "Reading in bed", "reading"
+	case !lastTalk.IsZero() && now.Sub(lastTalk) < 15*time.Minute:
+		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity = "computer", "Talking with "+cfg.UserName, "talking"
+	default:
+		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity = "computer", "At her desk", "idle"
+	}
+	if !asleep {
+		v.Clarke.Looking = b.roomChoice(lookingKey)
+		if v.Clarke.Activity == "watching" && v.Clarke.At != "tv" {
+			v.Clarke.Looking = "tv"
+		}
+	}
+
+	computer := "Web search " + onOff(cfg.WebSearch) + "."
+	if n := len(cfg.MCPServers); n > 0 {
+		computer += fmt.Sprintf(" %d connected tool servers.", n)
+	}
+	if r, ok := b.lastReading(now); ok {
+		v.Outside = &Outside{Sky: skyOf(r.Code), Code: r.Code, TempC: r.TempC, WindKph: r.WindKph, RainMm: r.RainMm, At: r.At,
+			Hour: float64(now.Hour()) + float64(now.Minute())/60}
+	}
+	status := map[string]string{
+		"computer":  computer,
+		"tv":        tvStatus(cfg.UserName, tv),
+		"bookshelf": b.shelfStatus(reading),
+		"radio":     b.radioStatus(now),
+		"window":    b.windowStatus(now),
+		"mirror":    "Not built yet. Soon she can see herself here.",
+		"bed":       b.bedStatus(asleep),
+		"door":      doorStatus(cfg.UserName, lastTalk, now),
+	}
+	books, _ := b.S.Books()
+	for _, bk := range books {
+		v.Shelf = append(v.Shelf, ShelfBook{ID: bk.ID, Title: bk.Title, Author: bk.Author, Status: bk.Status, HasCover: bk.HasCover,
+			Part: bk.Part, Parts: bk.Parts, Reading: bk.ID == reading})
+	}
+	l := b.layout()
+	for _, t := range roomThings {
+		v.Objects = append(v.Objects, RoomObject{ID: t.ID, Name: t.Name, Ability: t.Ability, Status: status[t.ID], Place: l[t.ID], Movable: t.Home != ""})
+	}
+	v.Mug = b.mug()
+	v.Screen = b.Screen()
+	return v
+}
+
+// goToSleep is her going to bed when asked: once this reply is out, she
+// sleeps her real sleep, and stays in bed until they speak to her again.
+func (b *Brain) goToSleep() {
+	b.S.Set(turnedInKey, b.Now().Format(time.RFC3339))
+	b.S.Set(restingKey, "")
+	b.Bus.Publish("room", nil)
+	go func() {
+		// Sleep waits for this turn and its filing to finish first.
+		report, err := b.Sleep(context.Background())
+		if err != nil {
+			b.Bus.Publish("sleep", map[string]any{"error": err.Error()})
+			return
+		}
+		b.Bus.Publish("sleep", report)
+		b.Bus.Publish("room", nil)
+	}()
+}
+
+// turnedIn reports whether she went to bed when asked and nobody has
+// spoken to her since.
+func (b *Brain) turnedIn() bool {
+	at, err := time.Parse(time.RFC3339, b.S.Get(turnedInKey))
+	if err != nil {
+		return false
+	}
+	last, _ := b.S.RecentEvents(1, "user_msg")
+	// The message that asked her to sleep came just before.
+	return len(last) == 0 || !last[0].At.After(at.Add(time.Second))
+}
+
+func thingName(id string) string {
+	for _, t := range roomThings {
+		if t.ID == id {
+			return t.Name
+		}
+	}
+	return id
+}
+
+func onOff(on bool) string {
+	if on {
+		return "on"
+	}
+	return "off"
+}
+
+func (b *Brain) shelfStatus(reading int64) string {
+	books, err := b.S.Books()
+	if err != nil || len(books) == 0 {
+		return "Empty. Books you give her go here."
+	}
+	for _, bk := range books {
+		if bk.ID == reading {
+			s := "Reading " + bk.Title
+			if bk.Author != "" {
+				s += " by " + bk.Author
+			}
+			if bk.Parts > 0 {
+				s += fmt.Sprintf(", part %d of %d", bk.Part, bk.Parts)
+			}
+			return s + "."
+		}
+	}
+	return fmt.Sprintf("%d books on the shelf.", len(books))
+}
+
+func (b *Brain) radioStatus(now time.Time) string {
+	evs, _ := b.S.RecentEvents(40, "system")
+	for _, e := range evs {
+		if rest, ok := strings.CutPrefix(e.Text, "Listened to "); ok {
+			if i := strings.Index(rest, ". "); i > 0 {
+				rest = rest[:i]
+			}
+			return "Last heard " + clip(rest, 90) + ", " + ago(now.Sub(e.At)) + " ago."
+		}
+	}
+	return "Nothing heard yet."
+}
+
+func (b *Brain) lastReading(now time.Time) (store.Reading, bool) {
+	rs, err := b.S.ReadingsBetween(b.Cfg.Get().Location, now.Add(-6*time.Hour), now.Add(time.Minute))
+	if err != nil || len(rs) == 0 {
+		return store.Reading{}, false
+	}
+	return rs[len(rs)-1], true
+}
+
+func (b *Brain) windowStatus(now time.Time) string {
+	r, ok := b.lastReading(now)
+	if !ok {
+		return "No recent look outside."
+	}
+	return fmt.Sprintf("%s: %s, %.0f°, wind %.0f km/h. Looked %s ago.", b.Cfg.Get().Location, describeCode(r.Code), r.TempC, r.WindKph, ago(now.Sub(r.At)))
+}
+
+func (b *Brain) bedStatus(asleep bool) string {
+	if asleep {
+		return "Asleep. Reflecting and writing her journal."
+	}
+	return fmt.Sprintf("Sleeps at %02d:00.", b.Cfg.Get().SleepHour)
+}
+
+func doorStatus(user string, last, now time.Time) string {
+	if last.IsZero() {
+		return user + " has not come in yet."
+	}
+	return user + " last came in " + ago(now.Sub(last)) + " ago."
+}
+
+func tvStatus(user string, tv *TVNow) string {
+	if tv == nil {
+		return "Shows " + user + "'s camera when it is on."
+	}
+	return "Playing " + tvName(tv) + "."
+}
+
+// tvName is what is on, as she would say it.
+func tvName(tv *TVNow) string {
+	n := tv.Title
+	if tv.Series != "" {
+		n = tv.Series + ": " + tv.Title
+	}
+	if tv.Year > 0 {
+		n += fmt.Sprintf(" (%d)", tv.Year)
+	}
+	return n
+}
+
+// What each thing does for her, as she is told it.
+var thingUse = map[string]string{
+	"computer":  "your desk: your tools and your own projects",
+	"tv":        "shows {user}'s camera when it is on, which is how you see them, unless you put something from their Jellyfin library on it (tv.play, tv.find, tv.stop) and sit down to watch",
+	"bookshelf": "the books {user} gave you",
+	"radio":     "the podcasts you follow",
+	"window":    "the weather where {user} lives",
+	"mirror":    "where you will see yourself",
+	"bed":       "where you sleep, reflect and write your journal",
+	"door":      "{user} coming in to talk is them stepping through it",
+}
+
+// roomNote tells her what is in her room and where, where she is, and
+// that it is hers to arrange, so she knows it without being told.
+func (b *Brain) roomNote() string {
+	user := b.Cfg.Get().UserName
+	v := b.HerRoom()
+	var sb strings.Builder
+	sb.WriteString("Your room is yours. You can walk to things, look at them through your own eyes, and move the furniture with your room tools. You only see it when you look. In it:")
+	for _, o := range v.Objects {
+		sb.WriteString("\n- " + o.Name)
+		if o.Place != "" {
+			sb.WriteString(", " + placeWords(o.Place))
+		}
+		sb.WriteString(": " + strings.ReplaceAll(thingUse[o.ID], "{user}", user))
+	}
+	sb.WriteString("\n" + b.mugNote(user))
+	read := 0
+	for _, bk := range v.Shelf {
+		if bk.Status == "done" {
+			read++
+		}
+	}
+	if free := shelfSlots - len(v.Shelf); free > 0 {
+		fmt.Fprintf(&sb, "\nYour bookshelf holds the %d books you have read, and has room for %d more. Each book %s gives you fills a gap; if you would like more to read, you may ask for one when it fits the talk.", read, free, user)
+	}
+	if v.TV != nil {
+		if v.TV.By == "thomas" {
+			sb.WriteString("\n" + user + " put " + tvName(v.TV) + " on your TV for you, and you are watching it with them.")
+		} else {
+			sb.WriteString("\nYou put " + tvName(v.TV) + " on your TV and you are watching it.")
+		}
+		sb.WriteString(" Say so if it comes up; you have seen only the title, not what happens in it.")
+	}
+	sb.WriteString("\nYou are by your " + strings.ToLower(thingName(v.Clarke.At)))
+	if v.Clarke.Looking != "" {
+		sb.WriteString(", looking at your " + strings.ToLower(thingName(v.Clarke.Looking)))
+	}
+	sb.WriteString(".")
+	return sb.String()
+}
+
+// aboutBooks reports whether a message is about books or reading, or asks
+// whether she wants some.
+func aboutBooks(text string) bool {
+	padded := " " + norm(text) + " "
+	for _, w := range []string{" book ", " books ", " novel ", " novels ", " ebook ", " ebooks ", " epub ", " reading ", " bookshelf ", " shelf ", " to read ", " read anything "} {
+		if strings.Contains(padded, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// bookWish gives the writer something real to answer with when she is
+// asked whether she wants books: what she has asked about or been curious
+// about and not found out. It names topics, never titles: she is only to
+// name a book she truly knows, with its real author. Empty when the
+// message is not about books or the shelf is full.
+func (b *Brain) bookWish(text string) string {
+	if !aboutBooks(text) {
+		return ""
+	}
+	if shelfSlots-len(b.HerRoom().Shelf) <= 0 {
+		return ""
+	}
+	topics := []string{}
+	var list []toLearn
+	b.S.GetJSON(learnKey, &list)
+	for i := len(list) - 1; i >= 0 && len(topics) < 4; i-- {
+		topics = append(topics, clip(strings.TrimSpace(list[i].Topic), 80))
+	}
+	if mems, err := b.S.Memories(); err == nil {
+		for i := len(mems) - 1; i >= 0 && len(topics) < 4; i-- {
+			if mems[i].Kind == "learned" {
+				topics = append(topics, clip(strings.TrimSpace(mems[i].Content), 80))
+			}
+		}
+	}
+	if len(topics) == 0 {
+		return "If you are asked whether you want books: you have room on your shelf, so do not say you need none. You have no list of titles, so say which subjects you would like to read about, in your own words. Do not invent a book or an author."
+	}
+	return "If you are asked whether you want books: you have room on your shelf, so do not say you need none. Things you have wondered about or been asked and did not know, which a book could answer:\n- " +
+		strings.Join(topics, "\n- ") +
+		"\nSay which of these you would like to read about. Name a book only if you truly know it, with its real author; otherwise name the subject. Never invent a title or an author."
+}

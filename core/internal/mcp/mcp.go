@@ -1,6 +1,7 @@
 // Package mcp lets her use tools from Model Context Protocol servers the
 // user runs on this computer: local programs spoken to over their
-// standard input and output, one JSON message per line.
+// standard input and output, one JSON message per line, or servers that
+// answer over HTTP (the Streamable HTTP transport).
 package mcp
 
 import (
@@ -24,7 +25,11 @@ type Server struct {
 	Command string            `json:"command"`
 	Args    []string          `json:"args"`
 	Env     map[string]string `json:"env,omitempty"`
-	Enabled bool              `json:"enabled"`
+	// URL, when set, makes this a server reached over HTTP instead of a
+	// program she starts. Token is sent as a bearer token.
+	URL     string `json:"url,omitempty"`
+	Token   string `json:"token,omitempty"`
+	Enabled bool   `json:"enabled"`
 	// AllowChanges lets her use this server's tools that change things.
 	// Without it she only gets the ones that read.
 	AllowChanges bool `json:"allow_changes"`
@@ -64,35 +69,44 @@ type client struct {
 	tools []Tool
 	err   string
 	dead  bool
+	// web is set for a server reached over HTTP; cmd and in are then nil.
+	web *webLink
 }
 
 func start(ctx context.Context, cfg Server) (*client, error) {
-	if strings.TrimSpace(cfg.Command) == "" {
-		return nil, errors.New("no command set")
+	var c *client
+	version := "2024-11-05"
+	if strings.TrimSpace(cfg.URL) != "" {
+		c = &client{cfg: cfg, wait: map[int64]chan message{}, web: newWebLink(cfg)}
+		version = "2025-03-26"
+	} else {
+		if strings.TrimSpace(cfg.Command) == "" {
+			return nil, errors.New("no command or address set")
+		}
+		cmd := exec.Command(cfg.Command, cfg.Args...)
+		cmd.Env = os.Environ()
+		for k, v := range cfg.Env {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			return nil, err
+		}
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			return nil, err
+		}
+		cmd.Stderr = io.Discard
+		if err := cmd.Start(); err != nil {
+			return nil, fmt.Errorf("could not start it: %w", err)
+		}
+		c = &client{cfg: cfg, cmd: cmd, in: in, wait: map[int64]chan message{}}
+		go c.read(out)
 	}
-	cmd := exec.Command(cfg.Command, cfg.Args...)
-	cmd.Env = os.Environ()
-	for k, v := range cfg.Env {
-		cmd.Env = append(cmd.Env, k+"="+v)
-	}
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, err
-	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	cmd.Stderr = io.Discard
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("could not start it: %w", err)
-	}
-	c := &client{cfg: cfg, cmd: cmd, in: in, wait: map[int64]chan message{}}
-	go c.read(out)
 
 	var hello struct{}
 	if err := c.call(ctx, "initialize", map[string]any{
-		"protocolVersion": "2024-11-05",
+		"protocolVersion": version,
 		"capabilities":    map[string]any{},
 		"clientInfo":      map[string]any{"name": "cosmos", "version": "1"},
 	}, &hello); err != nil {
@@ -101,6 +115,16 @@ func start(ctx context.Context, cfg Server) (*client, error) {
 	}
 	c.send(message{JSONRPC: "2.0", Method: "notifications/initialized"})
 
+	if err := c.list(ctx); err != nil {
+		c.stop()
+		return nil, err
+	}
+	return c, nil
+}
+
+// list asks the server for its tools. A server still waking may offer
+// none at first, so this is asked again when a tool is not found.
+func (c *client) list(ctx context.Context) error {
 	var listed struct {
 		Tools []struct {
 			Name        string          `json:"name"`
@@ -112,17 +136,20 @@ func start(ctx context.Context, cfg Server) (*client, error) {
 		} `json:"tools"`
 	}
 	if err := c.call(ctx, "tools/list", map[string]any{}, &listed); err != nil {
-		c.stop()
-		return nil, fmt.Errorf("it would not list its tools: %w", err)
+		return fmt.Errorf("it would not list its tools: %w", err)
 	}
+	var tools []Tool
 	for _, t := range listed.Tools {
 		readOnly := looksReadOnly(t.Name)
 		if t.Annotations.ReadOnlyHint != nil {
 			readOnly = *t.Annotations.ReadOnlyHint
 		}
-		c.tools = append(c.tools, Tool{Server: cfg.Name, Name: t.Name, Description: strings.Join(strings.Fields(t.Description), " "), Schema: t.InputSchema, ReadOnly: readOnly})
+		tools = append(tools, Tool{Server: c.cfg.Name, Name: t.Name, Description: strings.Join(strings.Fields(t.Description), " "), Schema: t.InputSchema, ReadOnly: readOnly})
 	}
-	return c, nil
+	c.mu.Lock()
+	c.tools = tools
+	c.mu.Unlock()
+	return nil
 }
 
 // looksReadOnly guesses from a tool's name when the server does not say.
@@ -163,6 +190,9 @@ func (c *client) read(out io.Reader) {
 }
 
 func (c *client) send(m message) error {
+	if c.web != nil {
+		return c.web.notify(context.Background(), m)
+	}
 	raw, err := json.Marshal(m)
 	if err != nil {
 		return err
@@ -181,6 +211,25 @@ func (c *client) call(ctx context.Context, method string, params, into any) erro
 	}
 	c.next++
 	id := c.next
+	if c.web != nil {
+		c.mu.Unlock()
+		m, err := c.web.request(ctx, message{JSONRPC: "2.0", ID: &id, Method: method, Params: params})
+		if err != nil {
+			if errors.Is(err, errSessionGone) {
+				c.mu.Lock()
+				c.dead = true
+				c.mu.Unlock()
+			}
+			return err
+		}
+		if m.Error != nil {
+			return errors.New(m.Error.Message)
+		}
+		if into != nil && len(m.Result) > 0 {
+			return json.Unmarshal(m.Result, into)
+		}
+		return nil
+	}
 	ch := make(chan message, 1)
 	c.wait[id] = ch
 	c.mu.Unlock()
@@ -208,11 +257,26 @@ func (c *client) call(ctx context.Context, method string, params, into any) erro
 }
 
 func (c *client) stop() {
+	if c.web != nil {
+		c.web.close()
+		return
+	}
 	c.in.Close()
 	if c.cmd.Process != nil {
 		c.cmd.Process.Kill()
 	}
 	go c.cmd.Wait()
+}
+
+// Probe connects to a server once, lists its tools and lets go, to see
+// whether the settings work before they are saved.
+func Probe(ctx context.Context, cfg Server) ([]Tool, error) {
+	c, err := start(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	defer c.stop()
+	return c.tools, nil
 }
 
 // Manager keeps the user's servers running and knows their tools.
@@ -227,8 +291,8 @@ func NewManager() *Manager {
 }
 
 func same(a, b Server) bool {
-	x, _ := json.Marshal(Server{Command: a.Command, Args: a.Args, Env: a.Env})
-	y, _ := json.Marshal(Server{Command: b.Command, Args: b.Args, Env: b.Env})
+	x, _ := json.Marshal(Server{Command: a.Command, Args: a.Args, Env: a.Env, URL: a.URL, Token: a.Token})
+	y, _ := json.Marshal(Server{Command: b.Command, Args: b.Args, Env: b.Env, URL: b.URL, Token: b.Token})
 	return string(x) == string(y)
 }
 
@@ -306,57 +370,101 @@ func (m *Manager) Status(name string) Status {
 	return st
 }
 
-// Call runs one tool and returns what it said as text.
+// Refresh asks a running server for its tools again: one asked while it
+// was still waking may have offered none.
+func (m *Manager) Refresh(ctx context.Context, name string) error {
+	m.mu.Lock()
+	c := m.clients[name]
+	m.mu.Unlock()
+	if c == nil {
+		return fmt.Errorf("the %s server is not running", name)
+	}
+	return c.list(ctx)
+}
+
+// Image is a picture a tool returned, base64 as the server sent it.
+type Image struct {
+	Data     string `json:"data"`
+	MimeType string `json:"mime_type"`
+}
+
+// Result is everything a tool returned: its words and its pictures.
+type Result struct {
+	Text   string
+	Images []Image
+}
+
+// Call runs one tool and returns what it said as text. Any pictures it
+// returned are left out; CallResult keeps them.
 func (m *Manager) Call(ctx context.Context, id string, args json.RawMessage) (string, error) {
+	res, err := m.CallResult(ctx, id, args)
+	return res.Text, err
+}
+
+// CallResult runs one tool and returns its words and its pictures.
+func (m *Manager) CallResult(ctx context.Context, id string, args json.RawMessage) (Result, error) {
 	rest, ok := strings.CutPrefix(id, "mcp.")
 	server, tool, ok2 := strings.Cut(rest, ".")
 	if !ok || !ok2 {
-		return "", fmt.Errorf("%q is not a connected tool", id)
+		return Result{}, fmt.Errorf("%q is not a connected tool", id)
 	}
 	m.mu.Lock()
 	c := m.clients[server]
 	m.mu.Unlock()
 	if c == nil {
-		return "", fmt.Errorf("the %s server is not running", server)
+		return Result{}, fmt.Errorf("the %s server is not running", server)
 	}
-	allowed := false
-	for _, t := range c.tools {
-		if t.Name == tool && (t.ReadOnly || c.cfg.AllowChanges) {
-			allowed = true
+	allowed, known := c.allows(tool)
+	if !known {
+		// It may have been asked for its tools before it was ready.
+		if err := c.list(ctx); err == nil {
+			allowed, _ = c.allows(tool)
 		}
 	}
 	if !allowed {
-		return "", fmt.Errorf("%s is not a tool she may use", id)
+		return Result{}, fmt.Errorf("%s is not a tool she may use", id)
 	}
 	var arguments any = map[string]any{}
 	if len(args) > 0 {
 		if err := json.Unmarshal(args, &arguments); err != nil {
-			return "", fmt.Errorf("unreadable arguments: %w", err)
+			return Result{}, fmt.Errorf("unreadable arguments: %w", err)
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	// A server over HTTP may hold a call for a while on purpose (a command
+	// that reports "still running" after half a minute), so it gets longer.
+	limit := 30 * time.Second
+	if c.web != nil {
+		limit = 90 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	var res struct {
 		Content []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
+			Type     string `json:"type"`
+			Text     string `json:"text"`
+			Data     string `json:"data"`
+			MimeType string `json:"mimeType"`
 		} `json:"content"`
 		IsError bool `json:"isError"`
 	}
 	if err := c.call(ctx, "tools/call", map[string]any{"name": tool, "arguments": arguments}, &res); err != nil {
-		return "", err
+		return Result{}, err
 	}
 	parts := []string{}
+	images := []Image{}
 	for _, p := range res.Content {
-		if p.Type == "text" && strings.TrimSpace(p.Text) != "" {
+		switch {
+		case p.Type == "text" && strings.TrimSpace(p.Text) != "":
 			parts = append(parts, p.Text)
+		case p.Type == "image" && p.Data != "":
+			images = append(images, Image{Data: p.Data, MimeType: p.MimeType})
 		}
 	}
 	text := strings.Join(parts, "\n")
 	if res.IsError {
-		return "", errors.New(text)
+		return Result{}, errors.New(text)
 	}
-	return text, nil
+	return Result{Text: text, Images: images}, nil
 }
 
 // Stop shuts every server down.
@@ -421,4 +529,16 @@ func shape(in map[string]any, depth int) map[string]any {
 	}
 	out["required"] = required
 	return out
+}
+
+// allows says whether the server has the tool, and whether she may use it.
+func (c *client) allows(tool string) (allowed, known bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, t := range c.tools {
+		if t.Name == tool {
+			return t.ReadOnly || c.cfg.AllowChanges, true
+		}
+	}
+	return false, false
 }

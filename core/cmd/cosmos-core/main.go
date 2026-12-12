@@ -1,4 +1,4 @@
-// cosmos-core is Nova's mind as a single local process. The Electron app
+// cosmos-core is the companion's mind as a single local process. The Electron app
 // starts it and talks to it over HTTP; it also runs on its own.
 package main
 
@@ -77,16 +77,38 @@ func main() {
 	launch := launcher.New(cfg, logger)
 	defer launch.StopAll()
 	client := llm.NewHTTP(cfg)
-	client.Prepare = launch.Ensure
+	client.Prepare = launch.Acquire
 
 	b := brain.New(s, client, cfg)
 	b.Log = logger
+	b.Prepare = launch.Acquire
+	b.Rest = launch.Rest
+	b.Health = func(ctx context.Context) map[string]brain.ServerHealth {
+		out := map[string]brain.ServerHealth{}
+		for _, tier := range []string{"main", "worker", "sleeper", "embed"} {
+			st := launch.Status(ctx, tier)
+			out[tier] = brain.ServerHealth{State: st.State, Error: st.Error}
+		}
+		return out
+	}
 	b.E = client
 	b.PodDir = filepath.Join(*data, "podcasts")
+	b.BookDir = filepath.Join(*data, "books")
+	b.PracticeDir = filepath.Join(*data, "practice")
 	b.MCP = mcp.NewManager()
+	univ := &brain.MCPUniverse{M: b.MCP, Server: func() string { return cfg.Get().PracticeServer }}
+	// The vIDE server cannot take screenshots; the app draws the page.
+	univ.Render = func(ctx context.Context, name string, o brain.ShotOptions) (brain.Shot, error) {
+		return b.RenderPage(ctx, univ, name, o)
+	}
+	b.Univ = univ
 	// Her connections start beside everything else: a slow or broken
 	// server must not hold up waking.
-	go b.MCP.Sync(cfg.Get().MCPServers)
+	go func() {
+		b.MCP.Sync(brain.WithUniverse(cfg.Get().MCPServers, cfg.Get().PracticeServer))
+		// A build cut off by the last stop goes on where it was.
+		b.ResumeBuild(context.Background())
+	}()
 
 	// The token is kept in the data folder, readable only by this user.
 	// The app reads it from there, and so can any local tool that should
@@ -120,7 +142,26 @@ func main() {
 	home, _ := os.UserHomeDir()
 	speaker := &voice.Manager{Dir: filepath.Join(*data, "voice"), ModelDir: filepath.Join(home, "models", "kokoro")}
 	defer speaker.Stop()
-	srv := &http.Server{Handler: (&api.Server{B: b, Token: token, Launch: launch, ModelDirs: modelDirs, Voice: speaker}).Handler()}
+	hearing := &voice.Hearing{}
+	defer hearing.Stop()
+	// Faces and voices are printed by a helper in her voice's Python
+	// environment; the pictures she keeps go in the data folder.
+	senses := voice.DefaultSenses(speaker.Dir)
+	defer senses.Stop()
+	b.Senses, b.SightDir = senses, filepath.Join(*data, "sight")
+	// Her own sealed browser, the app's Electron, started when she first reads a page.
+	if br := brain.FindBrowser(); br != nil {
+		b.Browser = br
+		defer br.Stop()
+	}
+	apiServer := &api.Server{B: b, Token: token, Launch: launch, ModelDirs: modelDirs, Voice: speaker, Hearing: hearing, Senses: senses, Addr: ln.Addr().String(), DataDir: *data}
+	srv := &http.Server{Handler: apiServer.Handler()}
+	// The Bridge's extra listener, when the user has chosen an address.
+	apiServer.ApplyBridgeListener()
+	defer apiServer.StopBridgeListener()
+	// The phone's listener, when the user has chosen an address.
+	apiServer.ApplyPhoneListener()
+	defer apiServer.StopPhoneListener()
 	fmt.Printf("listening on http://%s\n", ln.Addr())
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

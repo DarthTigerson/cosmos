@@ -103,6 +103,15 @@ func TestSheListensToANewShow(t *testing.T) {
 		t.Fatalf("only the newest episode should be queued: %+v", v.Queued)
 	}
 
+	// Awake, it waits for her sleep.
+	r.b.podcastTick(context.Background())
+	r.b.Wait()
+	if parts != 0 {
+		t.Fatal("awake, she should not listen to an episode nobody asked for now")
+	}
+	if err := r.b.QueueEpisode(v.Queued[0].ID, true); err != nil {
+		t.Fatal(err)
+	}
 	r.b.podcastTick(context.Background())
 	r.b.Wait()
 
@@ -142,8 +151,22 @@ func TestSheListensToANewShow(t *testing.T) {
 	if len(all) != 1 {
 		t.Fatalf("the older episode should be waiting: %+v", all)
 	}
-	if err := r.b.QueueEpisode(all[0].ID); err != nil {
+	if err := r.b.QueueEpisode(all[0].ID, false); err != nil {
 		t.Fatal(err)
+	}
+	// Asleep, she listens to what is queued, with the sleeper.
+	tiers := map[string]bool{}
+	takeNotes := r.fake.Handlers["podcast-notes"]
+	r.fake.Handlers["podcast-notes"] = func(q llm.Request) (string, error) {
+		tiers[q.Tier] = true
+		return takeNotes(q)
+	}
+	r.b.listenAsleep(context.Background())
+	if v := r.b.Podcasts(); len(v.Done) != 2 || len(v.Queued) != 0 {
+		t.Fatalf("she should listen to the queued episode in her sleep: done=%d queued=%d", len(v.Done), len(v.Queued))
+	}
+	if len(tiers) != 1 || !tiers["sleeper"] {
+		t.Fatalf("asleep, only the sleeper takes notes: %v", tiers)
 	}
 }
 
@@ -162,5 +185,26 @@ func TestOlderEpisodeOnlyWhenAskedFor(t *testing.T) {
 	}
 	if _, err := r.b.listenToOlder("quantum gardening"); err == nil {
 		t.Error("an episode that does not exist cannot be queued")
+	}
+}
+
+func TestUnqueueSendsAnEpisodeBackToWaiting(t *testing.T) {
+	r := newRig(t)
+	feed, _ := r.b.S.AddFeed("https://example.org/feed", r.now)
+	_, eps, _ := parseFeed(strings.NewReader(testFeed))
+	r.b.PodDir = t.TempDir()
+	r.b.applyFeed(context.Background(), &feed, feed, eps, true)
+	if v := r.b.Podcasts(); v.Unheard[feed.ID] != 1 || len(v.Queued) != 1 {
+		t.Fatalf("one episode queued, the other unheard: %+v", v)
+	}
+	queued, _ := r.b.S.Episodes(0, 10, "queued")
+	if err := r.b.UnqueueEpisode(queued[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if v := r.b.Podcasts(); v.Unheard[feed.ID] != 2 || len(v.Queued) != 0 {
+		t.Fatalf("an unqueued episode waits again: %+v", v)
+	}
+	if err := r.b.UnqueueEpisode(queued[0].ID); err == nil {
+		t.Error("only a queued episode can be taken out of the queue")
 	}
 }

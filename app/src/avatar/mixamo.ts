@@ -59,6 +59,11 @@ const mixamoVRMRigMap: Record<string, string> = {
   mixamorigRightToeBase: 'rightToes',
 }
 
+// The metres per Mixamo unit (centimetres) used for each clip's hips track,
+// kept so callers can convert Mixamo heights (a seat, a mattress) to metres.
+const restHipsHeight = new WeakMap<VRM, number>()
+export const hipsScaleOf = new WeakMap<THREE.AnimationClip, number>()
+
 // Load a Mixamo FBX and retarget it onto a VRM humanoid, returning an
 // AnimationClip bound to the VRM's normalized bones. Port of the official
 // @pixiv/three-vrm loadMixamoAnimation example (handles VRM 0.x mirroring and
@@ -80,9 +85,16 @@ export async function loadMixamoAnimation(url: string, vrm: VRM): Promise<THREE.
   if (!motionHips || !vrmHipsNode) return new THREE.AnimationClip('vrmAnimation', clip.duration, tracks)
 
   const motionHipsHeight = motionHips.position.y
-  const vrmHipsY = vrmHipsNode.getWorldPosition(_vec3).y
-  const vrmRootY = vrm.scene.getWorldPosition(_vec3).y
-  const vrmHipsHeight = Math.abs(vrmHipsY - vrmRootY)
+  // Her hip height is measured once, at rest: clips loaded later, while she
+  // is already playing one (sitting, lying), would read the height of that
+  // pose and scale every track too small (she sank into the chair and bed).
+  let vrmHipsHeight = restHipsHeight.get(vrm)
+  if (vrmHipsHeight === undefined) {
+    const vrmHipsY = vrmHipsNode.getWorldPosition(_vec3).y
+    const vrmRootY = vrm.scene.getWorldPosition(_vec3).y
+    vrmHipsHeight = Math.abs(vrmHipsY - vrmRootY)
+    restHipsHeight.set(vrm, vrmHipsHeight)
+  }
   const hipsPositionScale = motionHipsHeight === 0 ? 1 : vrmHipsHeight / motionHipsHeight
 
   const isVRM0 = vrm.meta?.metaVersion === '0'
@@ -115,5 +127,7 @@ export async function loadMixamoAnimation(url: string, vrm: VRM): Promise<THREE.
     }
   })
 
-  return new THREE.AnimationClip('vrmAnimation', clip.duration, tracks)
+  const out = new THREE.AnimationClip('vrmAnimation', clip.duration, tracks)
+  hipsScaleOf.set(out, hipsPositionScale)
+  return out
 }

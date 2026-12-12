@@ -5,6 +5,8 @@ export interface Mood {
   energy: number
   confidence: number
   feeling: string
+  // When the feeling came, RFC 3339.
+  feeling_at?: string
 }
 
 export interface State {
@@ -15,6 +17,7 @@ export interface State {
   mood: Mood
   feeling: string
   pending_proposals: number
+  practice_waiting: number
 }
 
 export interface EventMeta {
@@ -26,12 +29,54 @@ export interface EventMeta {
   intensity?: number
   touches?: string
   about?: string
+  // A picture that goes with it, and what answering it settles.
+  image_id?: number
+  // Pictures the user sent with a message, or she sent with hers, and
+  // where each of hers is from (a site, or "your memory").
+  image_ids?: number[]
+  image_from?: string[]
+  subject?: string
+  // A call from the phone: voice or video, and how long it lasted.
+  call?: 'voice' | 'video'
+  seconds?: number
+}
+
+// One sighting of a face; person_id -1 is the user.
+export interface Face {
+  id: number
+  at: string
+  image_id: number
+  person_id: number
+  group_id: number
+  score: number
+  status: 'confirmed' | 'known' | 'maybe' | 'unknown'
+  seconds: number
+}
+
+// Someone seen but not known yet: every sighting and the best picture.
+export interface UnknownGroup {
+  id: number
+  faces: Face[]
+  cover: number
+  seen: number
+  seconds: number
+  last: string
+}
+
+// Which of her senses are set up.
+export interface Senses {
+  faces: boolean
+  voices: boolean
+  missing: string[]
+  knows_you: boolean
+  knows_her: boolean
+  unknown: number
 }
 
 export interface StreamEvent {
   id: number
   at: string
-  kind: 'user_msg' | 'nova_msg' | 'initiative' | 'appraisal' | 'journal' | 'sleep' | 'system' | 'tool' | 'mistake'
+  kind: 'user_msg' | 'nova_msg' | 'initiative' | 'appraisal' | 'journal' | 'sleep' | 'system' | 'tool' | 'mistake' | 'call'
   actor: string
   text: string
   importance: number
@@ -67,7 +112,7 @@ export interface KeptSession extends Session {
 
 export interface Step {
   name: string
-  tier: 'main' | 'worker' | 'tool' | 'code'
+  tier: 'main' | 'worker' | 'tool' | 'code' | 'voice'
   ok: boolean
   ms: number
   note?: string
@@ -126,8 +171,16 @@ export interface Memory {
   content: string
   importance: number
   created_at: string
+  last_used_at: string
+  archived: boolean
   source: string
-  replaced?: string
+  history?: Past[]
+}
+
+// One wording a memory used to have, and when she learned it.
+export interface Past {
+  content: string
+  since: string
 }
 
 export interface Voice {
@@ -139,7 +192,7 @@ export interface Voice {
 
 export interface Proposal {
   id: number
-  kind: 'value' | 'writing' | 'planning'
+  kind: 'value' | 'writing' | 'planning' | 'bug'
   target: string
   before: string
   after: string
@@ -177,13 +230,30 @@ export interface Person {
   closeness: number
   notes: string
   last_mentioned: string
+  // Fields the user set by hand: "name", "relationship", "aliases", "closeness".
+  locked: string[]
+  // For someone she cannot place yet: the last thing you said about them.
+  heard?: string
+}
+
+export interface Connection {
+  id: number
+  name: string
+  relationship: string
+  shared: number
 }
 
 export interface PersonDetail {
   person: Person
   memories: Memory[]
   moments: StreamEvent[]
+  mentions: number
+  weeks: number[]
+  connections: Connection[]
   user: string
+  companion: string
+  faces: Face[]
+  voice: boolean
 }
 
 export interface Feed {
@@ -225,6 +295,46 @@ export interface PodcastsView {
   done: Episode[]
   failed: Episode[]
   listened: Record<string, number>
+  // Episodes of each show she has not taken on, by show id.
+  unheard: Record<string, number>
+}
+
+export type BookChapter = { n: number; title: string; words: number; parts: number; notes: string[]; digest: string; learned: string[] }
+
+export type Book = {
+  id: number
+  title: string
+  author: string
+  kind: 'fiction' | 'nonfiction'
+  has_cover: boolean
+  added_at: string
+  started_at: string
+  finished_at: string
+  status: 'waiting' | 'queued' | 'opening' | 'reading' | 'digesting' | 'thinking' | 'done' | 'failed'
+  // "chapter 4 of 7 · part 51 of 116" while reading, "chapter 3 of 7" while digesting.
+  stage_note: string
+  error: string
+  words: number
+  parts: number
+  // Parts read so far.
+  part: number
+  summary: string
+  thoughts: string[]
+  share: string
+  chapters: BookChapter[]
+  // Read, or being read, during her sleep.
+  asleep: boolean
+}
+
+export type BooksView = {
+  enabled: boolean
+  // There is a current book but she is waiting because you are talking.
+  paused: boolean
+  books: Book[]
+  current: Book | null
+  queued: Book[]
+  done: Book[]
+  failed: Book[]
 }
 
 export interface ListItem {
@@ -264,6 +374,19 @@ export interface Endpoint {
 export interface Config {
   user_name: string
   companion_name: string
+  platform_name: string
+  hear_model: string
+  hear_language: string
+  name_sounds_like: string[] | null
+  listen_window: number
+  hear_pause: number
+  room_minutes: number
+  remember_faces: boolean
+  answer_others: boolean
+  unknown_face_days: number
+  face_sure: number
+  face_maybe: number
+  voice_sure: number
   location: string
   main: Endpoint
   worker: Endpoint
@@ -281,6 +404,11 @@ export interface Config {
   weather_watch: boolean
   web_search: boolean
   podcasts: boolean
+  practice_repos: string[]
+  practice_server: string
+  practice_investigate_steps: number
+  practice_implement_steps: number
+  practice_check_seconds: number
 }
 
 export type TierName = 'main' | 'worker' | 'sleeper' | 'embed'
@@ -289,7 +417,7 @@ export interface TierView {
   tier: TierName
   endpoint: Endpoint
   shared_with?: string
-  status: { state: 'running' | 'starting' | 'stopped' | 'failed' | 'external'; error?: string; log?: string }
+  status: { state: 'running' | 'starting' | 'stopped' | 'resting' | 'failed' | 'external'; error?: string; log?: string }
 }
 
 export interface ModelFile {
@@ -306,7 +434,7 @@ export interface ModelsView {
 }
 
 export interface Signal {
-  kind: 'step' | 'message' | 'mood' | 'state' | 'proposals' | 'sleep' | 'sessions' | 'lists' | 'podcasts' | 'writing'
+  kind: 'step' | 'message' | 'mood' | 'state' | 'proposals' | 'sleep' | 'sessions' | 'lists' | 'podcasts' | 'books' | 'practice' | 'writing' | 'room' | 'room_look' | 'page_shot' | 'tv' | 'build' | 'memories' | 'people' | 'interrupted' | 'phones' | 'search' | 'browse' | 'phone_call'
   data: unknown
 }
 
@@ -316,4 +444,324 @@ export interface StepSignal {
   state: 'running' | 'done'
   ok?: boolean
   ms?: number
+}
+
+// A web search as it happens (the "search" signal): the query while it runs,
+// then what came back.
+export interface SearchSignal {
+  query: string
+  state: 'running' | 'done'
+  ok?: boolean
+  results?: { title: string; site: string; url: string; snippet: string }[]
+}
+
+// The Mac itself, read by the Electron shell (electron/system.cjs).
+export interface MemoryUsage {
+  usedBytes: number
+  totalBytes: number
+  swapUsedBytes: number
+  compressedBytes: number
+  pressure: 'normal' | 'warn' | 'critical'
+}
+
+export interface MemoryBreakdown {
+  appBytes: number
+  coreBytes: number
+  models: { port: number; bytes: number }[]
+}
+
+export interface BatteryStatus {
+  percent: number
+  charging: boolean
+  pluggedIn: boolean
+  minutesLeft: number | null
+}
+
+// ---------- Practice ----------
+
+export type Grade = 'right' | 'wrong' | 'partly'
+export type PracticePhase = 'setup' | 'investigate' | 'plan' | 'implement' | 'check' | 'review' | 'done'
+export type RunStatus = 'running' | 'done' | 'failed' | 'cancelled'
+
+export interface PracticeStep {
+  phase: 'investigate' | 'implement'
+  n: number
+  thought: string
+  tool: string
+  args?: unknown
+  result: string
+  exit?: number
+  images?: string[]
+  decision: number // which plan decision a write or screenshot served; -1 for none
+  at: string
+}
+
+export interface PracticeReplay {
+  her_files: string[]
+  real_files: string[]
+  both: string[]
+  precision: number
+  recall: number
+}
+
+export interface PracticeRun {
+  id: number
+  source: 'task' | 'replay'
+  repo: string
+  base_commit: string
+  real_commit: string
+  task: string
+  status: RunStatus
+  phase: PracticePhase
+  error: string
+  findings: string
+  summary: string
+  drift: { decision: number; what: string; why: string }[]
+  silent_drift: string[]
+  diff: string
+  diffstat: string
+  real_diff: string
+  replay: PracticeReplay | null
+  steps: PracticeStep[]
+  step_count: number
+  weakest_part: string
+  predicted_overall: Grade | ''
+  user_overall: Grade | ''
+  user_note: string
+  created_at: string
+  finished_at: string
+  reviewed_at: string
+}
+
+export interface PracticeRunRow extends PracticeRun {
+  decisions: number
+  checks_run: number
+  checks_passed: number
+  right: number
+  partly: number
+  wrong: number
+}
+
+export interface PracticeActive extends PracticeRun {
+  investigate_steps: number
+  implement_steps: number
+  investigate_limit: number
+  implement_limit: number
+  decisions: number
+}
+
+export interface Agreement {
+  n: number
+  hits: number
+  rate: number
+}
+
+export interface PracticeCalibration {
+  reviewed: number
+  prediction: Agreement
+  prediction_last20: Agreement
+  prediction_earlier: Agreement
+  grade: Agreement
+  grade_last20: Agreement
+  overall: Agreement
+  user_right_last20: Agreement
+  trend: Agreement[]
+  by_kind: ({ kind: 'tests' | 'review' | 'screenshot' } & Agreement)[]
+  checks: Agreement
+  runs: { total: number; reviewed: number; waiting: number }
+}
+
+export interface PracticeView {
+  repos: string[]
+  server: string
+  blocked: string // why a run cannot start now; empty when it can
+  active: PracticeActive | null
+  runs: PracticeRunRow[]
+  calibration: PracticeCalibration
+}
+
+export interface PracticeCommit {
+  hash: string
+  short: string
+  subject: string
+  date: string
+  files: number
+  lines: number
+}
+
+export interface PracticeDecision {
+  run_id: number
+  index: number
+  decision: string
+  why: string
+  alternatives: string[]
+  check: string
+  check_status: '' | 'pass' | 'fail' | 'timeout' | 'review'
+  check_exit: number
+  check_output: string
+  her_grade: Grade | ''
+  her_reason: string
+  her_predicted: Grade | ''
+  user_grade: Grade | ''
+  user_comment: string
+  reviewed_at: string
+}
+
+export interface PracticeLesson {
+  id: number
+  run_id: number
+  decision: number
+  repo: string
+  text: string
+  source: 'user' | 'check'
+  created_at: string
+  used_count: number
+  retired: boolean
+  run_task?: string
+}
+
+export interface PracticeDetail {
+  run: PracticeRun
+  decisions: PracticeDecision[]
+  lessons: PracticeLesson[]
+}
+
+export interface PracticeReviewBody {
+  decisions: { index: number; grade: Grade | ''; comment: string }[]
+  overall: Grade | ''
+  note: string
+}
+
+// ---------- Connect ----------
+
+export interface ConnectView {
+  key: string
+  model: string
+  local_endpoint: string
+  addresses: { name: string; ip: string; thunderbolt: boolean }[]
+  listen: string
+  listening: string
+  listen_error: string
+  default_port: string
+  lessons: boolean
+  last_used: string
+  universe: { name: string; url: string; has_token: boolean; connected: boolean; error: string; tools: number }
+}
+
+// The phone: its listener, and the phones paired with it.
+export interface PhoneView {
+  listen: string
+  listening: string
+  error: string
+  url: string
+  profile: string
+  addresses: { name: string; ip: string; thunderbolt: boolean }[]
+  phones: { id: string; name: string; added_at: string; last_seen: string; notify: boolean }[]
+}
+
+export interface PhoneCode {
+  code: string
+  expires_at: string
+  url: string
+}
+
+export interface UniverseTest {
+  ok: boolean
+  error: string
+  tools: number
+  missing: string[]
+}
+
+// ---------- Room ----------
+
+export interface RoomObject {
+  id: string
+  name: string
+  ability: string
+  status: string
+  // Where it stands, empty for what is fixed in a wall (window, door).
+  place: string
+  movable: boolean
+}
+
+export type RoomActivity = 'asleep' | 'reading' | 'talking' | 'idle' | 'resting' | 'watching'
+
+export interface ShelfBook {
+  id: number
+  title: string
+  author: string
+  // 'done' is read; anything else is not read yet.
+  status: string
+  has_cover: boolean
+  part: number
+  parts: number
+  reading: boolean
+}
+
+// What is playing on her TV (from her Jellyfin library).
+export interface TVNow {
+  item_id: string
+  title: string
+  year?: number
+  // "Show S2E3" for an episode.
+  series?: string
+  kind: string
+  started_at: string
+  duration_sec: number
+  // Who put it on: Thomas picked it for her, or she chose it.
+  by: 'thomas' | 'clarke'
+  sound: boolean
+  // The file plays as it is (seeking is instant), else it is transcoded.
+  direct: boolean
+}
+
+// GET /api/tv and the 'tv' signal.
+export interface TVView {
+  playing: boolean
+  now: TVNow | null
+  sound: boolean
+}
+
+// GET /api/jellyfin; the sign-in key is never sent.
+export interface JellyfinView {
+  url: string
+  user: string
+  connected: boolean
+  play_on_her_own: boolean
+  sound: boolean
+}
+
+export interface TvItem {
+  id: string
+  title: string
+  year?: number
+  series?: string
+  kind: string
+  runtime_min?: number
+  // A path of the core's API, to fetch with assetUrl; missing without one.
+  poster?: string
+}
+
+export interface RoomView {
+  // looking: the object she has turned to look at, or empty.
+  // activity: what she is up to, which drives how she moves about the room.
+  clarke: { at: string; doing: string; looking: string; activity?: RoomActivity; building?: boolean }
+  // All her books in arrival order; the one she is reading is not on the shelf.
+  shelf?: ShelfBook[]
+  // What her window shows; missing when she has not looked outside lately.
+  outside?: {
+    sky: 'clear' | 'cloudy' | 'overcast' | 'fog' | 'drizzle' | 'rain' | 'snow' | 'storm'
+    code: number
+    temp_c: number
+    wind_kph: number
+    rain_mm: number
+    at: string
+    hour: number
+  }
+  objects: RoomObject[]
+  // What plays on her TV; missing when nothing does.
+  tv?: TVNow
+  // Her mug: on a surface (desk, nightstand, windowsill, bookshelf, tv,
+  // radio) or 'hand', and when she last made a coffee in it.
+  mug?: { spot: string; filled_at?: string }
 }

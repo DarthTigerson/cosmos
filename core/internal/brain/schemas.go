@@ -26,8 +26,24 @@ const stepShapes = `{"anyOf":[
  {"type":"object","properties":{"tool":{"const":"calendar.remove"},"id":{"type":"integer"}},"required":["tool","id"]},
  {"type":"object","properties":{"tool":{"const":"web.search"},"query":{"type":"string","maxLength":120}},"required":["tool","query"]},
  {"type":"object","properties":{"tool":{"const":"web.read"},"url":{"type":"string","maxLength":300}},"required":["tool","url"]},
- {"type":"object","properties":{"tool":{"const":"podcasts.search"},"query":{"type":"string","maxLength":120}},"required":["tool","query"]},
+ {"type":"object","properties":{"tool":{"const":"web.picture"},"query":{"type":"string","maxLength":120}},"required":["tool","query"]},
+ {"type":"object","properties":{"tool":{"const":"people.picture"},"name":{"type":"string","maxLength":60}},"required":["tool","name"]},
+ {"type":"object","properties":{"tool":{"const":"podcasts.heard"},"query":{"type":"string","maxLength":120}},"required":["tool","query"]},
  {"type":"object","properties":{"tool":{"const":"podcasts.listen"},"query":{"type":"string","maxLength":120}},"required":["tool","query"]},
+ {"type":"object","properties":{"tool":{"const":"podcasts.find"},"query":{"type":"string","maxLength":120}},"required":["tool","query"]},
+ {"type":"object","properties":{"tool":{"const":"books.read"},"query":{"type":"string","maxLength":120}},"required":["tool","query"]},
+ {"type":"object","properties":{"tool":{"const":"self.check"}},"required":["tool"]},
+ {"type":"object","properties":{"tool":{"const":"room.go"},"name":{"type":"string","enum":["computer","tv","bookshelf","radio","window","mirror","bed","door"]}},"required":["tool","name"]},
+ {"type":"object","properties":{"tool":{"const":"room.look"},"name":{"type":"string","enum":["computer","tv","bookshelf","radio","window","mirror","bed","door"]}},"required":["tool","name"]},
+ {"type":"object","properties":{"tool":{"const":"workshop.build"},"brief":{"type":"string","maxLength":600}},"required":["tool","brief"]},
+ {"type":"object","properties":{"tool":{"const":"room.rest"}},"required":["tool"]},
+ {"type":"object","properties":{"tool":{"const":"room.mug"},"place":{"type":"string","enum":["desk","nightstand","windowsill","bookshelf","tv","radio","hand"]}},"required":["tool","place"]},
+ {"type":"object","properties":{"tool":{"const":"room.coffee"}},"required":["tool"]},
+ {"type":"object","properties":{"tool":{"const":"tv.play"},"query":{"type":"string","maxLength":120}},"required":["tool","query"]},
+ {"type":"object","properties":{"tool":{"const":"tv.find"},"query":{"type":"string","maxLength":120}},"required":["tool","query"]},
+ {"type":"object","properties":{"tool":{"const":"tv.stop"}},"required":["tool"]},
+ {"type":"object","properties":{"tool":{"const":"sleep.now"}},"required":["tool"]},
+ {"type":"object","properties":{"tool":{"const":"room.move"},"name":{"type":"string","enum":["computer","tv","bookshelf","radio","mirror","bed"]},"place":{"type":"string","enum":["back-left","back-middle","under-window","back-right","left-wall","by-door","front-middle","front-right","right-side"]}},"required":["tool","name","place"]},
  {"type":"object","properties":{"tool":{"const":"lists.add"},"list":{"type":"string","maxLength":40},"items":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"string","maxLength":60}}},"required":["tool","list","items"]},
  {"type":"object","properties":{"tool":{"const":"lists.remove"},"list":{"type":"string","maxLength":40},"items":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"string","maxLength":60}}},"required":["tool","list","items"]},
  {"type":"object","properties":{"tool":{"const":"lists.show"},"list":{"type":"string","maxLength":40}},"required":["tool","list"]},
@@ -38,7 +54,7 @@ var planSchema = planSchemaWith(stepShapes)
 
 func planSchemaWith(shapes string) json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{
- "intent":{"type":"string","enum":["chat","weather","calendar","memory","people","web","lists","podcasts","other"]},
+ "intent":{"type":"string","enum":["chat","weather","calendar","memory","people","web","lists","podcasts","books","self","other"]},
  "mode":{"type":"string","enum":["once","steps"]},
  "steps":{"type":"array","maxItems":4,"items":` + shapes + `}},
  "required":["intent","mode","steps"]}`)
@@ -128,6 +144,17 @@ var podThinkSchema = json.RawMessage(`{"type":"object","properties":{
  "share":{"type":"string","maxLength":260}},
  "required":["summary","takeaways","thoughts","share"]}`)
 
+var bookDigestSchema = json.RawMessage(`{"type":"object","properties":{
+ "digest":{"type":"string","maxLength":600},
+ "learned":{"type":"array","maxItems":6,"items":{"type":"string","maxLength":300}}},
+ "required":["digest","learned"]}`)
+
+var bookThinkSchema = json.RawMessage(`{"type":"object","properties":{
+ "summary":{"type":"string","maxLength":600},
+ "thoughts":{"type":"array","maxItems":3,"items":{"type":"string","maxLength":300}},
+ "share":{"type":"string","maxLength":260}},
+ "required":["summary","thoughts","share"]}`)
+
 var titleSchema = json.RawMessage(`{"type":"object","properties":{
  "title":{"type":"string","maxLength":48}},
  "required":["title"]}`)
@@ -153,13 +180,17 @@ var reflectSchema = json.RawMessage(`{"type":"object","properties":{
    "question":{"type":"string","maxLength":160},
    "why":{"type":"string","maxLength":160}},
   "required":["question","why"]}},
+ "look_up":{"type":"array","maxItems":3,"items":{"type":"object","properties":{
+   "topic":{"type":"string","maxLength":80},
+   "why":{"type":"string","maxLength":160}},
+  "required":["topic","why"]}},
  "proposals":{"type":"array","maxItems":3,"items":{"type":"object","properties":{
-   "kind":{"type":"string","enum":["value","writing","planning"]},
+   "kind":{"type":"string","enum":["value","writing","unwrite","planning","bug"]},
    "target":{"type":"string"},
    "reason":{"type":"string"},
    "after":{"type":"string"}},
   "required":["kind","target","reason","after"]}}},
- "required":["journal","reflections","share","wonder","proposals"]}`)
+ "required":["journal","reflections","share","wonder","look_up","proposals"]}`)
 
 var tidySchema = json.RawMessage(`{"type":"object","properties":{
  "merge":{"type":"array","maxItems":5,"items":{"type":"object","properties":{

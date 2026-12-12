@@ -57,6 +57,8 @@ func gate(cfg config.Config, now time.Time, kind string, lastInitiative time.Tim
 func (b *Brain) Tick(ctx context.Context) {
 	// Listening goes on beside everything else and never waits here.
 	b.podcastTick(ctx)
+	b.bookTick(ctx)
+	go b.practiceTick(context.WithoutCancel(ctx))
 	go b.embedMissing(context.WithoutCancel(ctx))
 	if !b.turn.TryLock() {
 		return
@@ -73,13 +75,16 @@ func (b *Brain) Tick(ctx context.Context) {
 	b.gatherReminders(now)
 	b.queueBrief(cfg, now)
 	b.watchWeather(ctx, cfg, now)
-	if b.shouldSleep(cfg, now) {
+	// Not while the last reply is still being filed: the next beat sleeps.
+	if b.shouldSleep(cfg, now) && b.after.TryLock() {
+		defer b.after.Unlock()
 		if _, err := b.sleepLocked(ctx); err != nil {
 			b.Log.Printf("sleep: %v", err)
 		}
 		return
 	}
 	b.deliverOne(ctx, cfg, now)
+	b.tvOwnChoice(cfg, now)
 }
 
 func (b *Brain) expireIntentions(now time.Time) {
@@ -205,7 +210,9 @@ func (b *Brain) deliverOne(ctx context.Context, cfg config.Config, now time.Time
 		if i.Kind == "curiosity" {
 			continue
 		}
-		if gate(cfg, now, i.Kind, last, count) != "" {
+		// Turned in for the night when asked, she holds everything but
+		// reminders until they talk to her again.
+		if gate(cfg, now, i.Kind, last, count) != "" || (i.Kind != "reminder" && b.turnedIn()) {
 			continue
 		}
 		if err := b.deliver(ctx, cfg, i); err != nil {
@@ -224,16 +231,109 @@ func reachOutTitle(i store.Intention) string {
 	case "podcast":
 		show, _, _ := strings.Cut(strings.TrimPrefix(i.Reason, "heard on "), ":")
 		return clip("From "+show, 42)
+	case "book":
+		title, _, _ := strings.Cut(strings.TrimPrefix(i.Reason, "read "), " by ")
+		return clip("From "+title, 42)
 	case "brief":
 		return "Morning note"
 	case "weather":
 		return "Weather"
 	case "reflection":
 		return "A thought"
+	case "found":
+		return clip("Read up on "+i.Text, 42)
 	case "followup":
 		return "Checking in"
+	case "face":
+		return "Who is this?"
 	}
 	return "From her"
+}
+
+// reachOutSession is where something she raises goes. Each thing gets a
+// conversation of its own, never dropped into the one the user is in the
+// middle of, unless an open session is already about the same thing: the
+// talk where the topic came up, or an earlier note of the same kind today
+// ("Weather", "Morning note"). It becomes the current session only when
+// the user is not talking, so their next words stay where they were.
+func (b *Brain) reachOutSession(now time.Time, i store.Intention) store.Session {
+	talking := false
+	if cur, ok := b.CurrentSession(); ok {
+		if last, _ := b.S.SessionEvents(cur.ID, 1, "user_msg"); len(last) > 0 {
+			talking = now.Sub(last[0].At) <= sessionWarm
+		}
+	}
+	sess, ok := b.matchingSession(now, i)
+	if !ok {
+		sess, _ = b.S.AddSession(store.Session{StartedAt: now, EndedAt: now, StartedBy: "nova", Title: reachOutTitle(i)})
+	}
+	if !talking {
+		b.setCurrent(sess.ID, false)
+	}
+	b.Bus.Publish("sessions", nil)
+	return sess
+}
+
+// How far back an open session may be to take a reach-out about the same
+// thing, and how much of it is read to tell.
+const (
+	matchWithin = 3 * 24 * time.Hour
+	matchRead   = 60
+)
+
+// matchingSession finds the newest open session already about what a
+// reach-out raises: one she opened for the same thing (the same title, on
+// the same day for the daily kinds), or one where its topic (what she
+// read up on, the show, the book) was named in the talk.
+func (b *Brain) matchingSession(now time.Time, i store.Intention) (store.Session, bool) {
+	open, _ := b.S.OpenSessions()
+	title := reachOutTitle(i)
+	topic := norm(reachOutTopic(i))
+	for _, s := range open {
+		if now.Sub(s.EndedAt) > matchWithin {
+			continue
+		}
+		if s.StartedBy == "nova" && s.Title == title && title != "From her" {
+			daily := i.Kind == "brief" || i.Kind == "weather" || i.Kind == "reflection" || i.Kind == "followup"
+			if !daily || sameDay(s.StartedAt, now) {
+				return s, true
+			}
+		}
+		if topic == "" {
+			continue
+		}
+		said := norm(s.Title)
+		evs, _ := b.S.SessionEvents(s.ID, matchRead, "user_msg", "nova_msg", "initiative")
+		for _, e := range evs {
+			said += " " + norm(e.Text)
+		}
+		if strings.Contains(" "+said+" ", " "+topic+" ") {
+			return s, true
+		}
+	}
+	return store.Session{}, false
+}
+
+// reachOutTopic is the named thing a reach-out is about, to find the talk
+// it came from; "" for the kinds that are not about one.
+func reachOutTopic(i store.Intention) string {
+	switch i.Kind {
+	case "found":
+		return i.Text
+	case "podcast":
+		show, _, _ := strings.Cut(strings.TrimPrefix(i.Reason, "heard on "), ":")
+		return show
+	case "book":
+		title, _, _ := strings.Cut(strings.TrimPrefix(i.Reason, "read "), " by ")
+		return title
+	}
+	return ""
+}
+
+func sameDay(a, b time.Time) bool {
+	ay, am, ad := a.Date()
+	by, bm, bd := b.Date()
+	return ay == by && am == bm && ad == bd
 }
 
 // instructionFor tells the writer what she is reaching out about.
@@ -246,6 +346,16 @@ func (b *Brain) instructionFor(cfg config.Config, i store.Intention) (string, st
 		return i.Text + " Write a short weather update for " + cfg.UserName + ": what it is doing now and what is coming in the next hours. One or two sentences.", facts
 	case "podcast":
 		return "You have just finished listening to a podcast episode (" + i.Reason + "). You wanted to bring this up with " + cfg.UserName + ": \"" + i.Text + "\". Say it in your own words in one or two sentences, and say which show you heard it on. The people talking were the show's hosts. You and " + cfg.UserName + " have not talked about this episode: never say \"what we talked about\" or \"as we discussed\". If it reminds you of something " + cfg.UserName + " is doing, say it made you think of that.", facts
+	case "book":
+		return "You have just finished reading a book (" + strings.TrimPrefix(i.Reason, "read ") + ") that " + cfg.UserName + " gave you. You wanted to bring this up with them: \"" + i.Text + "\". Say it in your own words in one or two sentences, and say which book it is from. You read it on your own and have not discussed it with them: never say \"what we talked about\" or \"as we discussed\".", facts
+	case "found":
+		why := ""
+		if i.Reason != "" {
+			why = " You wanted to know because: " + i.Reason + "."
+		}
+		return "Last night, on your own, you read up on \"" + i.Text + "\"." + why + " What you found is in the facts. Tell " + cfg.UserName + " about it the way a friend shares something they just read: what struck you most, in two to four sentences, in your own words, and say where you read it. Only what the facts say.", facts
+	case "face":
+		return "You saw someone through your camera and you are not sure who they are. Your message is shown with the picture of them. Ask " + cfg.UserName + " this, in your own words and briefly, without describing the picture: \"" + i.Text + "\"", facts
 	case "reflection":
 		return "While you slept last night you had this thought: \"" + i.Text + "\". Share it with " + cfg.UserName + " in your own words, briefly.", facts
 	case "brief":
@@ -300,30 +410,25 @@ func (b *Brain) deliver(ctx context.Context, cfg config.Config, i store.Intentio
 		return fmt.Errorf("the writer returned nothing")
 	}
 	now := b.Now()
-	meta, _ := json.Marshal(map[string]any{"intention_id": i.ID, "kind": i.Kind, "reason": i.Reason})
-	// It joins the session in progress if there is a warm one, otherwise
-	// it opens a session of her own.
-	sess, ok := b.CurrentSession()
-	// Each thing she raises gets a conversation of its own. It joins the
-	// current one only when the user is in the middle of it: they wrote
-	// there a moment ago. Two reach-outs never share a session.
-	talking := false
-	if ok {
-		if last, _ := b.S.SessionEvents(sess.ID, 1, "user_msg"); len(last) > 0 {
-			talking = now.Sub(last[0].At) <= sessionWarm
-		}
+	about := map[string]any{"intention_id": i.ID, "kind": i.Kind, "reason": i.Reason}
+	// A picture goes with it: the face she is asking about, or one from a
+	// page she read up on.
+	if i.ImageID != 0 && i.Kind == "face" {
+		about["image_id"] = i.ImageID
+		about["subject"] = i.Subject
+	} else if i.ImageID != 0 {
+		about["image_ids"] = []int64{i.ImageID}
 	}
-	if !talking {
-		sess = b.startSession(now, "nova", reachOutTitle(i))
-	}
+	meta, _ := json.Marshal(about)
+	sess := b.reachOutSession(now, i)
 	ev, err := b.S.AddEvent(store.Event{At: now, Kind: "initiative", Actor: cfg.CompanionName, Text: text, Importance: 2, Meta: meta, SessionID: sess.ID})
 	if err != nil {
 		return err
 	}
-	// A follow-up stays "sent" until it is answered or it expires. The
-	// other kinds are finished once said.
+	// A follow-up, or a face she asked about, stays "sent" until it is
+	// answered or it expires. The other kinds are finished once said.
 	status := "done"
-	if i.Kind == "followup" {
+	if i.Kind == "followup" || i.Kind == "face" {
 		status = "sent"
 	}
 	b.S.SetIntentionStatus(i.ID, "sent", now)

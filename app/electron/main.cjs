@@ -1,11 +1,13 @@
 // The Electron shell. It owns the window and nothing else: Nova's mind is
 // the cosmos-core process, which this file starts and stops.
-const { app, BrowserWindow, ipcMain, dialog, shell, session, systemPreferences } = require('electron')
+const { app, BrowserWindow, Menu, clipboard, desktopCapturer, ipcMain, dialog, shell, session, systemPreferences } = require('electron')
 const { spawn } = require('node:child_process')
 const crypto = require('node:crypto')
 const fs = require('node:fs')
 const net = require('node:net')
 const path = require('node:path')
+const system = require('./system.cjs')
+const pageshot = require('./pageshot.cjs')
 
 let core = null
 let conn = null
@@ -72,7 +74,7 @@ function spawnCore(port) {
     const now = Date.now()
     restarts = restarts.filter((t) => now - t < 60000)
     if (restarts.length >= 5) {
-      dialog.showErrorBox('Nova stopped', `The core keeps exiting (code ${code}).\n\n${lastLines}`)
+      dialog.showErrorBox('The core stopped', `The core keeps exiting (code ${code}).\n\n${lastLines}`)
       app.quit()
       return
     }
@@ -108,6 +110,34 @@ async function startCore() {
   return { baseUrl, token }
 }
 
+// The menu is Electron's usual one, except for text size: ⌘⇧+ / ⌘⇧− / ⌘⇧0
+// ask the page to change it (it keeps the size and shows it in the footer).
+// The plain ⌘+ / ⌘− / ⌘0 page zoom is left out on purpose.
+function setMenu() {
+  const size = (dir) => () => BrowserWindow.getFocusedWindow()?.webContents.send('cosmos:text-size', dir)
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
+    { role: 'editMenu' },
+    {
+      label: 'View',
+      submenu: [
+        { role: 'reload' },
+        { role: 'forceReload' },
+        { role: 'toggleDevTools' },
+        { type: 'separator' },
+        { label: 'Actual Text Size', accelerator: 'CmdOrCtrl+Shift+0', click: size('reset') },
+        { label: 'Larger Text', accelerator: 'CmdOrCtrl+Shift+=', click: size('larger') },
+        { label: 'Smaller Text', accelerator: 'CmdOrCtrl+Shift+-', click: size('smaller') },
+        { type: 'separator' },
+        { label: 'Fold Side Nav', accelerator: 'CmdOrCtrl+B', click: () => BrowserWindow.getFocusedWindow()?.webContents.send('cosmos:toggle-nav') },
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+      ],
+    },
+    { role: 'windowMenu' },
+  ]))
+}
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1240,
@@ -115,21 +145,28 @@ function createWindow() {
     minWidth: 720,
     minHeight: 480,
     titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 16, y: 18 },
+    trafficLightPosition: { x: 14, y: 10 },
     backgroundColor: '#0b0e17',
     show: !process.env.COSMOS_SCREENSHOT_DIR,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true },
   })
-  // The only thing the page may ask for is the microphone, for talking
-  // to her. Everything else is refused.
+  // The only things the page may ask for are the microphone, for talking
+  // to her, and the camera, for her to see you. Everything else is refused.
   session.defaultSession.setPermissionRequestHandler((_wc, permission, done, details) => {
-    if (permission !== 'media' || (details.mediaTypes || []).includes('video')) return done(false)
-    if (process.platform === 'darwin') systemPreferences.askForMediaAccess('microphone').then(done, () => done(false))
-    else done(true)
+    if (permission !== 'media') return done(false)
+    if (process.platform !== 'darwin') return done(true)
+    const kinds = details.mediaTypes || []
+    const asks = [kinds.includes('audio') && 'microphone', kinds.includes('video') && 'camera'].filter(Boolean)
+    Promise.all(asks.map((kind) => systemPreferences.askForMediaAccess(kind))).then((ok) => done(ok.every(Boolean)), () => done(false))
   })
   win.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url)
     return { action: 'deny' }
+  })
+  // Her room's own problems (the TV, the stage) are printed where the app
+  // was started, so they can be read without opening the dev tools.
+  win.webContents.on('console-message', (e) => {
+    if (e.message && e.message.startsWith('Her room:')) console.log('page:', e.message)
   })
   if (process.env.VITE_DEV_URL) win.loadURL(process.env.VITE_DEV_URL)
   else win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'))
@@ -187,7 +224,23 @@ async function screenshots(win, dir) {
   app.quit()
 }
 
+// The first time, macOS asks whether Cosmos may reach devices on the home
+// network (her Jellyfin server, for one). A small hello on the network's
+// own discovery address brings that question up at start, before anything
+// needs the answer; nothing is listening for it and nothing comes back.
+function askForLocalNetwork() {
+  if (process.platform !== 'darwin') return
+  try {
+    const sock = require('node:dgram').createSocket('udp4')
+    sock.on('error', () => sock.close())
+    sock.send(Buffer.from([0]), 5353, '224.0.0.251', () => sock.close())
+  } catch {
+    // Asked again the next time something reaches the network.
+  }
+}
+
 app.whenReady().then(async () => {
+  askForLocalNetwork()
   try {
     conn = await startCore()
   } catch (err) {
@@ -196,6 +249,58 @@ app.whenReady().then(async () => {
     return
   }
   ipcMain.handle('cosmos:conn', () => conn)
+  ipcMain.handle('cosmos:memory', () => system.memory())
+  ipcMain.handle('cosmos:memory-breakdown', () => system.breakdown(app.getAppMetrics().map((p) => p.pid)))
+  ipcMain.handle('cosmos:battery', () => system.battery())
+  // Copying goes through here: the page is refused the browser's own
+  // clipboard permission along with everything else. Text only, and
+  // only ever written, never read.
+  ipcMain.handle('cosmos:copy', (_e, text) => {
+    if (typeof text === 'string' && text.length <= 1_000_000) clipboard.writeText(text)
+  })
+  // Pictures of pages she built: drawn here in a sealed hidden window.
+  ipcMain.handle('cosmos:render-page', async (_e, req) => {
+    try {
+      return { image: await pageshot.render(req) }
+    } catch (err) {
+      return { error: String((err && err.message) || err) }
+    }
+  })
+  // Screenshots for her (the chat's screenshot button): the screens and the
+  // windows open now, each with a small picture to choose by, and then the
+  // one chosen at full size. Cosmos's own windows are left out, so she is
+  // never sent a picture of her own chat. Nothing is taken until he picks.
+  const ownWindows = () => new Set(BrowserWindow.getAllWindows().map((w) => w.getMediaSourceId()))
+  const screenAccess = () => (process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted')
+  ipcMain.handle('cosmos:screens', async () => {
+    try {
+      const own = ownWindows()
+      const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 360, height: 225 } })
+      return {
+        access: screenAccess(),
+        sources: sources
+          .filter((s) => !own.has(s.id) && !s.thumbnail.isEmpty())
+          .map((s) => ({ id: s.id, name: s.name, screen: s.id.startsWith('screen:'), thumb: s.thumbnail.toDataURL() })),
+      }
+    } catch (err) {
+      return { access: screenAccess(), sources: [], error: String((err && err.message) || err) }
+    }
+  })
+  ipcMain.handle('cosmos:screenshot', async (_e, id) => {
+    if (typeof id !== 'string' || ownWindows().has(id)) return null
+    // The picture is fitted inside this box, its shape kept.
+    const sources = await desktopCapturer.getSources({ types: [id.startsWith('screen:') ? 'screen' : 'window'], thumbnailSize: { width: 2560, height: 2560 } }).catch(() => [])
+    const s = sources.find((x) => x.id === id)
+    if (!s || s.thumbnail.isEmpty()) return null
+    const img = s.thumbnail
+    const { width, height } = img.getSize()
+    const scale = Math.min(1, 1600 / Math.max(width, height))
+    const fitted = scale < 1 ? img.resize({ width: Math.round(width * scale), height: Math.round(height * scale), quality: 'best' }) : img
+    return 'data:image/jpeg;base64,' + fitted.toJPEG(88).toString('base64')
+  })
+  // Where macOS lets him turn on Screen Recording for Cosmos.
+  ipcMain.handle('cosmos:screen-settings', () => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'))
+  setMenu()
   const win = createWindow()
   if (process.env.COSMOS_SCREENSHOT_DIR) screenshots(win, process.env.COSMOS_SCREENSHOT_DIR)
   app.on('activate', () => {
@@ -204,7 +309,7 @@ app.whenReady().then(async () => {
 })
 
 // Closing the window closes the app, and the app takes the core with it.
-// To keep Nova awake with the window shut, run cosmos-core on its own and
+// To keep her awake with the window shut, run cosmos-core on its own and
 // point the app at it with COSMOS_CORE_URL.
 app.on('window-all-closed', () => app.quit())
 app.on('before-quit', () => {

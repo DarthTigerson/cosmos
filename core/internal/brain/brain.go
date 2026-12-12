@@ -1,4 +1,4 @@
-// Package brain is Nova's mind: the awake loop that answers messages, the
+// Package brain is the companion's mind: the awake loop that answers messages, the
 // mood and values she appraises events with, the intentions she carries,
 // and the sleep that turns a day into reflections.
 package brain
@@ -28,6 +28,9 @@ type Brain struct {
 	Bus     *Bus
 	Weather WeatherSource
 	Web     WebSource
+	// Browser is her own sealed browser for reading pages; nil reads
+	// them plainly.
+	Browser PageBrowser
 	// PodDir is where podcast artwork and transcripts are kept. Empty
 	// switches podcasts off.
 	// E finds memories by meaning. Nil means word matching only.
@@ -39,11 +42,95 @@ type Brain struct {
 	PodHTTP    *http.Client
 	Transcribe Transcriber
 	podBusy    atomic.Bool
+	// BookDir is where the books she is given are kept. Empty switches
+	// books off.
+	BookDir  string
+	bookBusy atomic.Bool
+	// Stops the book step being worked on, so a book can be removed
+	// while she is reading it; bookOn is which book that is.
+	bookMu     sync.Mutex
+	bookOn     int64
+	bookCancel context.CancelFunc
 	Log        *log.Logger
+	// Rest loads the models for her state and stops the others, so the
+	// sleeper and the waking models are never in memory together. Nil
+	// leaves the models alone.
+	Rest func(ctx context.Context, asleep bool) error
+	// Health reports on each of her model servers, by tier, for
+	// self.check; nil when nothing launches them.
+	Health func(ctx context.Context) map[string]ServerHealth
 
 	// One model job at a time: every model shares the same GPU.
 	turn sync.Mutex
 	bg   sync.WaitGroup
+	// Messages waiting for the model. Work done after a reply steps
+	// aside for them, so the next thing said is answered first.
+	wanted atomic.Int32
+	// Work after a reply runs one batch at a time, in order.
+	after sync.Mutex
+	// Stops the reply being worked on; nil between turns.
+	cancelMu   sync.Mutex
+	cancelTurn context.CancelFunc
+	// What was overheard while listening for her name; memory only.
+	room room
+	// eyes carries stills from her avatar's eyes in her room.
+	eyes roomEyes
+	// shots carries pictures of pages she built, drawn by the app.
+	shots pageShots
+
+	// Prepare starts the model server for a tier when it is not running
+	// and says which tier answers, as the model client's own does. The
+	// Bridge uses it, since it talks to the main model without going
+	// through the client. Nil leaves the server alone.
+	Prepare func(ctx context.Context, tier string) (string, func(), error)
+	// Univ is the sealed box she practises coding in. Nil switches
+	// practice off.
+	Univ     Universe
+	practice practiceState
+	build    buildState
+	// PracticeDir is where the pictures from practice runs are kept, one
+	// folder per run. Empty keeps none.
+	PracticeDir string
+	// Rand picks a number below n; "surprise me" uses it. Nil uses the
+	// system's.
+	Rand func(n int) int
+
+	// Senses turns faces and voices into prints; nil when not set up.
+	Senses Printer
+	// JellyfinHTTP talks to the user's Jellyfin server; nil uses a client
+	// with a timeout.
+	JellyfinHTTP *http.Client
+	tv           tvState
+	// SightDir is where the pictures she keeps are written.
+	SightDir string
+	view     inView
+	// What her browser last showed, and the pictures going with the
+	// reply being made (browser.go, pictures.go).
+	screen  onScreen
+	sending sendBox
+}
+
+// lockForMessage takes the model for a message, ahead of background work.
+func (b *Brain) lockForMessage() {
+	b.wanted.Add(1)
+	b.turn.Lock()
+	b.wanted.Add(-1)
+}
+
+// lockForBackground takes the model for one background job, once no
+// message is waiting for it. Each job lets go when it is done, so a
+// message waits for one job at most, never the whole batch.
+func (b *Brain) lockForBackground() {
+	for {
+		for b.wanted.Load() > 0 {
+			time.Sleep(20 * time.Millisecond)
+		}
+		b.turn.Lock()
+		if b.wanted.Load() == 0 {
+			return
+		}
+		b.turn.Unlock()
+	}
 }
 
 func New(s *store.Store, l llm.Client, cfg *config.Holder) *Brain {
@@ -58,6 +145,8 @@ func New(s *store.Store, l llm.Client, cfg *config.Holder) *Brain {
 	}
 	b.seed()
 	b.backfillSessions()
+	// A run still marked as going was cut off by the core stopping.
+	b.S.StopPracticeRuns(b.Now())
 	return b
 }
 
@@ -93,6 +182,8 @@ type State struct {
 	Mood       Mood      `json:"mood"`
 	Feeling    string    `json:"feeling"`
 	Pending    int       `json:"pending_proposals"`
+	// PracticeWaiting is how many finished practice runs wait for review.
+	PracticeWaiting int `json:"practice_waiting"`
 }
 
 func (b *Brain) State() State {
@@ -101,10 +192,11 @@ func (b *Brain) State() State {
 	m := b.Mood()
 	since, _ := time.Parse(time.RFC3339, b.S.Get("awake_since"))
 	pending, _ := b.S.Proposals("pending", 50)
+	_, _, waiting := b.S.PracticeRunCounts()
 	return State{
 		Name: cfg.CompanionName, User: cfg.UserName,
 		State: b.S.Get("state"), AwakeSince: since,
-		Mood: m, Feeling: m.Describe(now), Pending: len(pending),
+		Mood: m, Feeling: m.Describe(now), Pending: len(pending), PracticeWaiting: waiting,
 	}
 }
 

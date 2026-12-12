@@ -1,12 +1,14 @@
 package brain
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -41,6 +43,8 @@ func newRig(t *testing.T) *rig {
 	cfg, _ := config.Load("")
 	c := cfg.Get()
 	c.Location = "Lisbon"
+	// The tests were written with these names; nothing else assumes them.
+	c.UserName, c.CompanionName = "Thomas", "Nova"
 	cfg.Set(c)
 	r := &rig{now: time.Date(2026, 11, 20, 9, 0, 0, 0, time.Local)}
 	r.fake = &llm.Fake{Handlers: map[string]func(llm.Request) (string, error){
@@ -393,6 +397,40 @@ func TestMemoriesKeepTheirSourceAndTheirHistory(t *testing.T) {
 	}
 }
 
+func TestHistoryKeepsEveryEarlierWording(t *testing.T) {
+	r := newRig(t)
+	a, _ := r.b.S.AddMemory(store.Memory{Kind: "fact", Content: "Thomas lives in Munich.", CreatedAt: r.now.Add(-48 * time.Hour)})
+	b, _ := r.b.S.Supersede(a.ID, store.Memory{Kind: "fact", Content: "Thomas lives in Berlin.", CreatedAt: r.now.Add(-24 * time.Hour)})
+	c, _ := r.b.S.Supersede(b.ID, store.Memory{Kind: "fact", Content: "Thomas lives in Lisbon.", CreatedAt: r.now})
+	history, _ := r.b.S.Histories()
+	got := history[c.ID]
+	if len(got) != 2 || got[0].Content != "Thomas lives in Berlin." || got[1].Content != "Thomas lives in Munich." {
+		t.Fatalf("every earlier wording should be kept, newest first: %+v", got)
+	}
+	// Replaced memories are history, not forgotten.
+	r.b.S.SetMemoryArchived(c.ID, true)
+	forgotten, _ := r.b.S.ForgottenMemories()
+	if len(forgotten) != 1 || forgotten[0].ID != c.ID {
+		t.Fatalf("only the memory put away should be forgotten: %+v", forgotten)
+	}
+}
+
+func TestPinnedMemoriesAreAlwaysRecalled(t *testing.T) {
+	r := newRig(t)
+	mems := []store.Memory{}
+	for i := range 30 {
+		m, _ := r.b.S.AddMemory(store.Memory{Kind: "fact", Content: "Thomas likes coffee number " + string(rune('A'+i)) + ".", CreatedAt: r.now.Add(time.Duration(i) * time.Minute)})
+		mems = append(mems, m)
+	}
+	pin, _ := r.b.S.AddMemory(store.Memory{Kind: "fact", Content: "Thomas has hay fever in spring.", Importance: store.Pinned, CreatedAt: r.now.Add(-time.Hour)})
+	mems = append(mems, pin)
+	for _, picked := range [][]store.Memory{rankMemories(mems, "coffee", r.now, 5), r.b.rank(mems, "coffee", r.now, 5)} {
+		if len(picked) != 5 || picked[0].ID != pin.ID {
+			t.Fatalf("a pinned memory should always be recalled, oldest first: %+v", picked)
+		}
+	}
+}
+
 func TestRestatingAFactLeavesNoHistory(t *testing.T) {
 	r := newRig(t)
 	r.b.S.AddMemory(store.Memory{Kind: "fact", Content: "Thomas lives in Berlin.", CreatedAt: r.now})
@@ -733,7 +771,7 @@ func TestUnsupportedNumbers(t *testing.T) {
 }
 
 func TestGate(t *testing.T) {
-	cfg := config.Default()
+	cfg := testConfig()
 	day := time.Date(2026, 11, 20, 14, 0, 0, 0, time.UTC)
 	night := time.Date(2026, 11, 20, 23, 30, 0, 0, time.UTC)
 	if why := gate(cfg, day, "followup", time.Time{}, 0); why != "" {
@@ -892,7 +930,7 @@ func TestDraftThatCopiesThePromptIsRejected(t *testing.T) {
 }
 
 func TestHistoryAlternatesAndStartsWithTheUser(t *testing.T) {
-	cfg := config.Default()
+	cfg := testConfig()
 	msgs := history(cfg, []store.Event{
 		{Kind: "initiative", Text: "Did you call the dentist?"},
 		{Kind: "user_msg", Text: "Not yet."},
@@ -1384,7 +1422,10 @@ func TestMentionedPlanIsNotAdded(t *testing.T) {
 
 type fakeWeb struct {
 	results []WebResult
+	shows   []PodcastShow
 	asked   []string
+	// page is what Read gives back, when set.
+	page string
 }
 
 func (f *fakeWeb) Search(_ context.Context, q string) ([]WebResult, error) {
@@ -1394,7 +1435,81 @@ func (f *fakeWeb) Search(_ context.Context, q string) ([]WebResult, error) {
 
 func (f *fakeWeb) Read(_ context.Context, address string) (WebPage, error) {
 	f.asked = append(f.asked, address)
+	if f.page != "" {
+		return WebPage{Title: "A page", URL: address, Text: f.page}, nil
+	}
 	return WebPage{Title: "A page", URL: address, Text: "Some text."}, nil
+}
+
+func (f *fakeWeb) Podcasts(_ context.Context, name string) ([]PodcastShow, error) {
+	f.asked = append(f.asked, name)
+	return f.shows, nil
+}
+
+func TestPodcastFeedTurn(t *testing.T) {
+	r := newRig(t)
+	web := &fakeWeb{shows: []PodcastShow{{Name: "The WAN Show", By: "Linus Tech Tips", Feed: "https://feeds.megaphone.fm/LMG3928170156", Episodes: 414}}}
+	r.b.Web = web
+	r.fake.Handlers["route"] = func(q llm.Request) (string, error) {
+		return `{"intent":"podcasts","mode":"once","steps":[{"tool":"podcasts.find","query":"WAN Show"}]}`, nil
+	}
+	writes := 0
+	r.fake.Handlers["writer"] = func(q llm.Request) (string, error) {
+		writes++
+		if !strings.Contains(q.Messages[len(q.Messages)-1].Content, "https://feeds.megaphone.fm/LMG3928170156") {
+			t.Errorf("the writer was not given the feed: %s", q.Messages[len(q.Messages)-1].Content)
+		}
+		if writes == 1 {
+			return "Here it is: https://www.youtube.com/feeds/videos.xml?channel_id=UCmadeup.", nil
+		}
+		return "Here it is: https://feeds.megaphone.fm/LMG3928170156.", nil
+	}
+	reply, err := r.say("can you find the rss feed for the wan show?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if writes != 2 || !strings.Contains(reply.Text, "LMG3928170156") || strings.Contains(reply.Text, "UCmadeup") {
+		t.Fatalf("a made-up address must be sent back and the real one given: %d writes, %q", writes, reply.Text)
+	}
+	if len(web.asked) != 1 || web.asked[0] != "WAN Show" {
+		t.Fatalf("asked = %v", web.asked)
+	}
+}
+
+func TestSearchingHeardForAShowLooksItUp(t *testing.T) {
+	r := newRig(t)
+	web := &fakeWeb{shows: []PodcastShow{{Name: "The WAN Show", By: "Linus Tech Tips", Feed: "https://feeds.megaphone.fm/LMG3928170156"}}}
+	r.b.Web = web
+	// The planner reads "search for the podcast" as a look through what
+	// she has heard.
+	r.fake.Handlers["route"] = func(q llm.Request) (string, error) {
+		return `{"intent":"podcasts","mode":"once","steps":[{"tool":"podcasts.heard","query":"WAN Show"}]}`, nil
+	}
+	r.fake.Handlers["writer"] = func(q llm.Request) (string, error) {
+		if !strings.Contains(q.Messages[len(q.Messages)-1].Content, "https://feeds.megaphone.fm/LMG3928170156") {
+			t.Errorf("the writer was not given the directory's answer: %s", q.Messages[len(q.Messages)-1].Content)
+		}
+		return "Found it: https://feeds.megaphone.fm/LMG3928170156", nil
+	}
+	if _, err := r.say("search for the podcast the wan show"); err != nil {
+		t.Fatal(err)
+	}
+	if len(web.asked) != 1 || web.asked[0] != "WAN Show" {
+		t.Fatalf("asked = %v", web.asked)
+	}
+}
+
+func TestMadeUpLinksAreFound(t *testing.T) {
+	facts := `{"feed":"https://example.org/feed.xml?a=1&b=2","page":"https://example.com/news/"}`
+	if bad := unsupportedLinks("It is https://example.org/feed.xml?a=1&b=2. Or see (https://example.com/news).", facts); len(bad) != 0 {
+		t.Errorf("addresses from the facts were flagged: %v", bad)
+	}
+	if bad := unsupportedLinks("Try https://example.org/feed2.xml, it should work.", facts); len(bad) != 1 || bad[0] != "https://example.org/feed2.xml" {
+		t.Errorf("a made-up address was not flagged: %v", bad)
+	}
+	if got := factsText([]Fact{{Tool: "web.read", Result: map[string]any{"url": "https://e.org/?a=1&b=2"}}}); !strings.Contains(got, "a=1&b=2") {
+		t.Errorf("an & in an address must stay as it is: %s", got)
+	}
 }
 
 func TestWebSearchTurn(t *testing.T) {
@@ -1434,6 +1549,59 @@ func TestWebSearchTurn(t *testing.T) {
 	r.say("and the second tallest?")
 	if len(web.asked) != 1 {
 		t.Fatalf("nothing may go online when the setting is off: %v", web.asked)
+	}
+}
+
+// Her desk monitor shows a search as it happens: the query first, then the
+// results exactly as they came back, and nothing more.
+func TestWebSearchIsShownOnHerMonitor(t *testing.T) {
+	r := newRig(t)
+	web := &fakeWeb{results: []WebResult{{Title: "List of tallest lighthouses", URL: "https://www.wikipedia.org/wiki/Lighthouses", Snippet: "Jeddah Light is 133 metres tall."}}}
+	r.b.Web = web
+	r.fake.Handlers["route"] = func(q llm.Request) (string, error) {
+		return `{"intent":"web","mode":"once","steps":[{"tool":"web.search","query":"tallest lighthouse"}]}`, nil
+	}
+	r.fake.Handlers["writer"] = func(q llm.Request) (string, error) {
+		return "Jeddah Light, at 133 metres, according to Wikipedia.", nil
+	}
+	sig, stop := r.b.Bus.Subscribe()
+	var seen []map[string]any
+	got := make(chan struct{})
+	go func() {
+		defer close(got)
+		for s := range sig {
+			if s.Kind == "search" {
+				seen = append(seen, s.Data.(map[string]any))
+				if len(seen) == 2 {
+					return
+				}
+			}
+		}
+	}()
+	if _, err := r.say("what is the tallest lighthouse in the world?"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-got:
+	case <-time.After(2 * time.Second):
+	}
+	stop()
+	if len(seen) != 2 {
+		t.Fatalf("want a running and a done search signal, got %v", seen)
+	}
+	if seen[0]["state"] != "running" || seen[0]["query"] != "tallest lighthouse" {
+		t.Errorf("the first signal should say what she searched for: %v", seen[0])
+	}
+	done := seen[1]
+	results, _ := done["results"].([]map[string]any)
+	if done["state"] != "done" || done["ok"] != true || len(results) != 1 {
+		t.Fatalf("the second signal should carry the results: %v", done)
+	}
+	want := map[string]any{"title": "List of tallest lighthouses", "site": "wikipedia.org", "url": "https://www.wikipedia.org/wiki/Lighthouses", "snippet": "Jeddah Light is 133 metres tall."}
+	for k, v := range want {
+		if results[0][k] != v {
+			t.Errorf("result %s = %v, want %v", k, results[0][k], v)
+		}
 	}
 }
 
@@ -1484,6 +1652,81 @@ func TestReadPage(t *testing.T) {
 	}
 }
 
+func TestReadPageKeepsLinksAndFeeds(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, `<html><head><title>The Show</title>
+		<link rel="alternate" type="application/rss+xml" title="Episodes" href="/episodes.rss"></head><body>
+		<main><p>Every week we talk about tech news, and you can <a href="https://example.com/listen?x=1&amp;y=2">listen on our site</a> any time.</p>
+		<ul><li><a href="/subscribe">Subscribe</a></li><li><a href="#top">Top</a></li></ul></main>
+		<footer><a href="https://feeds.example.net/show">RSS</a> <a href="https://player.example/subscribe?url=https://feeds.example.net/show">Player RSS</a></footer></body></html>`)
+	}))
+	defer srv.Close()
+	page, err := (&DuckDuckGo{AllowLocal: true}).Read(context.Background(), srv.URL+"/show/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"listen on our site (https://example.com/listen?x=1&y=2)", "Subscribe (" + srv.URL + "/subscribe)"} {
+		if !strings.Contains(page.Text, want) {
+			t.Errorf("the text should hold %q:\n%s", want, page.Text)
+		}
+	}
+	if strings.Contains(page.Text, "Top") {
+		t.Errorf("a link to the same page is not worth keeping:\n%s", page.Text)
+	}
+	if len(page.Feeds) != 2 || page.Feeds[0] != srv.URL+"/episodes.rss" || page.Feeds[1] != "https://feeds.example.net/show" {
+		t.Errorf("feeds = %v", page.Feeds)
+	}
+}
+
+func TestReadFeeds(t *testing.T) {
+	atom := `<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom"><title>Linus Tech Tips</title>
+	<entry><title>New  video</title><link rel="alternate" href="https://www.youtube.com/watch?v=abc"/><published>2026-11-20T18:00:00+00:00</published></entry></feed>`
+	rss := `<?xml version="1.0"?><rss version="2.0"><channel><title>The WAN Show</title>
+	<item><title>Episode 1</title><link>https://example.com/1</link><pubDate>Fri, 20 Nov 2026 22:00:00 GMT</pubDate></item></channel></rss>`
+	for _, c := range []struct{ kind, body, title, line string }{
+		{"text/xml; charset=UTF-8", atom, "Linus Tech Tips", "- 2026-11-20: New video (https://www.youtube.com/watch?v=abc)"},
+		{"application/rss+xml", rss, "The WAN Show", "- 2026-11-20: Episode 1 (https://example.com/1)"},
+		{"text/html", rss, "The WAN Show", "Episode 1"},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", c.kind)
+			io.WriteString(w, c.body)
+		}))
+		page, err := (&DuckDuckGo{AllowLocal: true}).Read(context.Background(), srv.URL)
+		srv.Close()
+		if err != nil {
+			t.Fatalf("%s: %v", c.kind, err)
+		}
+		if !page.IsFeed || page.Title != c.title || !strings.Contains(page.Text, "working feed.") || !strings.Contains(page.Text, c.line) {
+			t.Errorf("%s: page = %+v", c.kind, page)
+		}
+	}
+}
+
+func TestPodcastDirectory(t *testing.T) {
+	var asked url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = r.URL.Query()
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		io.WriteString(w, `{"resultCount":2,"results":[
+		{"collectionName":"The WAN Show","artistName":"Linus Tech Tips","feedUrl":"https://feeds.megaphone.fm/LMG3928170156","trackCount":414,"releaseDate":"2026-11-21T05:30:00Z","primaryGenreName":"Tech News"},
+		{"collectionName":"No feed here","artistName":"Someone"}]}`)
+	}))
+	defer srv.Close()
+	shows, err := (&DuckDuckGo{AllowLocal: true, Directory: srv.URL}).Podcasts(context.Background(), "wan show")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asked.Get("term") != "wan show" || asked.Get("media") != "podcast" {
+		t.Errorf("asked = %v", asked)
+	}
+	want := PodcastShow{Name: "The WAN Show", By: "Linus Tech Tips", Feed: "https://feeds.megaphone.fm/LMG3928170156", Episodes: 414, Latest: "2026-11-21", Genre: "Tech News"}
+	if len(shows) != 1 || shows[0] != want {
+		t.Errorf("shows = %+v", shows)
+	}
+}
+
 func TestAnotherWordForTheSameRelationIsNotInvented(t *testing.T) {
 	told := "Thomas's child Atreus is 7 months old. Thomas's wife is Bethany."
 	if w := unsupportedClaim("You have a seven-month-old baby named Atreus.", told); w != "" {
@@ -1495,14 +1738,14 @@ func TestAnotherWordForTheSameRelationIsNotInvented(t *testing.T) {
 }
 
 func TestBracketedAsidesAreCut(t *testing.T) {
-	cfg := config.Default()
+	cfg := testConfig()
 	if got := cleanDraft(cfg, "Night night, Thomas. [Goodbye for now.]"); got != "Night night, Thomas." {
 		t.Errorf("got %q", got)
 	}
 }
 
 func TestNotesAfterAReplyAreCut(t *testing.T) {
-	got := cleanDraft(config.Default(), "See you later.\n\nNOTES TO SELF (Thomas cannot see them):\nHe is leaving.")
+	got := cleanDraft(testConfig(), "See you later.\n\nNOTES TO SELF (Thomas cannot see them):\nHe is leaving.")
 	if got != "See you later." {
 		t.Errorf("got %q", got)
 	}
@@ -1766,7 +2009,7 @@ func TestSheNoticesALongGap(t *testing.T) {
 }
 
 func TestSurenessAndFeedback(t *testing.T) {
-	cfg := config.Default()
+	cfg := testConfig()
 	if l, b := sureness(cfg, []Fact{{Tool: "web.search", Result: 1}}, true); l != "fairly" || b != "looked it up online" {
 		t.Errorf("web: %q %q", l, b)
 	}
@@ -1856,5 +2099,781 @@ func TestSheAsksEvenAfterAQuestionOfHerOwn(t *testing.T) {
 		if n.Name == "Boo" && n.For != "Bethany" {
 			t.Fatalf("the answer should settle whose name it is: %+v", n)
 		}
+	}
+}
+
+func TestNamesMatchAsWholeWords(t *testing.T) {
+	names := PersonNames(store.Person{Name: "Tom Bonnici", Aliases: []string{"Tommy"}})
+	for text, want := range map[string]bool{
+		"I'll see you tomorrow.":    false,
+		"Tom's bike is broken.":     true,
+		"Tommy came over.":          true,
+		"Bonnici family dinner.":    false,
+		"we linked the two topics.": false,
+	} {
+		if got := Mentions(text, names); got != want {
+			t.Errorf("Mentions(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
+
+func TestWhatTheUserSetIsNotOverwritten(t *testing.T) {
+	r := newRig(t)
+	p, _ := r.b.S.SavePerson(store.Person{Name: "Bethany", Closeness: 0.3}, r.now)
+	rel := "friend"
+	if _, err := r.b.EditPerson(p.ID, PersonEdit{Relationship: &rel}); err != nil {
+		t.Fatal(err)
+	}
+	r.fake.Handlers["capture"] = func(llm.Request) (string, error) {
+		return `{"changes":[],"people":[{"name":"Bethany","relationship":"wife","note":"Works nights."}]}`, nil
+	}
+	if _, err := r.say("My wife Bethany works nights."); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := r.b.S.FindPerson("bethany")
+	if got.Relationship != "friend" || got.Closeness != 0.7 || !strings.Contains(got.Notes, "Works nights.") {
+		t.Fatalf("a relationship the user set should stand, notes still grow: %+v", got)
+	}
+}
+
+func TestMergingKeepsNamesNotesAndRelationship(t *testing.T) {
+	r := newRig(t)
+	beth, _ := r.b.S.SavePerson(store.Person{Name: "Beth", Notes: "Says hi.", Closeness: 0.3}, r.now)
+	bethany, _ := r.b.S.SavePerson(store.Person{Name: "Bethany", Relationship: "wife", Closeness: 0.9, Notes: "Works nights."}, r.now)
+	into, err := r.b.MergePerson(beth.ID, bethany.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	people, _ := r.b.S.People()
+	if len(people) != 1 || into.Relationship != "wife" || len(into.Aliases) != 1 || into.Aliases[0] != "Beth" || into.Notes != "Works nights.\nSays hi." {
+		t.Fatalf("the duplicate should fold into the real person: %+v %+v", into, people)
+	}
+}
+
+func TestAForgottenPersonStaysForgotten(t *testing.T) {
+	r := newRig(t)
+	p, _ := r.b.S.SavePerson(store.Person{Name: "Rex", Closeness: 0.3}, r.now)
+	if err := r.b.ForgetPerson(p.ID); err != nil {
+		t.Fatal(err)
+	}
+	r.fake.Handlers["capture"] = func(llm.Request) (string, error) {
+		return `{"changes":[],"people":[{"name":"Rex","relationship":"","note":"Barks at night."}]}`, nil
+	}
+	if _, err := r.say("Rex kept me up all night."); err != nil {
+		t.Fatal(err)
+	}
+	if people, _ := r.b.S.People(); len(people) != 0 {
+		t.Fatalf("a forgotten person should not come back: %+v", people)
+	}
+}
+
+func TestPersonViewCountsMentionsAndConnections(t *testing.T) {
+	r := newRig(t)
+	link, _ := r.b.S.SavePerson(store.Person{Name: "Link", Relationship: "son", Closeness: 0.9}, r.now)
+	r.b.S.SavePerson(store.Person{Name: "Bethany", Relationship: "wife", Closeness: 0.9}, r.now)
+	r.b.S.AddMemory(store.Memory{Kind: "fact", Content: "Bethany and Link went to the beach.", CreatedAt: r.now})
+	r.b.S.AddMemory(store.Memory{Kind: "fact", Content: "The two topics are linked.", CreatedAt: r.now})
+	r.b.S.AddEvent(store.Event{At: r.now.Add(-time.Hour), Kind: "user_msg", Text: "Link lost a tooth."})
+	r.b.S.AddEvent(store.Event{At: r.now.Add(-20 * 24 * time.Hour), Kind: "user_msg", Text: "Link started school."})
+	r.b.S.AddEvent(store.Event{At: r.now, Kind: "user_msg", Text: "Here is the link to it."})
+	view, err := r.b.Person(link.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.Memories) != 1 || view.Mentions != 2 || view.Weeks[11] != 1 || view.Weeks[9] != 1 {
+		t.Fatalf("only whole-word mentions should count: %+v", view)
+	}
+	if len(view.Connections) != 1 || view.Connections[0].Name != "Bethany" {
+		t.Fatalf("Bethany is named alongside Link: %+v", view.Connections)
+	}
+}
+
+func TestTalkingOverHerStopsTheReply(t *testing.T) {
+	r := newRig(t)
+	r.fake.Handlers["writer"] = func(llm.Request) (string, error) {
+		// The user cuts in while she is still writing.
+		if !r.b.Interrupt() {
+			t.Error("there was a reply to stop")
+		}
+		return "Let me tell you all about it.", nil
+	}
+	_, err := r.say("Tell me about Lisbon")
+	if !errors.Is(err, ErrInterrupted) {
+		t.Fatalf("err = %v, want ErrInterrupted", err)
+	}
+	msgs, _ := r.b.S.SessionEvents(r.b.sessionFor(r.now, "user").ID, 0, "user_msg", "nova_msg")
+	if len(msgs) != 1 || msgs[0].Kind != "user_msg" {
+		t.Fatalf("thread = %+v, want only what the user said", msgs)
+	}
+	if r.b.Interrupt() {
+		t.Error("nothing should be left to stop between turns")
+	}
+	r.fake.Handlers["writer"] = func(llm.Request) (string, error) { return "Sounds good.", nil }
+	if reply, err := r.say("Actually, tell me about Porto"); err != nil || reply.Text == "" {
+		t.Fatalf("the next message was not answered: %v", err)
+	}
+}
+
+// testConfig is the default configuration with the names the tests use.
+func testConfig() config.Config {
+	c := config.Default()
+	c.UserName, c.CompanionName = "Thomas", "Nova"
+	return c
+}
+
+func TestWhatSheOverhearsIsNeverKept(t *testing.T) {
+	r := newRig(t)
+	secret := "the surprise party is on Saturday at Mark's"
+	r.b.Overhear(secret)
+	var notes string
+	r.fake.Handlers["writer"] = func(q llm.Request) (string, error) {
+		notes = q.Messages[len(q.Messages)-1].Content
+		return "Sounds good.", nil
+	}
+	ctx := WithSaid(context.Background(), Said{Aloud: true, Room: r.b.Room()})
+	if _, err := r.b.HandleMessage(ctx, "what do you think of that?"); err != nil {
+		t.Fatal(err)
+	}
+	r.b.Wait()
+	if !strings.Contains(notes, secret) {
+		t.Errorf("the reply should be able to see what was just said nearby:\n%s", notes)
+	}
+	if r.b.Room() != "" {
+		t.Error("what was overheard is shown to one reply only")
+	}
+	evs, _ := r.b.S.EventsBetween(r.now.Add(-24*time.Hour), r.now.Add(24*time.Hour))
+	for _, e := range evs {
+		if strings.Contains(e.Text, "surprise party") {
+			t.Errorf("overheard words were stored in a %s event", e.Kind)
+		}
+	}
+	mems, _ := r.b.S.Memories()
+	for _, m := range mems {
+		if strings.Contains(m.Content, "surprise party") {
+			t.Errorf("overheard words became a memory: %q", m.Content)
+		}
+	}
+}
+
+func TestNothingIsOverheardWhenTheRoomIsOff(t *testing.T) {
+	r := newRig(t)
+	c := r.b.Cfg.Get()
+	c.RoomMinutes = 0
+	r.b.Cfg.Set(c)
+	r.b.Overhear("anything at all")
+	if r.b.Room() != "" {
+		t.Error("with the room off nothing is kept")
+	}
+}
+
+func TestAPictureReachesTheWriterOnlyWhenTheModelCanSee(t *testing.T) {
+	r := newRig(t)
+	var got llm.Request
+	r.fake.Handlers["writer"] = func(q llm.Request) (string, error) {
+		got = q
+		return "What a lovely boy.", nil
+	}
+	pic := "data:image/jpeg;base64,AAAA"
+	ctx := WithSaid(context.Background(), Said{Seen: pic})
+	if _, err := r.b.HandleMessage(ctx, "look at my boy"); err != nil {
+		t.Fatal(err)
+	}
+	r.b.Wait()
+	last := got.Messages[len(got.Messages)-1]
+	if len(last.Images) != 0 {
+		t.Error("a model with no projector must not be sent a picture")
+	}
+	if !strings.Contains(last.Content, "cannot make out pictures") {
+		t.Errorf("she should be told she cannot see yet:\n%s", last.Content)
+	}
+
+	c := r.b.Cfg.Get()
+	c.MainSees = true
+	r.b.Cfg.Set(c)
+	if _, err := r.b.HandleMessage(ctx, "look at my boy again"); err != nil {
+		t.Fatal(err)
+	}
+	r.b.Wait()
+	last = got.Messages[len(got.Messages)-1]
+	if len(last.Images) != 1 || last.Images[0] != pic {
+		t.Fatalf("the picture should go with the newest message, got %v", last.Images)
+	}
+	evs, _ := r.b.S.EventsBetween(r.now.Add(-time.Hour), r.now.Add(time.Hour))
+	for _, e := range evs {
+		if strings.Contains(e.Text, "base64") || strings.Contains(string(e.Meta), "base64") {
+			t.Errorf("the picture was stored in a %s event", e.Kind)
+		}
+	}
+}
+
+// Tools that reach outside (web search, weather, connected servers) are
+// planned by route and run before the writer. A picture goes to the
+// writer only, so nothing from the camera can end up in what they send.
+func TestAPictureNeverReachesThePlanOrTheTools(t *testing.T) {
+	r := newRig(t)
+	c := r.b.Cfg.Get()
+	c.MainSees = true
+	r.b.Cfg.Set(c)
+	pic := "data:image/jpeg;base64,SECRETPIXELS"
+	r.fake.Handlers["writer"] = func(llm.Request) (string, error) { return "I see him.", nil }
+	ctx := WithSaid(context.Background(), Said{Seen: pic})
+	if _, err := r.b.HandleMessage(ctx, "look who this is and search the web for him"); err != nil {
+		t.Fatal(err)
+	}
+	r.b.Wait()
+	for _, q := range r.fake.Calls {
+		if q.Role == "writer" {
+			continue
+		}
+		for _, m := range q.Messages {
+			if len(m.Images) > 0 || strings.Contains(m.Content, "SECRETPIXELS") {
+				t.Errorf("the picture reached the %s step", q.Role)
+			}
+		}
+		if strings.Contains(q.System, "SECRETPIXELS") {
+			t.Errorf("the picture reached the %s step's instructions", q.Role)
+		}
+	}
+}
+
+func TestDeclinedProposalDropsItsReflection(t *testing.T) {
+	r := newRig(t)
+	night := r.now
+	same, _ := r.b.S.AddMemory(store.Memory{Kind: "reflection", Category: "reflection", Content: "Sending unsolicited weather and calendar updates is not helpful.", CreatedAt: night})
+	other, _ := r.b.S.AddMemory(store.Memory{Kind: "reflection", Category: "reflection", Content: "Asking about faces in the camera feed is annoying.", CreatedAt: night})
+	p, _ := r.b.S.AddProposal(store.Proposal{Kind: "writing", After: "Do not send weather or calendar updates unless Thomas asks.", Reason: "I sent a weather and calendar update nobody asked for.", Status: "pending", CreatedAt: night})
+	if _, err := r.b.DecideProposal(p.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := r.b.S.GetMemory(same.ID); !m.Archived {
+		t.Error("the reflection that says what the declined proposal said was kept")
+	}
+	if m, _ := r.b.S.GetMemory(other.ID); m.Archived {
+		t.Error("an unrelated reflection was archived")
+	}
+}
+
+func TestUnpromptedListsWhatSheSentSinceTheyLastSpoke(t *testing.T) {
+	now := time.Date(2026, 12, 7, 13, 33, 0, 0, time.UTC)
+	recent := []store.Event{
+		{Kind: "user_msg", Text: "hey", At: now.Add(-24 * time.Hour)},
+		{Kind: "nova_msg", Text: "hi", At: now.Add(-24 * time.Hour)},
+		{Kind: "initiative", Text: "The sun isn't coming out today.", At: now.Add(-5 * time.Hour)},
+		{Kind: "initiative", Text: "Was this Atreus?", At: now.Add(-10 * time.Minute)},
+	}
+	got := unprompted(recent, now)
+	if !strings.Contains(got, "08:33 (5 hours ago): The sun") || !strings.Contains(got, "13:23 (10 minutes ago): Was this Atreus?") {
+		t.Errorf("unexpected note:\n%s", got)
+	}
+	if strings.Index(got, "The sun") > strings.Index(got, "Atreus") {
+		t.Error("not oldest first")
+	}
+	if unprompted(recent[:2], now) != "" {
+		t.Error("a note with nothing sent on her own")
+	}
+}
+
+func TestPromisesWatch(t *testing.T) {
+	for _, d := range []string{"The pingjar output is steady, so I'll keep watching it until you tell me otherwise.", "I’ll keep my ear out for that race while you two play.", "I will monitor it tonight."} {
+		if !promisesWatch(d) {
+			t.Errorf("missed the promise in %q", d)
+		}
+	}
+	for _, d := range []string{"I can't keep watching it, but tell me what it says.", "Watch out for the rain later."} {
+		if promisesWatch(d) {
+			t.Errorf("found a promise in %q", d)
+		}
+	}
+}
+
+func TestHeldQuestionWaitsForItsMoment(t *testing.T) {
+	recent := []store.Event{{Kind: "user_msg", Text: "we finished the site"}, {Kind: "nova_msg", Text: "Well done."}}
+	if fitsNow("Who is Jacob?", "please continue monitoring output of pingjar", recent) {
+		t.Error("asked about Jacob in the middle of a request about pingjar")
+	}
+	if !fitsNow("Who is Jacob?", "me and Jacob are playing Gran Turismo", recent) {
+		t.Error("did not ask about Jacob when they talked about him")
+	}
+	if !fitsNow("How did the party go?", "That's cool.", recent) {
+		t.Error("did not ask in a lull")
+	}
+}
+
+func TestHidesBehindRecords(t *testing.T) {
+	if !hidesBehindRecords("I don't have any information about Gran Turismo 7 in my records.") {
+		t.Error("missed it")
+	}
+	if hidesBehindRecords("Gran Turismo 7 is a racing game; I keep it in my memory as one of your favourites.") {
+		t.Error("flagged a reply that answers")
+	}
+}
+
+func TestRestCountsAsAStaleTopic(t *testing.T) {
+	replies := []string{"Big project done. You rest now.", "Milk is on the list. Rest well.", "Floor cleaner too. Rest now."}
+	got := staleTopics(replies, "That's cool.", nil, 3)
+	if len(got) != 1 || got[0] != "rest" {
+		t.Errorf("want rest as the worn topic, got %v", got)
+	}
+}
+
+func TestDropMisnaming(t *testing.T) {
+	cfg := config.Config{UserName: "Thomas", CompanionName: "Clarke"}
+	for _, c := range []struct{ draft, said, want string }{
+		{"That is good news, Keith. Ryan finished it.", "keith say ryan finish contract", "That is good news. Ryan finished it."},
+		{"That sounds like fun, Clark.", "So, Clark, me and Jacob are playing", "That sounds like fun."},
+		{"Good night, Link!", "tell link good night", "Good night, Link!"},
+		{"Well done, Thomas.", "we finished", "Well done, Thomas."},
+	} {
+		if got := dropMisnaming(cfg, c.draft, c.said); got != c.want {
+			t.Errorf("dropMisnaming(%q) = %q, want %q", c.draft, got, c.want)
+		}
+	}
+}
+
+func TestSaysWhen(t *testing.T) {
+	if saysWhen("im going to an early surprise birthday party. talk to you later") {
+		t.Error("no time was given")
+	}
+	for _, s := range []string{"dentist on friday", "remind me to call Ryan", "party at 7", "dinner tomorrow"} {
+		if !saysWhen(s) {
+			t.Errorf("missed the time in %q", s)
+		}
+	}
+}
+
+func TestOnTopicKeepsOnlyRelatedNotes(t *testing.T) {
+	mems := []store.Memory{{Content: "NVIDIA announced new compliance roles."}, {Content: "Gran Turismo 7 got the SUGO track."}}
+	got := onTopic(mems, "me and Jacob are playing gran turismo tonight")
+	if len(got) != 1 || !strings.Contains(got[0].Content, "SUGO") {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestBringsUpCalendar(t *testing.T) {
+	if !bringsUpCalendar("I've got your calendar clear so you don't have to think about tomorrow's alarms.", "nah just tired. thanks clarke") {
+		t.Error("missed it")
+	}
+	if bringsUpCalendar("Your calendar is empty tomorrow.", "what is on my calendar tomorrow") {
+		t.Error("flagged an answer to a calendar question")
+	}
+}
+
+func TestWhatSheDidNotKnowSheLooksUpAtNight(t *testing.T) {
+	r := newRig(t)
+	cfg := r.b.Cfg.Get()
+	cfg.WebSearch = true
+	r.b.Cfg.Set(cfg)
+	web := &fakeWeb{results: []WebResult{{Title: "Gran Turismo 7", URL: "https://example.com/gt7", Snippet: "A racing game by Polyphony Digital, released in 2022."}}}
+	r.b.Web = web
+	r.b.wantToLearn("what do you know about gran turismo 7", "I don't know much about Gran Turismo 7.")
+	r.b.wantToLearn("what do you know about gran turismo 7", "I don't know much about it.")
+	r.b.wantToLearn("tell me a joke", "Why did the chicken cross the road?")
+	var list []toLearn
+	r.b.S.GetJSON(learnKey, &list)
+	if len(list) != 1 {
+		t.Fatalf("want one topic to learn, got %+v", list)
+	}
+	r.fake.Handlers["learn"] = func(llm.Request) (string, error) {
+		return "Gran Turismo 7 is a racing game made by Polyphony Digital.\nIt came out in 2022.", nil
+	}
+	r.b.learnAsleep(context.Background())
+	mems, _ := r.b.S.Memories()
+	learned := 0
+	for _, m := range mems {
+		if m.Kind == "learned" && strings.Contains(m.Source, "example.com/gt7") {
+			learned++
+		}
+	}
+	if learned != 2 {
+		t.Errorf("want 2 learned facts, got %d", learned)
+	}
+	if notes := r.b.learnedNotes(mems, "who made gran turismo", r.now); !strings.Contains(notes, "Polyphony") {
+		t.Errorf("the learned fact did not come back when asked:\n%s", notes)
+	}
+	r.b.S.GetJSON(learnKey, &list)
+	if len(list) != 0 {
+		t.Errorf("the topic was not taken off the list: %+v", list)
+	}
+}
+
+func TestUnwriteDropsOneOfHerRules(t *testing.T) {
+	r := newRig(t)
+	r.b.S.SetPrompt("writer_style", "- Answer yes or no questions with one word first.\n- Never mention the weather.", r.now)
+	p, ok := r.b.checkProposal("unwrite", "2", "Never mention the weather.", "Thomas said no to dropping weather updates.", nil)
+	if !ok || p.Before != "Never mention the weather." {
+		t.Fatalf("proposal not taken: %+v %v", p, ok)
+	}
+	p.Status, p.CreatedAt = "pending", r.now
+	p, _ = r.b.S.AddProposal(p)
+	if _, err := r.b.DecideProposal(p.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.b.S.Prompt("writer_style"); strings.Contains(got, "weather") || !strings.Contains(got, "yes or no") {
+		t.Errorf("writer_style after unwrite: %q", got)
+	}
+	if _, ok := r.b.checkProposal("unwrite", "9", "x", "y", nil); ok {
+		t.Error("took a line that does not exist")
+	}
+}
+
+func TestHerRoom(t *testing.T) {
+	r := newRig(t)
+	room := r.b.HerRoom()
+	if room.Clarke.At != "computer" || len(room.Objects) != 8 {
+		t.Fatalf("unexpected room: %+v", room)
+	}
+	r.say("hello")
+	if got := r.b.HerRoom().Clarke.Doing; !strings.Contains(got, "Talking") {
+		t.Errorf("doing while talking: %q", got)
+	}
+	r.b.S.Set("state", "asleep")
+	if at := r.b.HerRoom().Clarke.At; at != "bed" {
+		t.Errorf("asleep but at %q", at)
+	}
+}
+
+func TestSkyOf(t *testing.T) {
+	for code, want := range map[int]string{0: "clear", 2: "cloudy", 3: "overcast", 45: "fog", 53: "drizzle", 63: "rain", 81: "rain", 73: "snow", 86: "snow", 95: "storm"} {
+		if got := skyOf(code); got != want {
+			t.Errorf("skyOf(%d) = %q, want %q", code, got, want)
+		}
+	}
+}
+
+func TestShePutsThingsWhereSheWants(t *testing.T) {
+	r := newRig(t)
+	if _, err := r.b.moveThing("radio", "under-window"); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.b.layout()["radio"]; got != "under-window" {
+		t.Fatalf("radio at %q", got)
+	}
+	// Moving onto the TV's place swaps the two.
+	res, err := r.b.moveThing("radio", "back-left")
+	if err != nil || res["swapped_with"] != "tv" || r.b.layout()["tv"] != "under-window" {
+		t.Fatalf("swap: %v %v %v", res, err, r.b.layout())
+	}
+	if _, err := r.b.moveThing("bed", "by-door"); err == nil {
+		t.Error("the bed fit by the door")
+	}
+	// The desk cannot be swapped into the small place under the window.
+	if _, err := r.b.moveThing("tv", "back-middle"); err == nil || r.b.layout()["computer"] != "back-middle" {
+		t.Errorf("desk swapped into a place too small for it: %v", err)
+	}
+	if _, err := r.b.moveThing("radio", "front-middle"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.b.moveThing("window", "back-left"); err == nil {
+		t.Error("moved the window")
+	}
+	if note := r.b.roomNote(); !strings.Contains(note, "Radio, at the front, in the middle") || !strings.Contains(note, "TV, under the window") {
+		t.Errorf("note does not follow her layout: %s", note)
+	}
+}
+
+func TestSheSeesThroughHerOwnEyes(t *testing.T) {
+	r := newRig(t)
+	sig, stop := r.b.Bus.Subscribe()
+	defer stop()
+	go func() {
+		for s := range sig {
+			if s.Kind == "room_look" {
+				id := s.Data.(map[string]any)["id"].(int64)
+				r.b.Seen(id, "data:image/jpeg;base64,AAAA")
+				return
+			}
+		}
+	}()
+	res := r.b.lookAt(context.Background(), "tv")
+	if !strings.Contains(res["seen"].(string), "own eyes") {
+		t.Fatalf("no still: %v", res)
+	}
+	if r.b.HerRoom().Clarke.Looking != "tv" {
+		t.Error("she is not looking at the TV")
+	}
+	if r.b.eyesStill() == "" || r.b.eyesStill() != "" {
+		t.Error("the still should be handed over exactly once")
+	}
+}
+
+func TestSeesWork(t *testing.T) {
+	for _, d := range []string{"I can see the code you're building for me.", "I can see your screen from here."} {
+		if !seesWork(d) {
+			t.Errorf("missed %q", d)
+		}
+	}
+	if seesWork("I can see you smiling.") {
+		t.Error("seeing them is not seeing their work")
+	}
+}
+
+func TestSheStaysInBedWhenSentToSleep(t *testing.T) {
+	r := newRig(t)
+	r.say("go to sleep now")
+	r.b.S.Set(turnedInKey, r.b.Now().Add(time.Second).Format(time.RFC3339))
+	if a := r.b.HerRoom().Clarke.Activity; a != "asleep" {
+		t.Fatalf("activity %q after being sent to bed", a)
+	}
+	if !r.b.turnedIn() {
+		t.Fatal("not turned in")
+	}
+	// Talking to her again wakes her.
+	r.now = r.now.Add(10 * time.Minute)
+	r.say("morning!")
+	if r.b.turnedIn() || r.b.HerRoom().Clarke.Activity == "asleep" {
+		t.Error("still asleep after being spoken to")
+	}
+}
+
+func TestRestingIsLyingInBedAwake(t *testing.T) {
+	r := newRig(t)
+	r.b.setRoomChoice(restingKey, "bed", 20*time.Minute)
+	v := r.b.HerRoom()
+	if v.Clarke.At != "bed" || v.Clarke.Activity != "resting" {
+		t.Errorf("resting: %+v", v.Clarke)
+	}
+}
+
+func TestWhatSheWonderedSheReadsUpOnAndTellsThem(t *testing.T) {
+	r := newRig(t)
+	cfg := r.b.Cfg.Get()
+	cfg.WebSearch = true
+	r.b.Cfg.Set(cfg)
+	r.b.S.SavePerson(store.Person{Name: "Gabriele", Relationship: "friend"}, r.now)
+	web := &fakeWeb{
+		results: []WebResult{{Title: "Qwen4", URL: "https://example.com/qwen4", Snippet: "An open model."}, {Title: "More", URL: "https://example.org/more", Snippet: "More."}},
+		page:    strings.Repeat("Qwen4 is a mixture of experts model with 35 billion parameters and about 3 billion active per token. ", 5),
+	}
+	r.b.Web = web
+	r.b.wantToLookUp(cfg, "Qwen4 language model", "He said I run on it now.")
+	r.b.wantToLookUp(cfg, "what Gabriele does at Gentoo", "He mentioned it.")
+	r.b.wantToLookUp(cfg, cfg.UserName+" birthday", "")
+	var list []toLearn
+	r.b.S.GetJSON(learnKey, &list)
+	if len(list) != 1 || list[0].Topic != "Qwen4 language model" {
+		t.Fatalf("a topic naming someone must not go online; got %+v", list)
+	}
+	var asked string
+	r.fake.Handlers["learn"] = func(q llm.Request) (string, error) {
+		asked = q.Messages[0].Content
+		return "Qwen4 has 35 billion parameters, about 3 billion active per token (example.com).", nil
+	}
+	r.b.learnAsleep(context.Background())
+	if !strings.Contains(asked, "mixture of experts") {
+		t.Errorf("she did not read the page, only the results:\n%s", asked)
+	}
+	read := 0
+	for _, a := range web.asked {
+		if strings.HasPrefix(a, "https://") {
+			read++
+		}
+	}
+	if read != learnPages {
+		t.Errorf("want %d pages read, got %d: %v", learnPages, read, web.asked)
+	}
+	held, _ := r.b.S.Intentions()
+	found := false
+	for _, i := range held {
+		if i.Kind == "found" && i.Text == "Qwen4 language model" && strings.Contains(i.Facts, "35 billion") && i.Reason != "" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("she kept nothing to tell them about: %+v", held)
+	}
+}
+
+func TestMissedNightsAreSleptAtTheNextQuietStretch(t *testing.T) {
+	r := newRig(t)
+	cfg := r.b.Cfg.Get()
+	cfg.SleepHour = 2
+	at := func(day, hour int) time.Time { return time.Date(2026, 11, day, hour, 0, 0, 0, time.Local) }
+
+	// Slept last night: no sleep in the afternoon.
+	r.b.S.Set("last_sleep_at", at(20, 3).Format(time.RFC3339))
+	r.b.S.Set("last_sleep_day", "2026-11-20")
+	if r.b.shouldSleep(cfg, at(20, 15)) {
+		t.Error("she slept last night and should not sleep in the afternoon")
+	}
+	// Three nights missed: she sleeps at the next quiet stretch.
+	if !r.b.shouldSleep(cfg, at(23, 15)) {
+		t.Error("after three nights without sleep she should catch up")
+	}
+	// But not while they are talking.
+	r.b.S.AddEvent(store.Event{At: at(23, 14).Add(30 * time.Minute), Kind: "user_msg", Text: "hey"})
+	if r.b.shouldSleep(cfg, at(23, 15)) {
+		t.Error("she should not fall asleep half an hour after being talked to")
+	}
+	// Her own hour still works as before.
+	if !r.b.shouldSleep(cfg, at(24, 3)) {
+		t.Error("she should sleep at her hour")
+	}
+}
+
+func TestNumbersSaidAnotherWayAreStillTheFacts(t *testing.T) {
+	facts := `{"says":"Trickone has 1,798 followers and 1150 subscribers. Michael Reeves was born in 1997. The tower is 2,400,000 bricks."}`
+	for _, draft := range []string{
+		"They have about 1.8K followers and 1.2K subscribers.",
+		"He was born in '97.",
+		"About 2.4 million bricks.",
+	} {
+		if bad := unsupportedNumbers(draft, facts); len(bad) > 0 {
+			t.Errorf("%q: flagged %v, but they are in the facts", draft, bad)
+		}
+	}
+	if bad := unsupportedNumbers("He has 5 million followers.", facts); len(bad) == 0 {
+		t.Error("a number in none of the facts was let through")
+	}
+}
+
+func TestReachOutOpensItsOwnSessionUnlessOneMatches(t *testing.T) {
+	r := newRig(t)
+	r.fake.Handlers["writer"] = func(llm.Request) (string, error) { return "I looked it up last night.", nil }
+	cfg := r.b.Cfg.Get()
+	sessionOf := func() int64 {
+		evs, _ := r.b.S.RecentEvents(1, "initiative")
+		if len(evs) != 1 {
+			t.Fatalf("want an initiative, got %+v", evs)
+		}
+		return evs[0].SessionID
+	}
+	deliver := func(topic string) {
+		i, _ := r.b.S.AddIntention(store.Intention{Kind: "found", Text: topic, Reason: "curious", TriggerAt: r.now, ExpiresAt: r.now.Add(time.Hour), CreatedAt: r.now})
+		if err := r.b.deliver(context.Background(), cfg, i); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// In the middle of a talk about something else: a session of its own,
+	// and his talk stays the current one.
+	if _, err := r.say("what should I cook tonight?"); err != nil {
+		t.Fatal(err)
+	}
+	talk, _ := r.b.CurrentSession()
+	r.now = r.now.Add(5 * time.Minute)
+	deliver("Mark Rober")
+	if got := sessionOf(); got == talk.ID {
+		t.Fatal("a reach-out about something else joined the session he is talking in")
+	}
+	if cur, _ := r.b.CurrentSession(); cur.ID != talk.ID {
+		t.Fatalf("the current session moved to the reach-out's (%d) while he was talking (%d)", cur.ID, talk.ID)
+	}
+
+	// A talk where the topic came up takes it.
+	r.now = r.now.Add(time.Minute)
+	if _, err := r.say("have you seen any of Mark Rober's videos?"); err != nil {
+		t.Fatal(err)
+	}
+	rober, _ := r.b.CurrentSession()
+	first := sessionOf()
+	r.now = r.now.Add(3 * time.Hour)
+	if _, err := r.say("anyway, what is the weather like?"); err != nil {
+		t.Fatal(err)
+	}
+	weather, _ := r.b.CurrentSession()
+	if weather.ID == rober.ID {
+		t.Fatal("the rig should have started a new session after the long silence")
+	}
+	r.now = r.now.Add(time.Minute)
+	deliver("Mark Rober")
+	if got := sessionOf(); got != rober.ID && got != first {
+		t.Fatalf("the second reach-out about Mark Rober went to session %d, not the talk about him (%d) or the first note (%d)", got, rober.ID, first)
+	}
+}
+
+// fakeBrowser stands in for her browser: every page is the same rendered
+// HTML, with one picture.
+type fakeBrowser struct {
+	html  string
+	read  []string
+	shots int
+}
+
+func (f *fakeBrowser) Read(_ context.Context, address string) (BrowsedPage, error) {
+	f.read = append(f.read, address)
+	return BrowsedPage{URL: address, Title: "Rendered", HTML: f.html, Shot: []byte("jpeg"),
+		Pictures: []WebPicture{{URL: "https://example.com/rover.jpg", Alt: "The rover on Mars"}}}, nil
+}
+
+func (f *fakeBrowser) Picture(_ context.Context, address string) ([]byte, error) {
+	f.shots++
+	return bytes.Repeat([]byte{0xff}, 20_000), nil
+}
+
+func TestWebReadUsesHerBrowserForScriptPages(t *testing.T) {
+	r := newRig(t)
+	cfg := r.b.Cfg.Get()
+	cfg.WebSearch = true
+	r.b.Cfg.Set(cfg)
+	r.b.Web = &fakeWeb{page: "Plain reader text."}
+	br := &fakeBrowser{html: `<html><head><title>Rover</title></head><body><article><p>` + strings.Repeat("The rover drove across the crater floor today. ", 20) + `</p></article></body></html>`}
+	r.b.Browser = br
+	out, err := r.b.runTool(context.Background(), StepCall{Tool: "web.read", URL: "https://example.com/rover"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := out.(map[string]any)
+	if !strings.Contains(m["text"].(string), "crater floor") || m["on_screen"] == nil {
+		t.Fatalf("the page should be read from what her browser rendered and be on her monitor: %+v", m)
+	}
+	if s := r.b.Screen(); s == nil || s.Site != "example.com" {
+		t.Fatalf("the page should be on her monitor, got %+v", s)
+	}
+}
+
+func TestWebPictureGoesUnderHerReply(t *testing.T) {
+	r := newRig(t)
+	cfg := r.b.Cfg.Get()
+	cfg.WebSearch = true
+	r.b.Cfg.Set(cfg)
+	r.b.SightDir = t.TempDir()
+	r.b.Web = &fakeWeb{results: []WebResult{{Title: "Curiosity rover", URL: "https://example.com/curiosity", Snippet: "A car-sized rover."}}}
+	br := &fakeBrowser{html: `<html><body><article><p>` + strings.Repeat("Curiosity is a car-sized rover. ", 20) + `</p></article></body></html>`}
+	r.b.Browser = br
+	r.fake.Handlers["route"] = func(llm.Request) (string, error) {
+		return `{"intent":"web","mode":"once","steps":[{"tool":"web.picture","query":"Curiosity rover"}]}`, nil
+	}
+	r.fake.Handlers["writer"] = func(llm.Request) (string, error) { return "Here it is, from example.com.", nil }
+	if _, err := r.say("show me a picture of the Curiosity rover"); err != nil {
+		t.Fatal(err)
+	}
+	evs, _ := r.b.S.RecentEvents(1, "nova_msg")
+	var meta struct {
+		ImageIDs  []int64  `json:"image_ids"`
+		ImageFrom []string `json:"image_from"`
+	}
+	if len(evs) != 1 || json.Unmarshal(evs[0].Meta, &meta) != nil || len(meta.ImageIDs) != 1 || meta.ImageFrom[0] != "example.com" {
+		t.Fatalf("her reply should carry the picture and where it is from, got %+v", evs)
+	}
+
+	// Someone they know is never looked for online.
+	r.b.S.SavePerson(store.Person{Name: "Bethany", Relationship: "wife"}, r.now)
+	web := &fakeWeb{}
+	r.b.Web = web
+	out, err := r.b.runTool(context.Background(), StepCall{Tool: "web.picture", Query: "Bethany at the beach"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(web.asked) != 0 || out.(map[string]any)["not_searched"] == nil {
+		t.Fatalf("a picture of someone they know went online: %v %+v", web.asked, out)
+	}
+}
+
+func TestPeoplePictureSendsHerOwnPicture(t *testing.T) {
+	r := newRig(t)
+	r.b.SightDir = t.TempDir()
+	p, _ := r.b.S.SavePerson(store.Person{Name: "Bethany", Relationship: "wife"}, r.now)
+	img, err := r.b.keepPicture("face", []byte("jpeg"), r.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.b.S.AddFace(store.Face{At: r.now, ImageID: img.ID, PersonID: p.ID, Status: "confirmed", Score: 0.9})
+	out, err := r.b.runTool(context.Background(), StepCall{Tool: "people.picture", Name: "Bethany"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, _, from := r.b.takeSent()
+	if len(ids) != 1 || ids[0] != img.ID || from[0] != "your memory" {
+		t.Fatalf("her own picture of Bethany should go with the reply: %+v %v", out, ids)
 	}
 }

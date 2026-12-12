@@ -31,22 +31,40 @@ type SleepReport struct {
 }
 
 func (b *Brain) shouldSleep(cfg config.Config, now time.Time) bool {
-	h := now.Hour()
-	if h < cfg.SleepHour || h >= cfg.SleepHour+4 || b.S.Get("last_sleep_day") == dayKey(now) {
+	if b.S.Get("last_sleep_day") == dayKey(now) {
 		return false
 	}
 	last, _ := b.S.RecentEvents(1, "user_msg")
-	return len(last) == 0 || now.Sub(last[0].At) > 30*time.Minute
+	quiet := func(d time.Duration) bool { return len(last) == 0 || now.Sub(last[0].At) > d }
+	if h := now.Hour(); h >= cfg.SleepHour && h < cfg.SleepHour+4 {
+		return quiet(30 * time.Minute)
+	}
+	// Missed nights (the computer was off at her hour) are caught up at
+	// the next quiet stretch, so she never goes days without sleeping.
+	slept, err := time.Parse(time.RFC3339, b.S.Get("last_sleep_at"))
+	return err == nil && now.Sub(slept) > catchUpAfter && quiet(time.Hour)
 }
+
+// catchUpAfter is how long she goes without sleep before she sleeps at
+// the next quiet stretch instead of waiting for her hour.
+const catchUpAfter = 30 * time.Hour
 
 // Sleep runs a sleep now, whatever the hour.
 func (b *Brain) Sleep(ctx context.Context) (SleepReport, error) {
+	// The day's last reply is filed before she sleeps on it.
+	b.after.Lock()
+	defer b.after.Unlock()
 	b.turn.Lock()
 	defer b.turn.Unlock()
 	return b.sleepLocked(ctx)
 }
 
 func (b *Brain) wake(now time.Time) {
+	if b.Rest != nil {
+		if err := b.Rest(context.Background(), false); err != nil {
+			b.Log.Printf("sleep: resting the sleeper model: %v", err)
+		}
+	}
 	b.S.Set("state", "awake")
 	b.S.Set("awake_since", now.Format(time.RFC3339))
 	b.Bus.Publish("state", "awake")
@@ -64,6 +82,10 @@ type reflectOut struct {
 		Question string `json:"question"`
 		Why      string `json:"why"`
 	} `json:"wonder"`
+	LookUp []struct {
+		Topic string `json:"topic"`
+		Why   string `json:"why"`
+	} `json:"look_up"`
 	Proposals []struct {
 		Kind   string `json:"kind"`
 		Target string `json:"target"`
@@ -113,6 +135,9 @@ func (b *Brain) sleepLocked(ctx context.Context) (SleepReport, error) {
 		}
 	}
 	finish := func() {
+		// Faces she saw and does not know become questions for the
+		// morning; pictures of strangers kept too long are let go.
+		b.faceQuestions(now)
 		// What she has slept on leaves the list of open sessions.
 		b.closeSessions(ctx, now)
 		b.S.Set("last_sleep_at", now.Format(time.RFC3339))
@@ -133,12 +158,32 @@ func (b *Brain) sleepLocked(ctx context.Context) (SleepReport, error) {
 	}
 	if lived == 0 {
 		report.Skipped = "nothing happened since the last sleep"
+		// A quiet day still leaves books and podcasts waiting for the
+		// night.
+		if b.nightWork() {
+			b.S.Set("state", "asleep")
+			b.Bus.Publish("state", "asleep")
+			if b.Rest != nil {
+				if err := b.Rest(ctx, true); err != nil {
+					b.Log.Printf("sleep: resting the waking models: %v", err)
+				}
+			}
+			b.readAsleep(ctx)
+			b.listenAsleep(ctx)
+			b.learnAsleep(ctx)
+		}
 		finish()
 		return report, nil
 	}
 
 	b.S.Set("state", "asleep")
 	b.Bus.Publish("state", "asleep")
+	// The waking models make room for the sleeper before it loads.
+	if b.Rest != nil {
+		if err := b.Rest(ctx, true); err != nil {
+			b.Log.Printf("sleep: resting the waking models: %v", err)
+		}
+	}
 
 	// ----- a second look -----
 	// Memory capture runs once, in passing, after each reply, and a small
@@ -209,8 +254,8 @@ func (b *Brain) sleepLocked(ctx context.Context) (SleepReport, error) {
 		"",
 		"Your values:",
 		b.valuesList(),
-		"How you have learned to write:",
-		style,
+		"How you have learned to write (numbered):",
+		numbered(style),
 		"",
 		"What you know about " + cfg.UserName + ":",
 		b.knownFacts(25),
@@ -219,18 +264,21 @@ func (b *Brain) sleepLocked(ctx context.Context) (SleepReport, error) {
 		"Give:",
 		"Lines marked [mistake] are things you got wrong today, or that " + cfg.UserName + " corrected. Take them seriously: when the same kind of mistake shows up more than once, that is what a proposal is for.",
 		"Lines marked [feedback] are replies " + cfg.UserName + " marked as good or not good. They are the best evidence you have of how to talk to them: when the good ones have something in common that the bad ones lack, that is a writing proposal.",
-		"- journal: a short diary entry for the day, three to five sentences.",
+		"- journal: a short diary entry for the day, three to five sentences. Lines marked [nova_msg] are what you said, not what you did: saying you would watch, check or keep track of something is not doing it. Only what tools did (in \"How your plans went\") and what " + cfg.UserName + " told you happened.",
 		"- reflections: one or two things you now understand that you did not this morning: something concrete about " + cfg.UserName + ", or about how to be better company for them. One plain sentence each, in everyday words. No poetry, no statements about silence, safety or your purpose. For each, evidence lists the numbers of the lines of your day it comes from; a reflection you cannot point to a line for does not belong here. importance 1 to 5.",
 		"- share: one thing you want to say or ask " + cfg.UserName + " in the morning, in one plain sentence, or \"\" if there is none worth it. Most nights it is \"\".",
 		"- wonder: up to two questions you would like to ask " + cfg.UserName + " some time, about something in their life that came up today and that you do not know: who someone is, what they do, how something turned out, what they like. Ask the way a friend would: one short, plain question about something real. Good: \"What do you do for work?\", \"Who is Rex?\", \"How long have you been diving?\" Bad: \"What does that mean to you?\", or anything about feelings behind a word. Give why you want to know. Never ask what is already in what you know. An empty list is fine.",
-		"- proposals: up to three changes to yourself, only where today gives a concrete reason. Do not repeat a declined proposal.",
+		"- look_up: up to three things about the world you want to read up on tonight: something that came up today that you did not know well, said you would look into, or are simply curious about (a film, a technology, a place, some history, a topic from a podcast). Each topic is a short web search of a few words. A search leaves this computer, so it holds only the topic: never the names of " + cfg.UserName + " or the people they know, and nothing about their health, money or home. why says what made you curious. An empty list is fine.",
+		"- proposals: up to three changes to yourself, only where today gives a concrete reason. Do not repeat a declined proposal. A declined proposal means " + cfg.UserName + " said no to it: the opposite stands, so never read it as them wanting what it says.",
 		`  kind "value": target is the number of the value to change, or "new". after is the new wording.`,
 		`  kind "writing": target is "". after is one instruction for how you write.`,
+		`  kind "unwrite": target is the number of a line under "How you have learned to write" that no longer fits or that today showed to be wrong. after is that line. reason says what happened. You may question your own rules: say so when one is wrong.`,
 		`  kind "planning": target is an intent (weather, calendar, memory, people, chat). after is "once" or "steps".`,
+		`  kind "bug": something in the platform you run on that keeps failing, from "What failed today" below; only one that failed more than once, or that ` + cfg.UserName + ` noticed. target is "". after is one plain line for ` + cfg.UserName + ` to fix it from: which step failed, how often, and the reason it gave. Never a bug about ` + cfg.UserName + ` or about how you talk.`,
 		"  reason: what happened today that makes you want this.",
 		"Most nights there is nothing to propose. An empty list is a good answer.",
 	}, "\n")
-	user := "Your day:\n" + stream.String() + "\nHow your plans went:\n" + runStats(runs) + "\nWhen you reached out first:\n" + reach.String()
+	user := "Your day:\n" + stream.String() + "\nHow your plans went:\n" + runStats(runs) + "\nWhat failed today:\n" + failureNotes(runs) + "\nWhen you reached out first:\n" + reach.String()
 
 	var out reflectOut
 	if err := b.ask(ctx, llm.Request{
@@ -294,6 +342,9 @@ func (b *Brain) sleepLocked(ctx context.Context) (SleepReport, error) {
 		}
 	}
 	b.wonderAboutGaps(cfg)
+	for _, l := range out.LookUp {
+		b.wantToLookUp(cfg, l.Topic, l.Why)
+	}
 	for _, p := range out.Proposals {
 		if prop, ok := b.checkProposal(p.Kind, p.Target, p.After, p.Reason, vals); ok {
 			prop.CreatedAt = now
@@ -302,6 +353,13 @@ func (b *Brain) sleepLocked(ctx context.Context) (SleepReport, error) {
 			}
 		}
 	}
+
+	// ----- read and listen -----
+	// The sleeper is loaded and the night is quiet: the time for books
+	// and podcasts.
+	b.readAsleep(ctx)
+	b.listenAsleep(ctx)
+	b.learnAsleep(ctx)
 
 	// ----- tidy -----
 	report.Tidied = b.tidy(ctx, cfg, now)
@@ -337,7 +395,16 @@ func (b *Brain) checkProposal(kind, target, after, reason string, vals []store.V
 		}
 		p.Target, p.Before = strconv.FormatInt(v.ID, 10), v.Text
 		return p, true
-	case "writing":
+	case "writing", "bug":
+		return p, true
+	case "unwrite":
+		lines := styleLines(b.S.Prompt("writer_style"))
+		n, err := strconv.Atoi(strings.TrimPrefix(target, "#"))
+		if err != nil || n < 1 || n > len(lines) {
+			return p, false
+		}
+		line := strings.TrimPrefix(lines[n-1], "- ")
+		p.Target, p.Before, p.After = strconv.Itoa(n), line, "Drop this rule of mine: "+line
 		return p, true
 	case "planning":
 		target = strings.ToLower(target)
@@ -364,6 +431,10 @@ func (b *Brain) checkProposal(kind, target, after, reason string, vals []store.V
 	return p, false
 }
 
+// bugList is where the bugs she reports go once approved: the list
+// the user keeps for work on the platform she runs on.
+const bugList = "cosmos platform tasks"
+
 // DecideProposal applies or declines a pending proposal.
 func (b *Brain) DecideProposal(id int64, approve bool) (store.Proposal, error) {
 	p, err := b.S.GetProposal(id)
@@ -375,9 +446,27 @@ func (b *Brain) DecideProposal(id int64, approve bool) (store.Proposal, error) {
 	}
 	now := b.Now()
 	cfg := b.Cfg.Get()
+	if p.Kind == "bug" {
+		// A bug report is not a rule about her: approved, it goes on the
+		// list of things to fix in the platform.
+		status, text := "declined", cfg.UserName+" did not take up a bug I reported: "+clip(p.After, 160)
+		if approve {
+			if _, err := b.S.AddListItem(listName(bugList), "Bug: "+clip(p.After, 200), now); err != nil {
+				return p, err
+			}
+			b.Bus.Publish("lists", nil)
+			status, text = "approved", cfg.UserName+" put a bug I reported on the "+bugList+" list: "+clip(p.After, 160)
+		}
+		b.S.DecideProposal(id, status, now)
+		b.S.AddEvent(store.Event{At: now, Kind: "system", Actor: cfg.UserName, Text: text, Importance: 3})
+		p.Status = status
+		b.Bus.Publish("proposals", nil)
+		return p, nil
+	}
 	if !approve {
 		b.S.DecideProposal(id, "declined", now)
-		b.S.AddEvent(store.Event{At: now, Kind: "system", Actor: cfg.UserName, Text: cfg.UserName + " declined my proposed change: " + clip(p.After, 160), Importance: 3})
+		b.S.AddEvent(store.Event{At: now, Kind: "system", Actor: cfg.UserName, Text: cfg.UserName + " said no to a rule I proposed, so this is NOT how they want me to behave: " + clip(p.After, 160), Importance: 3})
+		b.dropReflectionsOf(cfg, p)
 		p.Status = "declined"
 		b.Bus.Publish("proposals", nil)
 		return p, nil
@@ -402,6 +491,14 @@ func (b *Brain) DecideProposal(id int64, approve bool) (store.Proposal, error) {
 			lines = lines[len(lines)-8:]
 		}
 		err = b.S.SetPrompt("writer_style", strings.Join(lines, "\n"), now)
+	case "unwrite":
+		kept := []string{}
+		for _, l := range styleLines(b.S.Prompt("writer_style")) {
+			if strings.TrimPrefix(l, "- ") != p.Before {
+				kept = append(kept, l)
+			}
+		}
+		err = b.S.SetPrompt("writer_style", strings.Join(kept, "\n"), now)
 	case "planning":
 		err = b.S.Set("planning."+p.Target, p.After)
 	default:
@@ -411,10 +508,72 @@ func (b *Brain) DecideProposal(id int64, approve bool) (store.Proposal, error) {
 		return p, err
 	}
 	b.S.DecideProposal(id, "approved", now)
-	b.S.AddEvent(store.Event{At: now, Kind: "system", Actor: cfg.UserName, Text: cfg.UserName + " approved my change: " + clip(p.After, 160), Importance: 4})
+	b.S.AddEvent(store.Event{At: now, Kind: "system", Actor: cfg.UserName, Text: cfg.UserName + " said yes to a change I proposed, so this is now how they want me to behave: " + clip(p.After, 160), Importance: 4})
 	p.Status = "approved"
 	b.Bus.Publish("proposals", nil)
 	return p, nil
+}
+
+// styleLines are the non-empty lines of how she has learned to write.
+func styleLines(style string) []string {
+	lines := []string{}
+	for _, l := range strings.Split(style, "\n") {
+		if strings.TrimSpace(l) != "" {
+			lines = append(lines, strings.TrimSpace(l))
+		}
+	}
+	return lines
+}
+
+// numbered puts a number in front of each line, so a proposal can name one.
+func numbered(style string) string {
+	lines := styleLines(style)
+	if len(lines) == 0 {
+		return style
+	}
+	for i, l := range lines {
+		lines[i] = fmt.Sprintf("%d. %s", i+1, strings.TrimPrefix(l, "- "))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// dropReflectionsOf archives the reflections written the same night as a
+// declined proposal that say the same thing. Left in, a declined "do not
+// send weather updates" lived on as a reflection and kept steering her.
+func (b *Brain) dropReflectionsOf(cfg config.Config, p store.Proposal) {
+	stems := func(text string) map[string]bool {
+		out := map[string]bool{}
+		for _, t := range tokens(text) {
+			if t == strings.ToLower(cfg.UserName) {
+				continue
+			}
+			if len(t) > 4 {
+				t = t[:4]
+			}
+			out[t] = true
+		}
+		return out
+	}
+	rule := stems(p.After + " " + p.Reason)
+	mems, err := b.S.Memories()
+	if err != nil {
+		return
+	}
+	for _, m := range mems {
+		if m.Kind != "reflection" || m.CreatedAt.Sub(p.CreatedAt).Abs() > time.Minute {
+			continue
+		}
+		shared := 0
+		for s := range stems(m.Content) {
+			if rule[s] {
+				shared++
+			}
+		}
+		if shared >= 3 {
+			b.S.SetMemoryArchived(m.ID, true)
+			b.Log.Printf("sleep: archived reflection %d, it says what declined proposal %d said", m.ID, p.ID)
+		}
+	}
 }
 
 // ---------- tidying memory ----------
