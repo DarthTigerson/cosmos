@@ -140,7 +140,7 @@ func (s *Server) markCall(id string, video bool, spent time.Duration) {
 		}
 		return
 	}
-	sess, ok := s.B.CurrentSession()
+	sess, ok := s.B.ChatSession()
 	if !ok {
 		sess = s.B.NewSession()
 	}

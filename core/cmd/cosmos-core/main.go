@@ -93,8 +93,16 @@ func main() {
 	}
 	b.E = client
 	b.PodDir = filepath.Join(*data, "podcasts")
+	b.WatchDir = filepath.Join(*data, "watched")
+	if eyes := (&voice.Eyes{}); eyes.Missing() == "" {
+		b.Eyes = eyes
+		defer eyes.Stop()
+	} else {
+		log.Printf("watching: no eyes for her TV: %s", eyes.Missing())
+	}
 	b.BookDir = filepath.Join(*data, "books")
 	b.PracticeDir = filepath.Join(*data, "practice")
+	b.ScreensaverPath = filepath.Join(*data, "room", "screensaver.html")
 	b.MCP = mcp.NewManager()
 	univ := &brain.MCPUniverse{M: b.MCP, Server: func() string { return cfg.Get().PracticeServer }}
 	// The vIDE server cannot take screenshots; the app draws the page.
@@ -149,10 +157,15 @@ func main() {
 	senses := voice.DefaultSenses(speaker.Dir)
 	defer senses.Stop()
 	b.Senses, b.SightDir = senses, filepath.Join(*data, "sight")
+	b.Sounds = senses
 	// Her own sealed browser, the app's Electron, started when she first reads a page.
 	if br := brain.FindBrowser(); br != nil {
 		b.Browser = br
 		defer br.Stop()
+	}
+	// Claude, for her to ask about her builds; only when the command is here.
+	if c := brain.FindClaude(); c != nil {
+		b.Claude = c
 	}
 	apiServer := &api.Server{B: b, Token: token, Launch: launch, ModelDirs: modelDirs, Voice: speaker, Hearing: hearing, Senses: senses, Addr: ln.Addr().String(), DataDir: *data}
 	srv := &http.Server{Handler: apiServer.Handler()}

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,7 +22,12 @@ type fakeJellyfin struct {
 	lastPath  string
 	lastQuery string
 	gotToken  string
+	lastAuth  string
 	infos     int
+	// film, when set, is what a transcode sends: slowly, always from its
+	// beginning whatever range is asked (as the real server does).
+	film       []byte
+	transcodes atomic.Int32
 	// empty: the user sees no library at all.
 	empty bool
 }
@@ -37,7 +43,7 @@ func newFakeJellyfin(t *testing.T) *fakeJellyfin {
 	f := &fakeJellyfin{}
 	items := map[string]string{
 		jfMovie:   `{"Id":"` + jfMovie + `","Name":"Blade Runner","Type":"Movie","ProductionYear":1982,"RunTimeTicks":71400000000,"ImageTags":{"Primary":"x"},"MediaSources":[{"Container":"mov,mp4,m4a","MediaStreams":[{"Type":"Video","Codec":"h264"},{"Type":"Audio","Codec":"aac"}]}]}`,
-		jfEpisode: `{"Id":"` + jfEpisode + `","Name":"Pilot","Type":"Episode","SeriesName":"Severance","ParentIndexNumber":1,"IndexNumber":1,"ProductionYear":2022,"RunTimeTicks":18000000000,"MediaSources":[{"Container":"matroska,webm","MediaStreams":[{"Type":"Video","Codec":"hevc"}]}]}`,
+		jfEpisode: `{"Id":"` + jfEpisode + `","Name":"Pilot","Type":"Episode","SeriesName":"Severance","ParentIndexNumber":1,"IndexNumber":1,"ProductionYear":2022,"RunTimeTicks":18000000000,"MediaSources":[{"Id":"ms2","Container":"matroska,webm","MediaStreams":[{"Type":"Video","Codec":"hevc"},{"Index":2,"Type":"Subtitle","Codec":"ass","Language":"eng","DisplayTitle":"English - Signs","IsTextSubtitleStream":true},{"Index":3,"Type":"Subtitle","Codec":"subrip","Language":"eng","DisplayTitle":"English - SUBRIP","IsTextSubtitleStream":true}]}]}`,
 		jfShow:    `{"Id":"` + jfShow + `","Name":"Severance","Type":"Series","ProductionYear":2022}`,
 		jfMkv:     `{"Id":"` + jfMkv + `","Name":"Dune","Type":"Movie","ProductionYear":2021,"RunTimeTicks":90000000000,"MediaSources":[{"Container":"matroska,webm","MediaStreams":[{"Type":"Video","Codec":"hevc"},{"Type":"Audio","Codec":"eac3"}]}]}`,
 	}
@@ -96,7 +102,17 @@ func newFakeJellyfin(t *testing.T) *fakeJellyfin {
 		http.NotFound(w, r)
 	}))
 	mux.HandleFunc("GET /Videos/{id}/{rest}", authed(func(w http.ResponseWriter, r *http.Request) {
-		f.lastRange, f.lastPath, f.lastQuery = r.Header.Get("Range"), r.URL.Path, r.URL.RawQuery
+		f.lastRange, f.lastPath, f.lastQuery, f.lastAuth = r.Header.Get("Range"), r.URL.Path, r.URL.RawQuery, r.Header.Get("Authorization")
+		if f.film != nil && r.PathValue("rest") == "stream.mp4" {
+			f.transcodes.Add(1)
+			w.Header().Set("Content-Type", "video/mp4")
+			for i := 0; i < len(f.film); i += 1000 {
+				w.Write(f.film[i:min(i+1000, len(f.film))])
+				w.(http.Flusher).Flush()
+				time.Sleep(time.Millisecond)
+			}
+			return
+		}
 		if f.lastRange != "" {
 			w.Header().Set("Content-Range", "bytes 0-3/100")
 			w.Header().Set("Accept-Ranges", "bytes")
@@ -107,6 +123,10 @@ func newFakeJellyfin(t *testing.T) *fakeJellyfin {
 		}
 		w.Header().Set("Content-Type", "video/mp4")
 		io.WriteString(w, "whole")
+	}))
+	mux.HandleFunc("GET /Videos/{id}/{ms}/Subtitles/{idx}/0/Stream.srt", authed(func(w http.ResponseWriter, r *http.Request) {
+		f.lastPath, f.lastAuth = r.URL.Path, r.Header.Get("Authorization")
+		io.WriteString(w, "1\r\n00:00:05,200 --> 00:00:07,000\r\n<i>Who are you?</i>\r\n\r\n2\r\n00:01:40,000 --> 00:01:42,000\r\n{\\an8}It was me\\Nall along.\r\n\r\n3\r\n00:01:42,000 --> 00:01:43,000\r\n[door slams]\r\n")
 	}))
 	mux.HandleFunc("POST /Items/{id}/PlaybackInfo", authed(func(w http.ResponseWriter, r *http.Request) {
 		f.infos++

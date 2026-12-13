@@ -47,11 +47,22 @@ func (b *Brain) CurrentSession() (store.Session, bool) {
 	return s, true
 }
 
+// ChatSession is the open session that talk with the user goes in: the
+// current one, unless it is one of her talks with Claude, which only she
+// and Claude write in.
+func (b *Brain) ChatSession() (store.Session, bool) {
+	s, ok := b.CurrentSession()
+	if !ok || s.StartedBy == "claude" {
+		return store.Session{}, false
+	}
+	return s, true
+}
+
 // sessionFor returns the session a message arriving now belongs to,
 // starting a new one after sleep or a long silence. A session the user
 // opened by hand is continued however long it has been.
 func (b *Brain) sessionFor(now time.Time, startedBy string) store.Session {
-	if s, ok := b.CurrentSession(); ok {
+	if s, ok := b.ChatSession(); ok {
 		pinned := b.S.Get("session_pinned") != ""
 		if pinned || s.Messages == 0 || now.Sub(s.EndedAt) < sessionGap {
 			return s
@@ -136,6 +147,9 @@ func (b *Brain) carryOver(cfg config.Config, current int64) string {
 			continue
 		}
 		line := "- " + s.StartedAt.Format("15:04") + " " + s.Title
+		if s.StartedBy == "claude" {
+			line += " (a talk you had with Claude, not with " + cfg.UserName + ")"
+		}
 		if s.Summary != "" {
 			line += ": " + s.Summary
 		}

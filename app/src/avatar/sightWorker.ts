@@ -341,6 +341,44 @@ function seenAs(fx: number, fy: number, points: unknown, shown: Copied | undefin
   return { watching, x: 0, y: 0 }
 }
 
+// ---------- the room in view ----------
+
+// Now and then the whole picture is glanced at: made tiny and grey and
+// held against the last one sent. Only when the room has changed enough (a
+// person comes or goes, something is held up) is it sent on, small, for
+// her quick eyes to put into words; the core keeps only the words.
+const SCENE_CHANGE = 0.1
+let lastScene: Uint8Array | null = null
+
+function sceneGlance(picture: ImageBitmap): Uint8Array {
+  const c = new OffscreenCanvas(16, 16)
+  const g = c.getContext('2d', { willReadFrequently: true })!
+  g.drawImage(picture, 0, 0, 16, 16)
+  const px = g.getImageData(0, 0, 16, 16).data
+  const out = new Uint8Array(256)
+  for (let i = 0; i < 256; i++) out[i] = (px[i * 4] * 299 + px[i * 4 + 1] * 587 + px[i * 4 + 2] * 114) / 1000
+  return out
+}
+
+async function scene(picture: ImageBitmap): Promise<string | null> {
+  const now = sceneGlance(picture)
+  let d = 1
+  if (lastScene) {
+    d = 0
+    for (let i = 0; i < 256; i++) d += Math.abs(now[i] - lastScene[i])
+    d /= 256 * 255
+  }
+  if (d < SCENE_CHANGE) return null
+  lastScene = now
+  const c = new OffscreenCanvas(picture.width, picture.height)
+  c.getContext('2d')!.drawImage(picture, 0, 0)
+  const blob = await c.convertToBlob({ type: 'image/jpeg', quality: 0.7 })
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  let bin = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(bin)
+}
+
 self.onmessage = (e: MessageEvent) => {
   const m = e.data
   if (m.kind === 'start') {
@@ -361,6 +399,16 @@ self.onmessage = (e: MessageEvent) => {
     faceFrom(picture)
       .then((f) => {
         if (f) self.postMessage({ kind: 'face', face: { ...f, seconds } })
+      })
+      .catch(() => {})
+      .finally(() => picture.close())
+    return
+  }
+  if (m.kind === 'scene') {
+    const picture = m.picture as ImageBitmap
+    scene(picture)
+      .then((jpeg) => {
+        if (jpeg) self.postMessage({ kind: 'scene', jpeg })
       })
       .catch(() => {})
       .finally(() => picture.close())

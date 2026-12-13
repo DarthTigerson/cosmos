@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/websocket"
@@ -211,6 +212,10 @@ func (s *Server) runCall(ws *websocket.Conn, phone bool) {
 		}
 	}()
 
+	// The last few seconds heard, so a sound that was not speech can be
+	// named (a door, a dog); one at a time, and never kept.
+	var recent []int16
+	var tagging atomic.Bool
 	var pending []int16
 	for {
 		var f wsFrame
@@ -227,6 +232,10 @@ func (s *Server) runCall(ws *websocket.Conn, phone bool) {
 		for len(pending) >= voice.Frame {
 			frame := pending[:voice.Frame:voice.Frame]
 			pending = pending[voice.Frame:]
+			recent = append(recent, frame...)
+			if over := len(recent) - 3*voice.Rate; over > 0 {
+				recent = recent[over:]
+			}
 			p, err := det.Speech(frame)
 			if err != nil {
 				// The detector stopped; carry on by loudness.
@@ -243,6 +252,13 @@ func (s *Server) runCall(ws *websocket.Conn, phone bool) {
 				c.send(map[string]string{"type": "start"})
 			case voice.Dropped:
 				c.send(map[string]string{"type": "dropped"})
+				if !c.phone && len(recent) >= voice.Rate && tagging.CompareAndSwap(false, true) {
+					wav := voice.WAV(append([]int16(nil), recent...))
+					go func() {
+						defer tagging.Store(false)
+						s.B.HeardInHisRoom(ctx, wav)
+					}()
+				}
 			case voice.Confirmed:
 				c.confirmed(append([]int16(nil), seg.SoFar()...))
 			case voice.Finished:

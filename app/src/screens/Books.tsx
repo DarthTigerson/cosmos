@@ -563,8 +563,8 @@ export function Books() {
 
   async function add(file: File | undefined) {
     if (!file) return
-    if (!/\.epub$/i.test(file.name)) {
-      setProblem('Only .epub books can be added.')
+    if (!/\.(epub|pdf)$/i.test(file.name)) {
+      setProblem('Only .epub and .pdf books can be added.')
       return
     }
     setBusy(true)
@@ -636,11 +636,11 @@ export function Books() {
               <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
                 <path d="M12 16V4M7 9l5-5 5 5M4 16v4h16v-4" />
               </svg>
-              <span>{busy ? 'Opening…' : 'Drop an EPUB here, or choose one'}</span>
-              <span className="sub">DRM-free .epub only · stays on this Mac</span>
+              <span>{busy ? 'Opening…' : 'Drop an EPUB or PDF here, or choose one'}</span>
+              <span className="sub">DRM-free .epub or .pdf · stays on this Mac</span>
               <input
                 type="file"
-                accept=".epub"
+                accept=".epub,.pdf"
                 disabled={busy}
                 onChange={(e) => {
                   void add(e.target.files?.[0])

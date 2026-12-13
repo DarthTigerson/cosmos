@@ -36,6 +36,9 @@ const stepShapes = `{"anyOf":[
  {"type":"object","properties":{"tool":{"const":"room.go"},"name":{"type":"string","enum":["computer","tv","bookshelf","radio","window","mirror","bed","door"]}},"required":["tool","name"]},
  {"type":"object","properties":{"tool":{"const":"room.look"},"name":{"type":"string","enum":["computer","tv","bookshelf","radio","window","mirror","bed","door"]}},"required":["tool","name"]},
  {"type":"object","properties":{"tool":{"const":"workshop.build"},"brief":{"type":"string","maxLength":600}},"required":["tool","brief"]},
+ {"type":"object","properties":{"tool":{"const":"workshop.screensaver"}},"required":["tool"]},
+ {"type":"object","properties":{"tool":{"const":"workshop.show"}},"required":["tool"]},
+ {"type":"object","properties":{"tool":{"const":"workshop.ask_claude"},"query":{"type":"string","maxLength":600}},"required":["tool","query"]},
  {"type":"object","properties":{"tool":{"const":"room.rest"}},"required":["tool"]},
  {"type":"object","properties":{"tool":{"const":"room.mug"},"place":{"type":"string","enum":["desk","nightstand","windowsill","bookshelf","tv","radio","hand"]}},"required":["tool","place"]},
  {"type":"object","properties":{"tool":{"const":"room.coffee"}},"required":["tool"]},
@@ -136,6 +139,10 @@ var captureSchema = json.RawMessage(`{"type":"object","properties":{
 var podNotesSchema = json.RawMessage(`{"type":"object","properties":{
  "notes":{"type":"array","maxItems":5,"items":{"type":"string","maxLength":260}}},
  "required":["notes"]}`)
+
+var tvPartSchema = json.RawMessage(`{"type":"object","properties":{
+ "summary":{"type":"string","maxLength":700}},
+ "required":["summary"]}`)
 
 var podThinkSchema = json.RawMessage(`{"type":"object","properties":{
  "summary":{"type":"string","maxLength":600},

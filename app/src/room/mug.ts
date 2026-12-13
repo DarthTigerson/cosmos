@@ -1,13 +1,14 @@
 import * as THREE from 'three'
 import type { RoomId } from './roomStage'
+import type { MugGrip } from './hold'
 
 // Her mug (the approved mockup): amber, "WORLD'S BEST Daughter" on the
 // front, "love, Father" on the back. It stands on a surface in her room (an
 // anchor furniture.ts puts on each, so it goes where the furniture goes) or
-// is in her LEFT hand: the book has the right one. In the hand it is not
-// hung from the bone, whose axes depend on the rig: each frame it is put by
-// the hand's place and her heading, kept upright so it never spills, with
-// the handle toward her and the words facing the way she faces.
+// is in her LEFT hand: the book has the right one. In the hand it is put
+// where her arm holds it (hold.ts): upright while she carries it, tipped to
+// her lips while she drinks, the coffee in it staying level. Taken from a
+// surface it eases into her hand rather than jumping.
 //
 // Its origin is the middle of its base, its handle along local +x and the
 // front words at local -z (u = 0.5 on the body).
@@ -34,6 +35,8 @@ const CAPS = '"Futura", "Avenir Next", "Arial Black", sans-serif'
 // How long a coffee steams, and how long until it is drunk (mug.go).
 const HOT = 20 * 60e3
 const DRUNK = 90 * 60e3
+// Seconds it takes to come from where it stood into her hand.
+const EASE = 0.35
 
 function heart(c: CanvasRenderingContext2D, x: number, y: number, s: number) {
   c.save()
@@ -75,13 +78,17 @@ export class MugProp {
   private coffee: THREE.Mesh
   private steam: THREE.Sprite[] = []
   private owned: { dispose(): void }[] = []
-  private hand: THREE.Object3D | null = null
   private filled: number | null = null
   private inHand = false
-  private p = new THREE.Vector3()
+  // Where it was when she took it, eased from over EASE seconds.
+  private fromP = new THREE.Vector3()
+  private fromQ = new THREE.Quaternion()
+  private took = Infinity
+  private q = new THREE.Quaternion()
+  private tq = new THREE.Quaternion()
   private t = 0
 
-  constructor(private scene: THREE.Scene, private surfaces: Record<string, THREE.Object3D>, private heading: () => number, private reduced: boolean) {
+  constructor(private scene: THREE.Scene, private surfaces: Record<string, THREE.Object3D>, private reduced: boolean) {
     const canvas = document.createElement('canvas')
     canvas.width = 2048
     canvas.height = 512
@@ -139,47 +146,63 @@ export class MugProp {
     this.group.traverse((o) => { o.raycast = () => {} })
   }
 
-  // Her left hand, once her model is in.
-  setHand(hand: THREE.Object3D | null) {
-    this.hand = hand
-  }
-
   setFilled(at: string | undefined) {
     this.filled = at ? Date.parse(at) : null
   }
 
-  // Puts it on a surface, or in her hand ('hand'). With no hand yet it
-  // waits on the desk.
+  // How full it is, 0 to 1.
+  get level() {
+    const age = this.filled === null ? Infinity : Date.now() - this.filled
+    return Math.max(0, 1 - age / DRUNK)
+  }
+
+  // Puts it on a surface, or in her hand ('hand').
   put(spot: string) {
-    const anchor = this.surfaces[spot]
-    this.inHand = spot === 'hand' && this.hand !== null
+    const was = this.inHand
+    this.inHand = spot === 'hand'
     if (this.inHand) {
+      if (!was && this.group.parent) {
+        this.group.getWorldPosition(this.fromP)
+        this.group.getWorldQuaternion(this.fromQ)
+        this.took = 0
+      }
       this.scene.add(this.group)
-      this.group.position.set(0, 0, 0)
       return
     }
-    ;(anchor ?? this.surfaces.desk).add(this.group)
+    ;(this.surfaces[spot] ?? this.surfaces.desk).add(this.group)
     this.group.position.set(0, 0, 0)
     // The words face into the room, a little turned.
     this.group.rotation.set(0, Math.PI + 0.35, 0)
   }
 
   // After the pose is final for the frame (vrm.update), before drawing.
-  update(dt: number) {
+  // grip is where her hand holds it (hold.ts): the mug's middle at the
+  // handle's height, her heading and how far it is tipped toward her.
+  update(dt: number, grip: MugGrip | null) {
     this.t += dt
-    if (this.inHand && this.hand) {
-      const yaw = this.heading()
-      this.hand.getWorldPosition(this.p)
-      // Her left is (cos yaw, 0, -sin yaw): the mug sits just beyond the
-      // hand, which holds the handle; its base a little under the palm.
-      const out = R + 0.028
-      this.group.position.set(this.p.x + Math.cos(yaw) * out + Math.sin(yaw) * 0.015, this.p.y - 0.055, this.p.z - Math.sin(yaw) * out + Math.cos(yaw) * 0.015)
-      this.group.rotation.set(0, yaw + Math.PI, 0)
+    let tilt = 0
+    if (this.inHand && grip) {
+      // Handle (+x) to her left, so the front words face her.
+      tilt = grip.tilt
+      this.q.setFromEuler(new THREE.Euler(-tilt, grip.yaw, 0, 'YXZ'))
+      const p = new THREE.Vector3(0, -0.0475, 0).applyQuaternion(this.q).add(grip.pos)
+      this.took += dt
+      const k = Math.min(1, this.took / EASE)
+      if (k < 1) {
+        const e = k * k * (3 - 2 * k)
+        p.lerpVectors(this.fromP, p, e)
+        this.tq.copy(this.fromQ).slerp(this.q, e)
+        this.q.copy(this.tq)
+      }
+      this.group.position.copy(p)
+      this.group.quaternion.copy(this.q)
     }
     const age = this.filled === null ? Infinity : Date.now() - this.filled
-    const level = Math.max(0, 1 - age / DRUNK)
+    const level = this.level
     this.coffee.visible = level > 0.03
     this.coffee.position.y = 0.012 + level * (H - 0.03)
+    // The coffee stays level as the mug tips.
+    this.coffee.rotation.x = -Math.PI / 2 + tilt
     const hot = age < HOT && !this.reduced ? 1 - age / HOT : 0
     for (const s of this.steam) {
       s.userData.t = (s.userData.t + dt * 0.22) % 1

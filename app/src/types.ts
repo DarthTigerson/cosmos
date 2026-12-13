@@ -34,11 +34,18 @@ export interface EventMeta {
   // Pictures the user sent with a message, or she sent with hers, and
   // where each of hers is from (a site, or "your memory").
   image_ids?: number[]
+  // Which of those are screenshots of a 3D model that can be opened.
+  image_models?: number[]
   image_from?: string[]
   subject?: string
   // A call from the phone: voice or video, and how long it lasted.
   call?: 'voice' | 'video'
   seconds?: number
+  // A line of a talk with Claude: which talk, and whose line it is. On her
+  // note about a talk: the talk and the session that holds it.
+  claude_talk?: number
+  who?: 'claude' | 'her'
+  open_session?: number
 }
 
 // One sighting of a face; person_id -1 is the user.
@@ -76,7 +83,7 @@ export interface Senses {
 export interface StreamEvent {
   id: number
   at: string
-  kind: 'user_msg' | 'nova_msg' | 'initiative' | 'appraisal' | 'journal' | 'sleep' | 'system' | 'tool' | 'mistake' | 'call'
+  kind: 'user_msg' | 'nova_msg' | 'initiative' | 'appraisal' | 'journal' | 'sleep' | 'system' | 'tool' | 'mistake' | 'call' | 'claude_talk'
   actor: string
   text: string
   importance: number
@@ -91,7 +98,7 @@ export interface Session {
   title: string
   summary: string
   slept_at: string
-  started_by: 'user' | 'nova'
+  started_by: 'user' | 'nova' | 'claude'
   messages: number
 }
 
@@ -433,8 +440,24 @@ export interface ModelsView {
   folders: string[]
 }
 
+// One talk between her and Claude about something she built (GET /api/claude
+// and the 'claude' signal). waiting says whose line is next.
+export interface ClaudeTalk {
+  id: number
+  build_id: number
+  session_id: number
+  title: string
+  status: 'talking' | 'done' | 'failed'
+  waiting: '' | 'claude' | 'her'
+  shared: string[]
+  lines: { who: 'claude' | 'her'; text: string; at: string }[]
+  error?: string
+  started_at: string
+  ended_at: string
+}
+
 export interface Signal {
-  kind: 'step' | 'message' | 'mood' | 'state' | 'proposals' | 'sleep' | 'sessions' | 'lists' | 'podcasts' | 'books' | 'practice' | 'writing' | 'room' | 'room_look' | 'page_shot' | 'tv' | 'build' | 'memories' | 'people' | 'interrupted' | 'phones' | 'search' | 'browse' | 'phone_call'
+  kind: 'step' | 'message' | 'mood' | 'state' | 'proposals' | 'sleep' | 'sessions' | 'lists' | 'podcasts' | 'books' | 'practice' | 'writing' | 'room' | 'room_look' | 'page_shot' | 'tv' | 'build' | 'memories' | 'people' | 'interrupted' | 'phones' | 'search' | 'browse' | 'phone_call' | 'claude' | 'screensaver'
   data: unknown
 }
 
@@ -764,4 +787,7 @@ export interface RoomView {
   // Her mug: on a surface (desk, nightstand, windowsill, bookshelf, tv,
   // radio) or 'hand', and when she last made a coffee in it.
   mug?: { spot: string; filled_at?: string }
+  // Who is writing in her talk with Claude ('claude', 'her'), '' when none:
+  // the light on her desk glows while Claude writes.
+  claude?: '' | 'claude' | 'her'
 }

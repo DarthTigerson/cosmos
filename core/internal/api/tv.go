@@ -98,6 +98,18 @@ func (s *Server) tvEnded(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, s.B.TVView())
 }
 
+// tvPosition is the app saying where the video on her TV is, so she
+// takes it in up to there and no further.
+func (s *Server) tvPosition(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ItemID string  `json:"item_id"`
+		At     float64 `json:"at"`
+	}
+	json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&in)
+	s.B.TVPosition(in.ItemID, in.At)
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // pass copies what the player needs from the server's answer.
 func pass(w http.ResponseWriter, res *http.Response, keep ...string) {
 	for _, k := range keep {
@@ -112,6 +124,9 @@ func (s *Server) tvStream(w http.ResponseWriter, r *http.Request) {
 	start, _ := strconv.ParseFloat(r.URL.Query().Get("start"), 64)
 	if start < 0 || start != start || start > 1e6 {
 		start = 0
+	}
+	if s.B.ServeTranscode(w, r, r.PathValue("itemId"), start) {
+		return
 	}
 	res, err := s.B.JellyfinStream(r.Context(), r.PathValue("itemId"), r.Header, start)
 	if err != nil {

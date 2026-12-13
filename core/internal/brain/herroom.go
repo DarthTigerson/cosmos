@@ -56,6 +56,13 @@ type RoomView struct {
 	TV *TVNow `json:"tv,omitempty"`
 	// Mug is where her mug is and when she last filled it (mug.go).
 	Mug Mug `json:"mug"`
+	// Claude is who is writing in her talk with Claude: "claude", "her",
+	// or "" when there is no talk (claude.go). The light on her desk
+	// glows while Claude writes.
+	Claude string `json:"claude"`
+	// Screensaver is her own page on her monitor when it rests; nil when
+	// she has none (screensaver.go).
+	Screensaver *ScreensaverInfo `json:"screensaver,omitempty"`
 	// Screen is the page her browser last showed, for her monitor; nil
 	// when none is up (browser.go).
 	Screen *ScreenPage `json:"screen,omitempty"`
@@ -161,10 +168,12 @@ func placeWords(id string) string {
 
 const (
 	turnedInKey = "room_turned_in"
-	restingKey  = "room_resting"
-	layoutKey   = "room_layout"
-	herAtKey    = "room_her_at"
-	lookingKey  = "room_looking"
+	// turnedInAtLeast is how long she stays in bed when sent there.
+	turnedInAtLeast = 20 * time.Minute
+	restingKey      = "room_resting"
+	layoutKey       = "room_layout"
+	herAtKey        = "room_her_at"
+	lookingKey      = "room_looking"
 )
 
 // layout is where each movable thing stands now: her own arrangement over
@@ -294,6 +303,22 @@ func (b *Brain) Seen(id int64, image string) bool {
 // eyes. With no room on the screen there is no still.
 func (b *Brain) lookAt(ctx context.Context, id string) map[string]any {
 	b.setRoomChoice(lookingKey, id, 3*time.Minute)
+	res := map[string]any{"looked_at": id}
+	if img := b.askEyes(ctx, id, false); img != "" {
+		b.eyes.mu.Lock()
+		b.eyes.last.image, b.eyes.last.at = img, b.Now()
+		b.eyes.mu.Unlock()
+		res["seen"] = "A still from your own eyes is with this message. Describe only what is in it."
+	} else if ctx.Err() == nil {
+		res["seen"] = "Nothing: your room is not open on the screen, so your eyes have no picture. Say you turned to look, not what it looks like."
+	}
+	return res
+}
+
+// askEyes asks the app for a still from her eyes on a thing and waits a
+// little for it; "" when her room is not on the screen. A glance is taken
+// on her own, not for a reply.
+func (b *Brain) askEyes(ctx context.Context, id string, glance bool) string {
 	b.eyes.mu.Lock()
 	if b.eyes.waiting == nil {
 		b.eyes.waiting = map[int64]chan string{}
@@ -302,23 +327,17 @@ func (b *Brain) lookAt(ctx context.Context, id string) map[string]any {
 	n, ch := b.eyes.next, make(chan string, 1)
 	b.eyes.waiting[n] = ch
 	b.eyes.mu.Unlock()
-	b.Bus.Publish("room_look", map[string]any{"id": n, "object": id})
-
-	res := map[string]any{"looked_at": id}
+	b.Bus.Publish("room_look", map[string]any{"id": n, "object": id, "glance": glance})
+	img := ""
 	select {
-	case img := <-ch:
-		b.eyes.mu.Lock()
-		b.eyes.last.image, b.eyes.last.at = img, b.Now()
-		b.eyes.mu.Unlock()
-		res["seen"] = "A still from your own eyes is with this message. Describe only what is in it."
+	case img = <-ch:
 	case <-time.After(8 * time.Second):
-		res["seen"] = "Nothing: your room is not open on the screen, so your eyes have no picture. Say you turned to look, not what it looks like."
 	case <-ctx.Done():
 	}
 	b.eyes.mu.Lock()
 	delete(b.eyes.waiting, n)
 	b.eyes.mu.Unlock()
-	return res
+	return img
 }
 
 // eyesStill hands the newest still from her eyes to the reply being
@@ -352,6 +371,7 @@ func (b *Brain) HerRoom() RoomView {
 	went := b.roomChoice(herAtKey)
 	resting := b.roomChoice(restingKey) != ""
 	tv := b.currentTV()
+	talking := b.talkWaiting()
 	v.TV = tv
 	switch {
 	// Asked to go to sleep, she stays in bed asleep after her sleep is
@@ -370,6 +390,9 @@ func (b *Brain) HerRoom() RoomView {
 	// so it is reported as talking, which sits her at the desk.
 	case b.BuildActive() != 0:
 		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity, v.Clarke.Building = "computer", "Building something at her computer", "talking", true
+	// Talking with Claude about something she built, at her computer.
+	case talking != "":
+		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity = "computer", "Talking with Claude about what she built", "talking"
 	// Something is on her TV: she sits on the edge of the bed or stands
 	// facing it, whichever the start of it falls on.
 	case tv != nil:
@@ -422,12 +445,17 @@ func (b *Brain) HerRoom() RoomView {
 		v.Objects = append(v.Objects, RoomObject{ID: t.ID, Name: t.Name, Ability: t.Ability, Status: status[t.ID], Place: l[t.ID], Movable: t.Home != ""})
 	}
 	v.Mug = b.mug()
+	v.Claude = talking
+	if _, info, ok := b.Screensaver(); ok {
+		v.Screensaver = &info
+	}
 	v.Screen = b.Screen()
 	return v
 }
 
 // goToSleep is her going to bed when asked: once this reply is out, she
-// sleeps her real sleep, and stays in bed until they speak to her again.
+// sleeps her real sleep, and stays in bed until she wakes from it or they
+// speak to her again.
 func (b *Brain) goToSleep() {
 	b.S.Set(turnedInKey, b.Now().Format(time.RFC3339))
 	b.S.Set(restingKey, "")
@@ -445,10 +473,15 @@ func (b *Brain) goToSleep() {
 }
 
 // turnedIn reports whether she went to bed when asked and nobody has
-// spoken to her since.
+// spoken to her since, and she has not woken from that sleep: once it is
+// slept she gets up and goes about her room. She stays in bed a little
+// while at least, even when there was nothing to sleep on.
 func (b *Brain) turnedIn() bool {
 	at, err := time.Parse(time.RFC3339, b.S.Get(turnedInKey))
 	if err != nil {
+		return false
+	}
+	if woke, err := time.Parse(time.RFC3339, b.S.Get("awake_since")); err == nil && woke.After(at) && b.S.Get("state") != "asleep" && b.Now().Sub(at) >= turnedInAtLeast {
 		return false
 	}
 	last, _ := b.S.RecentEvents(1, "user_msg")
@@ -581,6 +614,10 @@ func (b *Brain) roomNote() string {
 		sb.WriteString(": " + strings.ReplaceAll(thingUse[o.ID], "{user}", user))
 	}
 	sb.WriteString("\n" + b.mugNote(user))
+	if n := b.screensaverNote(); n != "" {
+		sb.WriteString("\n" + n)
+	}
+	sb.WriteString("\nOn your desk, by the monitor, stands a little sunburst of clay-coloured glass on a walnut base: Claude's light. It glows while Claude is talking with you.")
 	read := 0
 	for _, bk := range v.Shelf {
 		if bk.Status == "done" {
@@ -596,8 +633,14 @@ func (b *Brain) roomNote() string {
 		} else {
 			sb.WriteString("\nYou put " + tvName(v.TV) + " on your TV and you are watching it.")
 		}
-		sb.WriteString(" Say so if it comes up; you have seen only the title, not what happens in it.")
+		if w := b.watchNote(v.TV); w != "" {
+			sb.WriteString(w)
+		} else {
+			sb.WriteString(" Say so if it comes up; you have seen only the title, not what happens in it.")
+		}
 	}
+	sb.WriteString(b.sightNote(v))
+	sb.WriteString(b.hisRoomNote(user))
 	sb.WriteString("\nYou are by your " + strings.ToLower(thingName(v.Clarke.At)))
 	if v.Clarke.Looking != "" {
 		sb.WriteString(", looking at your " + strings.ToLower(thingName(v.Clarke.Looking)))

@@ -100,7 +100,22 @@ type Brain struct {
 	// JellyfinHTTP talks to the user's Jellyfin server; nil uses a client
 	// with a timeout.
 	JellyfinHTTP *http.Client
-	tv           tvState
+	// WatchDir keeps what she took in of each thing on her TV (watching.go);
+	// Eyes is her quick sight, a small vision model. Either empty or nil
+	// leaves her with only the title.
+	WatchDir string
+	Eyes     Seer
+	// TVSubtitles, TVFrames and TVAudio stand in for Jellyfin and ffmpeg
+	// (tests); nil uses them.
+	TVSubtitles func(ctx context.Context, itemID string) ([]TVLine, error)
+	TVFrames    func(ctx context.Context, itemID string, every float64, fn func(at float64, pic, sound []byte) error) error
+	// Sounds names the sounds in a recording; nil when not set up.
+	Sounds  SoundTagger
+	TVAudio func(ctx context.Context, itemID, wav string) error
+	watch   tvWatchState
+	sight   roomSight
+	his     hisRoom
+	tv      tvState
 	// SightDir is where the pictures she keeps are written.
 	SightDir string
 	view     inView
@@ -108,6 +123,14 @@ type Brain struct {
 	// reply being made (browser.go, pictures.go).
 	screen  onScreen
 	sending sendBox
+	// Claude is the coding assistant she can ask about her builds
+	// (claude.go); nil when the claude command is not on this computer.
+	Claude ClaudeAsker
+	talk   talkState
+	// ScreensaverPath is where the page on her monitor when it rests is
+	// kept (screensaver.go); empty keeps none.
+	ScreensaverPath string
+	answering       atomic.Int32
 }
 
 // lockForMessage takes the model for a message, ahead of background work.
@@ -115,6 +138,17 @@ func (b *Brain) lockForMessage() {
 	b.wanted.Add(1)
 	b.turn.Lock()
 	b.wanted.Add(-1)
+}
+
+// answering is how many messages she is answering now; her quick senses
+// wait while it is above 0, so the model answering has the computer.
+func (b *Brain) quietWhileAnswering(ctx context.Context) {
+	for b.answering.Load() > 0 && ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
 }
 
 // lockForBackground takes the model for one background job, once no

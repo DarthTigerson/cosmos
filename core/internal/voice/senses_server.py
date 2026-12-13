@@ -1,6 +1,7 @@
 """Her senses: a small local server that turns a face or a voice into a
 print, a list of numbers that is close for the same person and far for
-different people.
+different people, and names the sounds in a recording (a door, a dog,
+laughter).
 
 Started by the Cosmos core, which is its only caller. It listens on this
 computer only. Nothing it is given is kept: the core decides what to keep.
@@ -16,6 +17,7 @@ import onnxruntime as ort
 import soundfile as sf
 
 port, face_model, voice_model = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+sound_dir = sys.argv[4] if len(sys.argv) > 4 else ""
 
 faces = ort.InferenceSession(face_model) if face_model else None
 voices = None
@@ -24,6 +26,20 @@ if voice_model:
 
     voices = sherpa_onnx.SpeakerEmbeddingExtractor(
         sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=voice_model, num_threads=2)
+    )
+
+
+sounds = None
+if sound_dir:
+    import os
+    import sherpa_onnx
+
+    sounds = sherpa_onnx.AudioTagging(
+        sherpa_onnx.AudioTaggingConfig(
+            model=sherpa_onnx.AudioTaggingModelConfig(ced=os.path.join(sound_dir, "model.int8.onnx"), num_threads=2),
+            labels=os.path.join(sound_dir, "class_labels_indices.csv"),
+            top_k=5,
+        )
     )
 
 
@@ -58,6 +74,15 @@ def voiceprint(wav):
     return unit(voices.compute(s))
 
 
+def sounds_in(wav):
+    samples, rate = sf.read(io.BytesIO(wav), dtype="float32")
+    if samples.ndim > 1:
+        samples = samples.mean(axis=1)
+    s = sounds.create_stream()
+    s.accept_waveform(rate, samples)
+    return [{"name": e.name, "prob": round(float(e.prob), 3)} for e in sounds.compute(s)]
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -71,7 +96,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        self.reply(200, {"ok": True, "faces": faces is not None, "voices": voices is not None})
+        self.reply(200, {"ok": True, "faces": faces is not None, "voices": voices is not None, "sounds": sounds is not None})
 
     def do_POST(self):
         try:
@@ -81,6 +106,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200, {"print": faceprint(data)})
             elif self.path == "/voice" and voices is not None:
                 self.reply(200, {"print": voiceprint(data)})
+            elif self.path == "/sounds" and sounds is not None:
+                self.reply(200, {"sounds": sounds_in(data)})
             else:
                 self.reply(404, {"error": "that sense is not set up"})
         except Exception as err:  # the core shows this to the user

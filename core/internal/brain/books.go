@@ -46,7 +46,7 @@ func coverExt(mediaType string) string {
 	return ".jpg"
 }
 
-// AddBook takes an EPUB the user gave her and puts it on her shelf, first
+// AddBook takes an EPUB or a PDF the user gave her and puts it on her shelf, first
 // in line after what she is reading now.
 func (b *Brain) AddBook(r io.Reader) (store.Book, error) {
 	if b.BookDir == "" {
@@ -55,7 +55,7 @@ func (b *Brain) AddBook(r io.Reader) (store.Book, error) {
 	if err := os.MkdirAll(b.BookDir, 0o700); err != nil {
 		return store.Book{}, err
 	}
-	tmp, err := os.CreateTemp(b.BookDir, "upload-*.epub")
+	tmp, err := os.CreateTemp(b.BookDir, "upload-*")
 	if err != nil {
 		return store.Book{}, err
 	}
@@ -68,7 +68,21 @@ func (b *Brain) AddBook(r io.Reader) (store.Book, error) {
 	if n > bookMaxFile {
 		return store.Book{}, errors.New("the file is too large for a book")
 	}
-	parsed, err := openEPUB(tmp, n)
+	head := make([]byte, 5)
+	tmp.ReadAt(head, 0)
+	kept := "book.epub"
+	var parsed epubBook
+	pictures, err := os.MkdirTemp(b.BookDir, "pictures-*")
+	if err != nil {
+		return store.Book{}, err
+	}
+	defer os.RemoveAll(pictures)
+	if isPDF(head) {
+		kept = "book.pdf"
+		parsed, err = openPDF(context.Background(), filepath.Join(b.BookDir, ".tools"), tmp.Name(), pictures)
+	} else {
+		parsed, err = openEPUB(tmp, n)
+	}
 	if err != nil {
 		return store.Book{}, err
 	}
@@ -97,7 +111,15 @@ func (b *Brain) AddBook(r io.Reader) (store.Book, error) {
 		return fail(err)
 	}
 	tmp.Close()
-	if err := os.Rename(tmp.Name(), filepath.Join(book.Dir, "book.epub")); err != nil {
+	if err := os.Rename(tmp.Name(), filepath.Join(book.Dir, kept)); err != nil {
+		return fail(err)
+	}
+	for name, data := range parsed.Pictures {
+		if err := os.WriteFile(filepath.Join(pictures, name), data, 0o600); err != nil {
+			return fail(err)
+		}
+	}
+	if err := os.Rename(pictures, filepath.Join(book.Dir, "pictures")); err != nil {
 		return fail(err)
 	}
 	for i, c := range parsed.Chapters {
@@ -252,11 +274,20 @@ func (b *Brain) readAsleep(ctx context.Context) {
 		return
 	}
 	until := time.Now().Add(bookSleepFor)
-	for time.Now().Before(until) && b.wanted.Load() == 0 && ctx.Err() == nil {
+	// A book whose every part is read is finished the same night, past
+	// the time: what is left is thinking it over, a few short steps.
+	for (time.Now().Before(until) || b.finishingBook()) && b.wanted.Load() == 0 && ctx.Err() == nil {
 		if !b.bookStep(ctx, true) {
 			return
 		}
 	}
+}
+
+// finishingBook says whether the book she is on is read to the end and
+// only being thought over.
+func (b *Brain) finishingBook() bool {
+	book, ok := b.nextBook(false)
+	return ok && (book.Status == "digesting" || book.Status == "thinking")
 }
 
 // bookStep does the next piece of work on the book she is reading: one
@@ -447,6 +478,20 @@ func (b *Brain) readBookPart(ctx context.Context, cfg config.Config, book store.
 			"This is a novel or story. Write notes on what happens in this part: events, who does what and why, what is learned about the characters and their world, and any theme the writing points at. Use the characters' names.",
 		}
 	}
+	// The night's model may not see, and the main model is not loaded
+	// while she sleeps: then the figures are left out of the part.
+	var images []string
+	if tier != "sleeper" && !tierSees(cfg, tier) && tierSees(cfg, "main") {
+		tier = "main"
+	}
+	if tierSees(cfg, tier) {
+		chunk, images = partPictures(book.Dir, chunk)
+	} else {
+		chunk = strings.Join(strings.Fields(pictureMarkRe.ReplaceAllString(chunk, "")), " ")
+	}
+	if len(images) > 0 {
+		what = append(what, fmt.Sprintf("%d of the book's figures (diagrams, drawings, photos, tables) come with this part; \"(picture N)\" in the text marks where each stands. Look at them closely and note what each shows and what it means with the text: what is drawn and how its parts relate, labels, axes and numbers. Only what you can really make out in them.", len(images)))
+	}
 	system := strings.Join(append([]string{
 		"You take notes on a book for someone who will read them later.",
 		"Book: " + byline(book) + ". Chapter " + strconv.Itoa(c.N) + ": " + c.Title + ".",
@@ -461,7 +506,7 @@ func (b *Brain) readBookPart(ctx context.Context, cfg config.Config, book store.
 	}
 	err := b.ask(ctx, llm.Request{
 		Tier: tier, Role: "book-notes", System: system,
-		Messages: []llm.Message{{Role: "user", Content: chunk}},
+		Messages: []llm.Message{{Role: "user", Content: chunk, Images: images}},
 		Schema:   podNotesSchema, MaxTokens: 500,
 	}, &out)
 	if err != nil {

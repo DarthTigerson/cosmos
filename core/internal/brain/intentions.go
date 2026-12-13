@@ -60,6 +60,7 @@ func (b *Brain) Tick(ctx context.Context) {
 	b.bookTick(ctx)
 	go b.practiceTick(context.WithoutCancel(ctx))
 	go b.embedMissing(context.WithoutCancel(ctx))
+	go b.roomSightTick(context.WithoutCancel(ctx))
 	if !b.turn.TryLock() {
 		return
 	}
@@ -234,6 +235,8 @@ func reachOutTitle(i store.Intention) string {
 	case "book":
 		title, _, _ := strings.Cut(strings.TrimPrefix(i.Reason, "read "), " by ")
 		return clip("From "+title, 42)
+	case "tv":
+		return clip(strings.TrimPrefix(i.Reason, "watched "), 42)
 	case "brief":
 		return "Morning note"
 	case "weather":
@@ -258,7 +261,7 @@ func reachOutTitle(i store.Intention) string {
 // the user is not talking, so their next words stay where they were.
 func (b *Brain) reachOutSession(now time.Time, i store.Intention) store.Session {
 	talking := false
-	if cur, ok := b.CurrentSession(); ok {
+	if cur, ok := b.ChatSession(); ok {
 		if last, _ := b.S.SessionEvents(cur.ID, 1, "user_msg"); len(last) > 0 {
 			talking = now.Sub(last[0].At) <= sessionWarm
 		}
@@ -290,7 +293,7 @@ func (b *Brain) matchingSession(now time.Time, i store.Intention) (store.Session
 	title := reachOutTitle(i)
 	topic := norm(reachOutTopic(i))
 	for _, s := range open {
-		if now.Sub(s.EndedAt) > matchWithin {
+		if s.StartedBy == "claude" || now.Sub(s.EndedAt) > matchWithin {
 			continue
 		}
 		if s.StartedBy == "nova" && s.Title == title && title != "From her" {
@@ -326,6 +329,8 @@ func reachOutTopic(i store.Intention) string {
 	case "book":
 		title, _, _ := strings.Cut(strings.TrimPrefix(i.Reason, "read "), " by ")
 		return title
+	case "tv":
+		return strings.TrimPrefix(i.Reason, "watched ")
 	}
 	return ""
 }
@@ -348,6 +353,8 @@ func (b *Brain) instructionFor(cfg config.Config, i store.Intention) (string, st
 		return "You have just finished listening to a podcast episode (" + i.Reason + "). You wanted to bring this up with " + cfg.UserName + ": \"" + i.Text + "\". Say it in your own words in one or two sentences, and say which show you heard it on. The people talking were the show's hosts. You and " + cfg.UserName + " have not talked about this episode: never say \"what we talked about\" or \"as we discussed\". If it reminds you of something " + cfg.UserName + " is doing, say it made you think of that.", facts
 	case "book":
 		return "You have just finished reading a book (" + strings.TrimPrefix(i.Reason, "read ") + ") that " + cfg.UserName + " gave you. You wanted to bring this up with them: \"" + i.Text + "\". Say it in your own words in one or two sentences, and say which book it is from. You read it on your own and have not discussed it with them: never say \"what we talked about\" or \"as we discussed\".", facts
+	case "tv":
+		return "You have just finished watching " + strings.TrimPrefix(i.Reason, "watched ") + " on the TV in your room. You wanted to say this to " + cfg.UserName + ": \"" + i.Text + "\". Say it in your own words in one or two sentences, and say what you watched. If they put it on for you, you may say you liked that they did. Only what the facts say happened.", facts
 	case "found":
 		why := ""
 		if i.Reason != "" {

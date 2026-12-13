@@ -72,6 +72,7 @@ type practiceAction struct {
 	Height      int             `json:"height"`
 	FullPage    bool            `json:"full_page"`
 	WaitMs      int             `json:"wait_ms"`
+	View        string          `json:"view"`
 	Findings    string          `json:"findings"`
 	Summary     string          `json:"summary"`
 	Drift       []practiceDrift `json:"drift"`

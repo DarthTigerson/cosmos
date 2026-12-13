@@ -137,13 +137,29 @@ export function HerRoom({ attending, typing = false, thinking = false, replying 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tvId, tvSound])
   const tvProgress = useCallback(() => stage.current?.tvProgress() ?? null, [])
-  const tvSeek = useCallback((t: number) => stage.current?.tvSeek(t), [])
+  // Where the video is goes to the core, so she takes it in up to there.
+  const tvReport = useCallback(() => {
+    const s = stage.current
+    const p = s?.tvProgress()
+    if (!s || !p || !s.tvItem || p.waiting) return
+    api('/api/tv/position', { method: 'POST', body: { item_id: s.tvItem, at: p.t } }).catch(() => {})
+  }, [])
+  const tvSeek = useCallback((t: number) => {
+    stage.current?.tvSeek(t)
+    window.setTimeout(tvReport, 1500)
+  }, [tvReport])
+  useEffect(() => {
+    if (!tv) return
+    const id = window.setInterval(tvReport, 10_000)
+    return () => window.clearInterval(id)
+  }, [tv, tvReport])
   useEffect(() => stage.current?.setBuilding(live?.clarke.building === true), [live?.clarke.building])
   useEffect(() => stage.current?.setShelf(live?.shelf ?? null), [live?.shelf])
   useEffect(() => stage.current?.setOutside(live?.outside ?? null), [live?.outside])
   const mugSpot = live?.mug?.spot
   const mugFilled = live?.mug?.filled_at
   useEffect(() => stage.current?.setMug(mugSpot ? { spot: mugSpot, filled_at: mugFilled } : null), [mugSpot, mugFilled])
+  useEffect(() => stage.current?.setClaude(live?.claude ?? ''), [live?.claude])
   // Where the movable things stand, and what she has turned to look at.
   useEffect(() => {
     if (!live) return

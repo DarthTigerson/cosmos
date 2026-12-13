@@ -14,6 +14,8 @@ import { Monitor, type MonitorData } from './monitor'
 import { SmartCamera, type ShotName, type Subject } from './camera'
 import { BookProp } from './book'
 import { MUG_NEAR, MugProp } from './mug'
+import { MugArm } from './hold'
+import { OrnamentProp, type ClaudeWriting } from './ornament'
 import { ClipBank, type ClipName, SPECS } from './clips'
 import { Navigator, type Pt, type Rect } from './paths'
 import type { RoomActivity, ShelfBook, TVNow } from '../types'
@@ -107,6 +109,10 @@ export class RoomStage {
   // Her mug (mug.ts): where the core says it is, where it is now (it is
   // 'hand' while she carries it), and where it is drawn.
   private mug: MugProp
+  // Her left arm holding it, and drinking from it (hold.ts).
+  private mugArm: MugArm | null = null
+  // Claude's light on her desk (ornament.ts).
+  private ornament: OrnamentProp
   private mugWant = 'desk'
   private mugAt = 'desk'
   private mugDrawn = ''
@@ -201,7 +207,8 @@ export class RoomStage {
     this.scene.environmentIntensity = 0.25
 
     this.built = buildRoom(this.scene)
-    this.mug = new MugProp(this.scene, this.built.surfaces, () => this.body?.yaw ?? this.yaw, this.reduced)
+    this.mug = new MugProp(this.scene, this.built.surfaces, this.reduced)
+    this.ornament = new OrnamentProp(this.built.surfaces.claude, this.reduced)
     for (const item of items) this.addLabel(item)
     this.scene.add(this.gaze)
 
@@ -450,6 +457,11 @@ export class RoomStage {
     return into.set(...s.look).applyMatrix4(g.matrixWorld)
   }
 
+  // Who is writing in her talk with Claude: the light on her desk glows while Claude does.
+  setClaude(w: ClaudeWriting) {
+    this.ornament.set(w)
+  }
+
   // ---------- her mug ----------
 
   // Where the core says her mug is, and when she filled it. The first time
@@ -471,13 +483,32 @@ export class RoomStage {
 
   // In her hand while she sits at her desk it stands on the desk, and while
   // she lies down (or before her model is in) on the nightstand.
-  private drawMug() {
+  private mugSpot() {
     let spot = this.mugAt
     if (spot === 'hand') {
       const p = this.body?.posture
       if (!this.body || p === 'lie' || p === 'bedsit' && this.inputs.activity !== 'watching') spot = 'nightstand'
       else if (p === 'chair') spot = 'desk'
     }
+    return spot
+  }
+
+  // Her arm with the mug: holding it while she carries it, and now and then
+  // a drink, from her hand or, sitting quietly at her desk, from the desk.
+  private holdMug(dt: number) {
+    const arm = this.mugArm
+    const body = this.body
+    if (!arm || !body) return
+    const spot = this.mugSpot()
+    const quiet = body.posture === 'chair' && !body.locked && /^(sit-idle|sit-talk|thinking|sit-think)/.test(body.clip ?? '')
+    const desk = spot === 'desk' && (quiet || arm.busy) && body.posture === 'chair'
+      ? this.built.surfaces.desk.getWorldPosition(new THREE.Vector3())
+      : null
+    arm.update(dt, { carry: spot === 'hand', desk, level: this.mug.level, yaw: body.yaw })
+  }
+
+  private drawMug() {
+    const spot = this.mugArm?.holding ? 'hand' : this.mugSpot()
     if (spot === this.mugDrawn) return
     this.mugDrawn = spot
     this.mug.put(spot)
@@ -785,7 +816,7 @@ export class RoomStage {
       this.behaviour.set(this.inputs)
       this.book = new BookProp(vrm)
       this.behaviour.onBook = (on) => this.book?.show(on)
-      this.mug.setHand(vrm.humanoid?.getRawBoneNode('leftHand') ?? null)
+      this.mugArm = new MugArm(vrm, this.reduced)
       this.mugDrawn = ''
       this.scene.add(vrm.scene)
       this.scene.remove(this.stand)
@@ -952,6 +983,11 @@ export class RoomStage {
   }
 
   // How far the film has played, for the TV card; null when nothing plays.
+  // The item on her TV, '' when none.
+  get tvItem() {
+    return this.tvVideo ? this.tvId : ''
+  }
+
   tvProgress(): { t: number; d: number; waiting: boolean } | null {
     const v = this.tvVideo
     if (!v) return null
@@ -1384,16 +1420,19 @@ export class RoomStage {
       closed: beh?.asleep ? 1 : 0,
     }
     this.life?.restore()
+    this.mugArm?.restore()
     beh?.update(dt)
     body?.update(dt)
     if (!body) fig.rotation.y = this.yaw + this.modelYaw
     this.life?.apply(dt, headTurn, watch, mood, { head: this.fl.head, neck: this.fl.neck })
+    this.holdMug(dt)
     this.fl.step(dt, !!beh?.asleep)
     if (this.vrm?.expressionManager) this.fl.express(this.vrm.expressionManager, dt)
     this.vrm?.update(dt)
     this.book?.update(dt)
     this.drawMug()
-    this.mug.update(dt)
+    this.mug.update(dt, this.mugArm?.grip ?? null)
+    this.ornament.update(dt)
     this.updateCamera(dt)
     this.renderer.render(this.scene, this.camera)
     this.labels.render(this.scene, this.camera)
@@ -1471,30 +1510,52 @@ export class RoomStage {
     const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(q)
     const body = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw))
     if (fwd.x * body.x + fwd.z * body.z < 0) fwd.negate()
-    // Watching her TV the view holds on the middle of the screen: aimed at it
-    // from where the eye is, slowly smoothed, so the picture stays put in the
-    // frame however the head bobs, and narrower so the screen fills it.
-    const watching = this.watchingTv()
+    // When she is using something (her monitor at the desk, the TV, the book
+    // in her hand, a thing she has turned to) the view holds on it: aimed at
+    // it from where the eye is, slowly smoothed, so it stays put in the frame
+    // however the head bobs, and narrow enough that it fills most of it.
+    // Otherwise it goes where her face points.
     const eye = head.clone().add(new THREE.Vector3(0, 0.08, 0)).addScaledVector(fwd, 0.1)
-    // The head bone shakes with breathing: while watching, her eye is the
-    // seat's, a steady height above it, the head's own sway only a little.
-    if (watching) {
+    const focus = this.eyesFocus(eye)
+    // The head bone shakes with breathing: holding on something, her eye is
+    // steadied, the head's own sway only a little.
+    if (focus) {
       this.eyeP ??= eye.clone()
       this.eyeP.lerp(eye, 1 - Math.exp(-dt * 3))
       eye.copy(this.eyeP)
     } else this.eyeP = null
     this.camera.position.copy(eye)
-    const aim = watching ? this.built.tvGlass.getWorldPosition(this.tmp) : eye.clone().add(fwd)
+    const aim = focus ? focus.aim : eye.clone().add(fwd)
     const look = new THREE.Matrix4().lookAt(eye, aim, new THREE.Vector3(0, 1, 0))
     const want = new THREE.Quaternion().setFromRotationMatrix(look)
-    this.eyeQ.slerp(want, 1 - Math.exp(-dt * (watching ? 4 : 10)))
+    this.eyeQ.slerp(want, 1 - Math.exp(-dt * (focus ? 4 : 10)))
     this.camera.quaternion.copy(this.eyeQ)
-    const fov = watching ? 46 : 70
+    const fov = focus ? focus.fov : 70
     if (Math.abs(this.camera.fov - fov) > 0.05) {
       this.camera.fov += (fov - this.camera.fov) * (1 - Math.exp(-dt * 4))
       if (Math.abs(this.camera.fov - fov) <= 0.05) this.camera.fov = fov
       this.camera.updateProjectionMatrix()
     }
+  }
+
+  // What her eyes hold on, and how wide they see: the thing fills about
+  // `fill` of the picture's width (or height, if that is tighter).
+  private eyesFocus(eye: THREE.Vector3): { aim: THREE.Vector3; fov: number } | null {
+    const frame = (aim: THREE.Vector3, w: number, h: number, fill: number) => {
+      const d = Math.max(0.2, eye.distanceTo(aim))
+      const aspect = this.camera.aspect || 1.5
+      const byH = 2 * Math.atan(h / fill / 2 / d)
+      const byW = 2 * Math.atan(Math.tan(Math.atan(w / fill / 2 / d)) / aspect)
+      const fov = THREE.MathUtils.radToDeg(Math.max(byH, byW))
+      return { aim, fov: Math.min(62, Math.max(30, fov)) }
+    }
+    const p = this.body?.posture
+    if (this.watchingTv()) return frame(this.built.tvGlass.getWorldPosition(new THREE.Vector3()), 1.08, 0.62, 0.8)
+    if (this.looking && this.looking !== this.at && this.built.groups[this.looking]) return { aim: this.liveLook(this.looking), fov: 55 }
+    if (p === 'chair') return frame(this.built.deskScreen.getWorldPosition(new THREE.Vector3()), 0.58, 0.34, 0.8)
+    const hand = this.vrm?.humanoid?.getRawBoneNode('rightHand')
+    if (this.book?.visible && hand) return { aim: hand.getWorldPosition(new THREE.Vector3()), fov: 50 }
+    return null
   }
 
   dispose() {
@@ -1512,6 +1573,7 @@ export class RoomStage {
     this.dropTv()
     this.book?.dispose()
     this.mug.dispose()
+    this.ornament.dispose()
     this.body?.dispose()
     if (this.vrm) VRMUtils.deepDispose(this.vrm.scene)
     if (this.falling) this.falling.dispose()

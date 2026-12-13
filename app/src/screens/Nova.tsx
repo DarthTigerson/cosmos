@@ -2,16 +2,18 @@ import { type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent
 import { api, copyText, useLoad, useSignals } from '../api'
 import { Avatar, type HerView } from '../avatar/Avatar'
 import { HerRoom } from '../room/HerRoom'
-import type { MonitorData } from '../room/monitor'
+import type { MonitorClaude, MonitorData } from '../room/monitor'
 import { useBuild } from '../room/useBuild'
 import { useSearch } from '../room/useSearch'
 import { useBrowse } from '../room/useBrowse'
+import { useScreensaver } from '../room/useScreensaver'
 import { asksToLook, glance } from '../avatar/glance'
 import { FaceAsk, FacePicture } from '../faces'
+import { ModelPicture } from './ModelViewer'
 import { clock, longDate, when } from '../format'
 import { Linked, Meters, Problem } from '../parts'
 import { ScreenPicker } from '../ScreenPicker'
-import type { Run, State, Step, StepSignal, StreamEvent, Today } from '../types'
+import type { ClaudeTalk, Run, Session, State, Step, StepSignal, StreamEvent, Today } from '../types'
 
 // At most this many pictures go with one message, each no bigger than this
 // on its long side: enough for her to read, small enough to send.
@@ -187,8 +189,12 @@ function RailGrip({ width, setWidth, limits }: { width: number; setWidth: (w: nu
   )
 }
 
+// How long the chat is quiet before her monitor rests on her screensaver.
+const REST_AFTER_MS = 90_000
+
 export function Nova({ state, chatHidden = false }: { state: State | null; chatHidden?: boolean }) {
   const { data, error, reload } = useLoad<Today>('/api/today')
+  const claude = useLoad<{ available: boolean; talks: ClaudeTalk[] }>('/api/claude')
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
   const busy = useRef(false)
@@ -287,6 +293,7 @@ export function Nova({ state, chatHidden = false }: { state: State | null; chatH
       setInspect(null)
       reload()
     }
+    if (s.kind === 'claude') claude.reload()
     if (s.kind === 'message') {
       // Shown straight away; the next reload replaces it with the stored copy.
       const msg = s.data as StreamEvent
@@ -318,6 +325,10 @@ export function Nova({ state, chatHidden = false }: { state: State | null; chatH
   // Live messages for another session (one she opened herself) stay out.
   const messages = [...stored, ...extra.filter((m) => !seen.has(m.id) && (!here || !m.session_id || m.session_id === here))]
   const earlier = data?.earlier ?? []
+  // A session that is her talk with Claude: read-only for him, with a note of
+  // what was sent to Claude.
+  const withClaude = data?.session?.started_by === 'claude'
+  const talk = withClaude ? claude.data?.talks.find((t) => t.session_id === data?.session?.id) : undefined
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'end' })
@@ -358,7 +369,7 @@ export function Nova({ state, chatHidden = false }: { state: State | null; chatH
   // place of the app.
   const dragsFiles = (e: DragEvent) => Array.from(e.dataTransfer.types).includes('Files')
   function onDragEnter(e: DragEvent<HTMLElement>) {
-    if (!dragsFiles(e)) return
+    if (withClaude || !dragsFiles(e)) return
     dragDepth.current++
     setDropping(true)
   }
@@ -368,14 +379,14 @@ export function Nova({ state, chatHidden = false }: { state: State | null; chatH
     if (dragDepth.current === 0) setDropping(false)
   }
   function onDragOver(e: DragEvent<HTMLElement>) {
-    if (!dragsFiles(e)) return
+    if (withClaude || !dragsFiles(e)) return
     e.preventDefault()
     e.dataTransfer.dropEffect = 'copy'
   }
   function onDrop(e: DragEvent<HTMLElement>) {
     dragDepth.current = 0
     setDropping(false)
-    if (!dragsFiles(e)) return
+    if (withClaude || !dragsFiles(e)) return
     e.preventDefault()
     void attach(Array.from(e.dataTransfer.files))
   }
@@ -427,6 +438,28 @@ export function Nova({ state, chatHidden = false }: { state: State | null; chatH
 
   const name = state?.name ?? 'Companion'
 
+  // Opens a session the sidebar lists, as its own button does.
+  async function openSession(id: number) {
+    setSendError('')
+    try {
+      await api(`/api/sessions/${id}/open`, { method: 'POST' })
+    } catch (e) {
+      setSendError((e as Error).message)
+    }
+  }
+
+  // Leaves a talk with Claude for the chat he was last in, or a new one.
+  async function backToChat() {
+    setSendError('')
+    try {
+      const { open } = await api<{ open: Session[] }>('/api/sessions')
+      const last = open.filter((s) => s.started_by !== 'claude' && s.messages > 0).sort((a, b) => Date.parse(b.ended_at) - Date.parse(a.ended_at))[0]
+      await api(last ? `/api/sessions/${last.id}/open` : '/api/sessions', { method: 'POST' })
+    } catch (e) {
+      setSendError((e as Error).message)
+    }
+  }
+
   async function copyReply(id: number, text: string) {
     try {
       await copyText(text)
@@ -460,6 +493,17 @@ export function Nova({ state, chatHidden = false }: { state: State | null; chatH
   const build = useBuild()
   const search = useSearch()
   const page = useBrowse()
+  const saverPage = useScreensaver()
+  const onScreen = claudeOnScreen(claude.data?.talks[0])
+  // Her monitor rests, and shows her screensaver, once nothing has happened
+  // in the chat for a while and nothing else is on it.
+  const [resting, setResting] = useState(false)
+  useEffect(() => {
+    setResting(false)
+    const timer = window.setTimeout(() => setResting(true), REST_AFTER_MS)
+    return () => window.clearTimeout(timer)
+  }, [sending, lastHeard, writing, text])
+  const rests = resting && !sending && !writing && !build && !search && !page && !onScreen
   const screen: MonitorData = {
     name,
     eyebrow: `${longDate(new Date())}${data?.session && messages.length > 0 ? ` · started ${clock(data.session.started_at)}` : ''}`,
@@ -473,6 +517,8 @@ export function Nova({ state, chatHidden = false }: { state: State | null; chatH
     build,
     search,
     page,
+    claude: onScreen,
+    saver: rests ? saverPage : null,
   }
 
   const mind = data?.intentions ?? []
@@ -549,8 +595,36 @@ export function Nova({ state, chatHidden = false }: { state: State | null; chatH
               {earlier.length > 0 && ` Since she last slept you also talked about: ${earlier.map((e) => e.title).join('; ')}.`}
             </p>
           )}
+          {withClaude && (
+            <div className="claude-note">
+              <span>
+                {name} sent Claude {talk && talk.shared.length > 0 ? 'only this' : 'nothing else'}:
+              </span>
+              {talk && talk.shared.length > 0 && (
+                <ul className="chips">
+                  {talk.shared.map((s) => (
+                    <li className="chip" key={s}>
+                      {s}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {talk?.status === 'failed' && <p className="problem">{talk.error || 'The talk with Claude failed.'}</p>}
+            </div>
+          )}
           {messages.map((m) =>
-            m.kind === 'user_msg' ? (
+            m.kind === 'claude_talk' ? (
+              <article className={m.meta?.who === 'claude' ? 'reply claude' : 'reply'} key={m.id}>
+                <span className="who">
+                  {m.meta?.who === 'claude' ? 'Claude' : name} · {clock(m.at)}
+                </span>
+                {m.text.split('\n').filter(Boolean).map((line, i) => (
+                  <p key={i}>
+                    <Linked text={line} />
+                  </p>
+                ))}
+              </article>
+            ) : m.kind === 'user_msg' ? (
               <div className="bubble" key={m.id}>
                 {m.meta?.image_ids && m.meta.image_ids.length > 0 && (
                   <div className="bubble-pics">
@@ -581,11 +655,16 @@ export function Nova({ state, chatHidden = false }: { state: State | null; chatH
                 <p>
                   <Linked text={m.text} />
                 </p>
-                {m.meta?.image_ids && m.meta.image_ids.length > 0 && <HerPictures ids={m.meta.image_ids} from={m.meta.image_from} />}
+                {m.meta?.image_ids && m.meta.image_ids.length > 0 && <HerPictures ids={m.meta.image_ids} from={m.meta.image_from} models={m.meta.image_models} />}
                 {m.meta?.image_id && m.meta.subject ? (
                   <FaceAsk subject={m.meta.subject} image={m.meta.image_id} user={state?.user ?? 'you'} />
                 ) : (
                   m.meta?.reason && <p className="why">Why: {m.meta.reason}</p>
+                )}
+                {m.meta?.open_session && (
+                  <button type="button" className="text read-it" onClick={() => void openSession(m.meta?.open_session ?? 0)}>
+                    Read it
+                  </button>
                 )}
               </article>
             ) : (
@@ -651,9 +730,14 @@ export function Nova({ state, chatHidden = false }: { state: State | null; chatH
                     <Linked text={line} />
                   </p>
                 ))}
-                {m.meta?.image_ids && m.meta.image_ids.length > 0 && <HerPictures ids={m.meta.image_ids} from={m.meta.image_from} />}
+                {m.meta?.image_ids && m.meta.image_ids.length > 0 && <HerPictures ids={m.meta.image_ids} from={m.meta.image_from} models={m.meta.image_models} />}
               </article>
             ),
+          )}
+          {withClaude && talk?.waiting === 'claude' && (
+            <p className="claude-writing" role="status">
+              Claude is writing…
+            </p>
           )}
           {sending && writing && (
             <article className="reply" aria-live="off">
@@ -677,6 +761,14 @@ export function Nova({ state, chatHidden = false }: { state: State | null; chatH
           <div ref={end} />
         </div>
 
+        {withClaude ? (
+          <div className="claude-readonly">
+            <p>This conversation is between {name} and Claude. You can read it; your messages go to your own sessions.</p>
+            <button type="button" className="secondary" onClick={() => void backToChat()}>
+              Back to our chat
+            </button>
+          </div>
+        ) : (
         <form className="composer" onSubmit={send}>
           {shooting && <ScreenPicker onPick={(p) => setPictures((old) => [...old, p].slice(0, maxPictures))} onClose={() => setShooting(false)} />}
           {pictures.length > 0 && (
@@ -742,6 +834,7 @@ export function Nova({ state, chatHidden = false }: { state: State | null; chatH
             Send
           </button>
         </form>
+        )}
       </main>
 
       {!chatHidden && <RailGrip width={inRoom ? railBasis : width} setWidth={setWidth} limits={limits} />}
@@ -845,14 +938,25 @@ export function Nova({ state, chatHidden = false }: { state: State | null; chatH
   )
 }
 
+// Her talk with Claude, for her desk monitor: while it goes on, and for a
+// minute after, so the last word can be read.
+function claudeOnScreen(t: ClaudeTalk | undefined): MonitorClaude | null {
+  if (!t || (t.status !== 'talking' && Date.now() - Date.parse(t.ended_at) > 60_000)) return null
+  return { id: t.id, title: t.title, shared: t.shared, lines: t.lines, waiting: t.status === 'talking' ? t.waiting : '', max: 6 }
+}
+
 // Pictures she sent with her words: one she found online or one of her own
 // of someone they know, each with where it is from. A tap enlarges it.
-function HerPictures({ ids, from }: { ids: number[]; from?: string[] }) {
+function HerPictures({ ids, from, models }: { ids: number[]; from?: string[]; models?: number[] }) {
   return (
     <div className="her-pics">
       {ids.map((id, i) => (
         <figure key={id}>
-          <FacePicture id={id} size={220} alt={from?.[i] ? `A picture from ${from[i]}` : 'A picture she sent'} />
+          {models?.includes(id) ? (
+            <ModelPicture id={id} size={220} alt="A 3D model she showed" />
+          ) : (
+            <FacePicture id={id} size={220} alt={from?.[i] ? `A picture from ${from[i]}` : 'A picture she sent'} />
+          )}
           {from?.[i] && <figcaption>{from[i] === 'your memory' ? 'From her memory' : `From ${from[i]}`}</figcaption>}
         </figure>
       ))}

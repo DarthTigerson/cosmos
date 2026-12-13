@@ -37,6 +37,9 @@ type epubBook struct {
 	Chapters  []epubChapter
 	Cover     []byte
 	CoverType string // media type of Cover
+	// Pictures are the book's figures, by file name, marked in the text
+	// where they stand (pictureMark).
+	Pictures map[string][]byte
 }
 
 type epubFiles map[string]*zip.File
@@ -244,7 +247,10 @@ func openEPUB(r io.ReaderAt, size int64) (epubBook, error) {
 		if err != nil {
 			continue
 		}
-		text, heading := pageText(data)
+		from := file(i)
+		text, heading := pageText(data, func(src string) string {
+			return book.keepPicture(files, resolve(from, src))
+		})
 		pages = append(pages, page{text, heading})
 		names = append(names, file(i))
 	}
@@ -296,6 +302,12 @@ func openEPUB(r io.ReaderAt, size int64) (epubBook, error) {
 			last.Text = strings.TrimSpace(last.Text + "\n\n" + p.text)
 		}
 	}
+	return finishBook(book, chapters)
+}
+
+// finishBook keeps the chapters worth reading: front and back matter and
+// near-empty pages are left out.
+func finishBook(book epubBook, chapters []epubChapter) (epubBook, error) {
 	for _, c := range chapters {
 		// What comes before the first named chapter is the cover and
 		// title pages, unless it is long enough to be the book itself.
@@ -397,8 +409,9 @@ var blockTags = map[string]bool{
 }
 
 // pageText turns one page of the book into plain text, a paragraph a
-// line, and gives its first heading.
-func pageText(data []byte) (string, string) {
+// line, and gives its first heading. An image is put in as what picture
+// gives for its src, on a line of its own.
+func pageText(data []byte, picture func(src string) string) (string, string) {
 	doc, err := html.Parse(bytes.NewReader(data))
 	if err != nil {
 		return "", ""
@@ -415,6 +428,14 @@ func pageText(data []byte) (string, string) {
 			case "h1", "h2", "h3":
 				if heading == "" {
 					heading = oneLine(textOf(n))
+				}
+			case "img", "image":
+				for _, a := range n.Attr {
+					if a.Key == "src" || a.Key == "href" || a.Key == "xlink:href" {
+						if mark := picture(a.Val); mark != "" {
+							sb.WriteString("\n" + mark + "\n")
+						}
+					}
 				}
 			}
 		}
@@ -443,6 +464,9 @@ func pageText(data []byte) (string, string) {
 func leadLines(text string) []string {
 	out := []string{}
 	for _, l := range strings.Split(text, "\n") {
+		if pictureMarkRe.MatchString(l) {
+			continue
+		}
 		if len([]rune(l)) > 70 || len(out) == 5 {
 			break
 		}

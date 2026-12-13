@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { assetUrl } from '../api'
+import { ScreensaverRunner } from './screensaver'
 
 // What her desk monitor shows (ROOM-17): her side of the same chat screen
 // Thomas has, with her reply as it is written, the pictures he sent, a web
@@ -33,6 +34,9 @@ export interface MonitorBuild {
   line: string
   // The newest picture of what she is making, if there is one yet.
   picture: ImageBitmap | null
+  // A model's turn all the way round, frames in a grid (TURN_COLS across),
+  // shown in place of the picture.
+  turntable: ImageBitmap | null
   pictureId: number
   // Over: shown a little longer, then the chat comes back.
   ended: string
@@ -53,6 +57,18 @@ export interface MonitorPage {
   picture: ImageBitmap
 }
 
+// Her talk with Claude about something she built (claude.go): what was
+// shared, and the lines so far.
+export interface MonitorClaude {
+  id: number
+  title: string
+  shared: string[]
+  lines: { who: 'claude' | 'her'; text: string }[]
+  // Who is writing now: 'claude', 'her' or '' once it is over.
+  waiting: '' | 'claude' | 'her'
+  max: number
+}
+
 export interface MonitorData {
   name: string
   // The session's heading, as the chat shows it: the date and start in small
@@ -68,11 +84,18 @@ export interface MonitorData {
   build?: MonitorBuild | null
   search?: MonitorSearch | null
   page?: MonitorPage | null
+  claude?: MonitorClaude | null
+  // Her screensaver page, while the monitor rests; null shows the rest.
+  saver?: string | null
 }
 
 const W = 1024
 const H = 600
 const MIN_GAP = 0.25
+// A model's turntable: frames in its grid, and how fast they go by.
+const TURN_FRAMES = 36
+const TURN_COLS = 6
+const TURN_FPS = 9
 const PAD = 44
 // Where the conversation sits, under the heading.
 const TOP = 128
@@ -92,6 +115,7 @@ const C = {
   dim: '#7d879b',
   nova: '#e0a458',
   sys: '#7ab8e0',
+  claude: '#b9aee8',
   link: '#a9d3ee',
   danger: '#f2978a',
   ok: '#7fcf9a',
@@ -169,6 +193,8 @@ interface Item {
   who: string
   images: number[]
   writing: boolean
+  // The colour of the line over a reply; hers when not given.
+  color?: string
 }
 
 export class Monitor {
@@ -184,6 +210,17 @@ export class Monitor {
   private loaded = 0
   private fonts = 0
   private gone = false
+  // Claude's newest line types out on her screen: how much of it shows.
+  private typedLine = ''
+  private typed = 0
+  // Her screensaver, running while the monitor rests, and its newest frame.
+  private saver: ScreensaverRunner | null = null
+  private saverPage = ''
+  private saverFrame: ImageBitmap | null = null
+  private frames = 0
+  // How far a model on the monitor has turned, in frames.
+  private turnT = 0
+  private turn = 0
 
   constructor() {
     this.canvas.width = W
@@ -215,10 +252,12 @@ export class Monitor {
       data.writing.length,
       data.running ? 1 : 0,
       data.steps.map((s) => `${s.name}${s.running ? '+' : s.ok ? '.' : '!'}`).join(','),
-      data.build ? `${data.build.id}:${data.build.n}:${data.build.pictureId}:${data.build.ended}:${data.build.line}` : '',
+      data.build ? `${data.build.id}:${data.build.n}:${data.build.pictureId}:${data.build.turntable ? 't' : ''}:${data.build.ended}:${data.build.line}` : '',
       s ? `${s.query}:${s.done ? 1 : 0}:${s.ok ? 1 : 0}:${s.results.length}` : '',
       data.page ? `${data.page.site}:${data.page.title}:${data.page.picture.width}x${data.page.picture.height}` : '',
+      data.claude ? `${data.claude.id}:${data.claude.lines.length}:${data.claude.waiting}:${data.claude.shared.length}` : '',
     ].join('|')
+    this.rest(data.saver ?? null)
     // Only the pictures of the last few messages can be on screen.
     for (const m of data.messages.slice(-6)) for (const id of m.images ?? []) this.picture(id)
   }
@@ -226,12 +265,68 @@ export class Monitor {
   // Called every frame; draws when something changed and the pause is over.
   update(dt: number) {
     this.since += dt
+    if (this.saverFrame) {
+      // Her animation is drawn as fast as it comes, not four times a second.
+      if (this.want !== this.drawn) {
+        this.since = 0
+        this.draw()
+      }
+      return
+    }
+    const last = this.data.claude?.lines.at(-1)
+    if (last?.who === 'claude') {
+      const key = `${this.data.claude!.id}:${this.data.claude!.lines.length}`
+      if (key !== this.typedLine) {
+        this.typedLine = key
+        this.typed = 0
+      }
+      if (this.typed < last.text.length) this.typed = Math.min(last.text.length, this.typed + dt * 40)
+    }
+    if (this.data.build?.turntable) {
+      // A model turns at its own pace, not four times a second.
+      this.turnT += dt
+      this.turn = Math.floor(this.turnT * TURN_FPS) % TURN_FRAMES
+      if (this.want !== this.drawn) {
+        this.since = 0
+        this.draw()
+      }
+      return
+    }
     if (this.want === this.drawn || this.since < MIN_GAP) return
     this.since = 0
     this.draw()
   }
 
+  // Starts her screensaver when the monitor rests with one to show, and
+  // stops it as soon as it has anything else to show.
+  private rest(page: string | null) {
+    if (page !== this.saverPage) {
+      this.saver?.stop()
+      this.saver = page ? new ScreensaverRunner(page, W, H, (f) => this.frame(f)) : null
+      this.saverPage = page ?? ''
+    }
+    if (page) this.saver?.start()
+    else this.dropFrame()
+  }
+
+  private frame(f: ImageBitmap) {
+    if (this.gone || !this.saver?.running) {
+      f.close()
+      return
+    }
+    this.saverFrame?.close()
+    this.saverFrame = f
+    this.frames++
+  }
+
+  private dropFrame() {
+    this.saver?.stop()
+    this.saverFrame?.close()
+    this.saverFrame = null
+  }
+
   dispose() {
+    this.dropFrame()
     this.gone = true
     this.texture.dispose()
     for (const p of this.pics.values()) p?.close()
@@ -239,7 +334,7 @@ export class Monitor {
   }
 
   private get want() {
-    return `${this.sig}|${this.loaded}|${this.fonts}`
+    return `${this.sig}|${this.loaded}|${this.fonts}|${Math.floor(this.typed / 4)}|${this.saverFrame ? this.frames : 0}|${this.data.build?.turntable ? this.turn : ''}`
   }
 
   // A picture he sent, fetched once and kept; null until it is here.
@@ -294,7 +389,10 @@ export class Monitor {
     const b = this.data.build
     const s = this.data.search
     const p = this.data.page
-    if (b) this.drawBuild(b)
+    const c = this.data.claude
+    if (this.saverFrame) g.drawImage(this.saverFrame, 0, 0, W, H)
+    else if (b) this.drawBuild(b)
+    else if (c) this.drawClaude(c)
     else if (p) this.drawPage(p)
     else if (s) this.drawSearch(s)
     else if (this.tools) this.drawTools()
@@ -416,12 +514,54 @@ export class Monitor {
     const top = bottom - (30 + 8 + lines.length * LH)
     if (!draw) return top
     g.font = F.who
-    g.fillStyle = C.nova
+    g.fillStyle = it.color ?? C.nova
     g.fillText(it.who, PAD, top + 15)
     g.font = F.body
     g.fillStyle = C.text
     lines.forEach((l, k) => g.fillText(l, PAD, top + 38 + LH * k + LH / 2))
     return top
+  }
+
+  // Her talk with Claude: her lines on the right like his in the chat,
+  // Claude's on the left under a lavender name, the newest typing out, and
+  // what was shared with Claude under the heading.
+  private drawClaude(c: MonitorClaude) {
+    const g = this.g
+    const { name } = this.data
+    this.head(`with claude · ${Math.min(c.lines.length, c.max)} of ${c.max}`, c.title || 'What I built', C.claude)
+    g.font = F.site
+    g.fillStyle = C.dim
+    g.fillText(fit(g, `Shared: ${c.shared.map((f) => f.replace(/^files\//, '')).join(' · ') || 'getting it ready…'}`, W - PAD * 2), PAD, 112)
+
+    const items: Item[] = c.lines.slice(-4).map((l, i, all) => {
+      const newest = i === all.length - 1
+      const text = newest && l.who === 'claude' ? l.text.slice(0, Math.ceil(this.typed)) : l.text
+      const typing = newest && l.who === 'claude' && this.typed < l.text.length
+      return { mine: l.who === 'her', text, who: l.who === 'her' ? name : 'Claude', images: [], writing: typing, color: C.claude }
+    })
+    let y = BOTTOM
+    const footer = c.waiting === 'claude' ? ['Claude is writing…', C.claude] : c.waiting === 'her' ? [`${name} is writing`, C.nova] : null
+    if (footer) {
+      g.font = F.who
+      g.fillStyle = footer[1]
+      g.fillText(footer[0], PAD, y - 12)
+      y -= 48
+    }
+    const top = TOP + 8
+    g.save()
+    g.beginPath()
+    g.rect(0, top, W, H - top)
+    g.clip()
+    for (let i = items.length - 1; i >= 0 && y > top; i--) {
+      const it = items[i]
+      y = (it.mine ? this.bubble(it, y, true) : this.reply(it, y, i === items.length - 1, true)) - (it.mine ? 30 : 26)
+    }
+    g.restore()
+    const fade = g.createLinearGradient(0, top, 0, top + 36)
+    fade.addColorStop(0, C.ground)
+    fade.addColorStop(1, 'rgba(11,14,23,0)')
+    g.fillStyle = fade
+    g.fillRect(0, top, W, 36)
   }
 
   // A page she read: its site over its title, then the page as her browser
@@ -555,7 +695,15 @@ export class Monitor {
     this.head(b.ended ? `building · ${b.ended}` : `building · step ${b.n} of ${b.max}`, this.data.name, C.nova)
     const top = TOP - 8
     const bottom = H - 96
-    if (b.picture) {
+    if (b.turntable) {
+      // One frame of the turn, fitting the space as a picture does.
+      const fw = b.turntable.width / TURN_COLS
+      const fh = b.turntable.height / Math.ceil(TURN_FRAMES / TURN_COLS)
+      const s = Math.min((W - PAD * 2) / fw, (bottom - top) / fh)
+      const sx = (this.turn % TURN_COLS) * fw
+      const sy = Math.floor(this.turn / TURN_COLS) * fh
+      g.drawImage(b.turntable, sx, sy, fw, fh, (W - fw * s) / 2, top + (bottom - top - fh * s) / 2, fw * s, fh * s)
+    } else if (b.picture) {
       // The picture fits the space above the line, keeping its shape.
       const s = Math.min((W - PAD * 2) / b.picture.width, (bottom - top) / b.picture.height)
       const w = b.picture.width * s

@@ -178,6 +178,21 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/practice/runs", s.auth(s.startPractice))
 	mux.HandleFunc("POST /api/practice/cancel", s.auth(s.cancelPractice))
 	mux.HandleFunc("GET /api/builds", s.auth(s.builds))
+	// Her screensaver: a page she built, run by the app on her desk monitor.
+	mux.HandleFunc("GET /api/room/screensaver", s.auth(func(w http.ResponseWriter, r *http.Request) {
+		page, _, ok := s.B.Screensaver()
+		if !ok {
+			fail(w, 404, "she has no screensaver")
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8") // read by the app, never rendered as a page
+		w.Write(page)
+	}))
+	// Her talks with Claude about her builds, newest first.
+	mux.HandleFunc("GET /api/claude", s.auth(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"available": s.B.Claude != nil, "talks": s.B.ClaudeTalks()})
+	}))
 	mux.HandleFunc("GET /api/builds/{id}", s.auth(s.buildRun))
 	mux.HandleFunc("POST /api/builds/cancel", s.auth(s.cancelBuild))
 	mux.HandleFunc("GET /api/practice/runs/{id}", s.auth(s.practiceRun))
@@ -205,7 +220,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/overheard", s.auth(s.forgetOverheard))
 	mux.HandleFunc("GET /api/senses", s.auth(s.senses))
 	mux.HandleFunc("POST /api/see", s.auth(s.see))
+	mux.HandleFunc("POST /api/sight/glance", s.auth(s.sightGlance))
 	mux.HandleFunc("GET /api/images/{id}", s.auth(s.image))
+	mux.HandleFunc("GET /api/images/{id}/model", s.auth(s.imageModel))
+	mux.HandleFunc("GET /api/images/{id}/turntable", s.auth(s.imageTurntable))
 	mux.HandleFunc("GET /api/faces/unknown", s.auth(s.unknownFaces))
 	mux.HandleFunc("POST /api/faces/groups/{id}", s.auth(s.answerFaces))
 	mux.HandleFunc("POST /api/faces/maybe/{id}", s.auth(s.answerMaybe))
@@ -241,6 +259,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/tv/play", s.auth(s.tvPlay))
 	mux.HandleFunc("POST /api/tv/stop", s.auth(s.tvStop))
 	mux.HandleFunc("POST /api/tv/ended", s.auth(s.tvEnded))
+	mux.HandleFunc("POST /api/tv/position", s.auth(s.tvPosition))
 	mux.HandleFunc("GET /api/tv/stream/{itemId}", s.auth(s.tvStream))
 	mux.HandleFunc("GET /api/events", s.auth(s.events))
 	mux.HandleFunc("GET /api/phone", s.auth(s.phoneInfo))
@@ -297,7 +316,7 @@ func (s *Server) today(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"state": s.B.State(), "messages": []store.Event{}}
 	open, _ := s.B.S.OpenSessions()
 	if cur, ok := s.B.CurrentSession(); ok {
-		msgs, err := s.B.S.SessionEvents(cur.ID, 0, "user_msg", "nova_msg", "initiative", "call")
+		msgs, err := s.B.S.SessionEvents(cur.ID, 0, "user_msg", "nova_msg", "initiative", "call", "claude_talk")
 		if err != nil {
 			fail(w, 500, err.Error())
 			return
@@ -365,7 +384,7 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "no such session")
 		return
 	}
-	msgs, _ := s.B.S.SessionEvents(id, 0, "user_msg", "nova_msg", "initiative", "call")
+	msgs, _ := s.B.S.SessionEvents(id, 0, "user_msg", "nova_msg", "initiative", "call", "claude_talk")
 	writeJSON(w, 200, map[string]any{"session": sess, "messages": msgs})
 }
 
@@ -1325,7 +1344,7 @@ func (s *Server) books(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, s.B.Books())
 }
 
-// addBook takes an EPUB sent as the "file" field of a form.
+// addBook takes an EPUB or a PDF sent as the "file" field of a form.
 func (s *Server) addBook(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 300<<20)
 	mr, err := r.MultipartReader()
@@ -1733,6 +1752,25 @@ func (s *Server) see(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, seen)
 }
 
+// sightGlance is the camera's picture, sent because the room in view has
+// changed: her quick eyes put it into words, and the picture is dropped.
+func (s *Server) sightGlance(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		JPEG string `json:"jpeg"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&in) != nil {
+		fail(w, 400, "send {jpeg}")
+		return
+	}
+	jpeg, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(in.JPEG, "data:image/jpeg;base64,"))
+	if err != nil || len(jpeg) < 100 {
+		fail(w, 400, "the picture was not readable")
+		return
+	}
+	s.B.GlanceAtHisRoom(r.Context(), jpeg)
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Server) image(w http.ResponseWriter, r *http.Request) {
 	id, _ := pathID(r)
 	img, ok := s.B.S.GetImage(id)
@@ -1743,6 +1781,33 @@ func (s *Server) image(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, max-age=86400")
 	w.Header().Set("Content-Type", "image/jpeg")
 	http.ServeFile(w, r, img.Path)
+}
+
+// imageModel is the 3D model a picture of her build shows.
+func (s *Server) imageModel(w http.ResponseWriter, r *http.Request) {
+	id, _ := pathID(r)
+	data, ok := s.B.ModelOf(id)
+	if !ok {
+		fail(w, 404, "that picture has no model")
+		return
+	}
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(data)
+}
+
+// imageTurntable is a model turned all the way round, frames in a grid,
+// for her desk monitor.
+func (s *Server) imageTurntable(w http.ResponseWriter, r *http.Request) {
+	id, _ := pathID(r)
+	data, err := s.B.Turntable(id)
+	if err != nil {
+		fail(w, 404, err.Error())
+		return
+	}
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Write(data)
 }
 
 func (s *Server) unknownFaces(w http.ResponseWriter, r *http.Request) {

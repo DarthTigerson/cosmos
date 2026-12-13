@@ -5,9 +5,9 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
-	"os"
 	"sync"
 
 	"cosmos/core/internal/config"
@@ -23,6 +23,8 @@ type sendBox struct {
 	ids  []int64
 	seen []string
 	from []string
+	// models are the ids of pictures that show a model she made.
+	models []int64
 }
 
 // sendsAtMost is how many pictures one reply may carry.
@@ -39,12 +41,31 @@ func (b *Brain) sendPicture(id int64, data []byte, from string) {
 	b.sending.from = append(b.sending.from, from)
 }
 
+// sendModel sends the picture of a model she made, which opens in 3D.
+func (b *Brain) sendModel(id int64, data []byte) {
+	b.sendPicture(id, data, "")
+	b.sending.mu.Lock()
+	defer b.sending.mu.Unlock()
+	for _, x := range b.sending.ids {
+		if x == id {
+			b.sending.models = append(b.sending.models, id)
+		}
+	}
+}
+
+// sentModels is which of the pictures this reply carries show a model.
+func (b *Brain) sentModels() []int64 {
+	b.sending.mu.Lock()
+	defer b.sending.mu.Unlock()
+	return append([]int64(nil), b.sending.models...)
+}
+
 // takeSent hands over what this reply carries, and empties the box.
 func (b *Brain) takeSent() (ids []int64, seen, from []string) {
 	b.sending.mu.Lock()
 	defer b.sending.mu.Unlock()
 	ids, seen, from = b.sending.ids, b.sending.seen, b.sending.from
-	b.sending.ids, b.sending.seen, b.sending.from = nil, nil, nil
+	b.sending.ids, b.sending.seen, b.sending.from, b.sending.models = nil, nil, nil, nil
 	return ids, seen, from
 }
 

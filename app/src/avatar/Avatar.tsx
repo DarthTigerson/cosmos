@@ -184,6 +184,7 @@ export function Avatar({ state, working, onSay, view, mindCount, readOut, onRead
     // Loaded only when first needed: the face finder is large.
     const el = video.current
     let remembering = false
+    let glancing = false
     import('./sight')
       .then(({ openSight }) =>
         openSight(el, (seen) => {
@@ -202,6 +203,16 @@ export function Avatar({ state, working, onSay, view, mindCount, readOut, onRead
             .catch(() => {})
             .finally(() => {
               remembering = false
+            })
+        }, (jpeg) => {
+          // The room in view has changed: her quick eyes put it into
+          // words; the picture itself is not kept.
+          if (gone || glancing) return
+          glancing = true
+          api('/api/sight/glance', { method: 'POST', body: { jpeg } })
+            .catch(() => {})
+            .finally(() => {
+              glancing = false
             })
         }),
       )

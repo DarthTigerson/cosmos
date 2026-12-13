@@ -69,6 +69,9 @@ type tvState struct {
 	// on the server when another starts or the TV stops so two never run.
 	encoding string
 	auto     atomic.Bool
+	// tape keeps the transcode playing for the player (tvtape.go).
+	tape   *tvTape
+	taping sync.Mutex
 }
 
 type jfItem struct {
@@ -82,10 +85,15 @@ type jfItem struct {
 	RunTimeTicks      int64             `json:"RunTimeTicks"`
 	ImageTags         map[string]string `json:"ImageTags"`
 	MediaSources      []struct {
+		ID           string `json:"Id"`
 		Container    string `json:"Container"`
 		MediaStreams []struct {
-			Type  string `json:"Type"`
-			Codec string `json:"Codec"`
+			Index                int    `json:"Index"`
+			Type                 string `json:"Type"`
+			Codec                string `json:"Codec"`
+			Language             string `json:"Language"`
+			DisplayTitle         string `json:"DisplayTitle"`
+			IsTextSubtitleStream bool   `json:"IsTextSubtitleStream"`
 		} `json:"MediaStreams"`
 	} `json:"MediaSources"`
 }
@@ -176,6 +184,10 @@ func (b *Brain) jfAuthHeader(token string) string {
 	}
 	return h
 }
+
+// jfDeviceHeader on a request names a device of Cosmos's own to make it as
+// (it is not sent).
+const jfDeviceHeader = "X-Cosmos-Device"
 
 func jfConnected(j config.Jellyfin) bool { return j.URL != "" && j.Token != "" && j.UserID != "" }
 
@@ -307,7 +319,15 @@ func (b *Brain) jfDo(ctx context.Context, client *http.Client, method, path stri
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	req.Header.Set("Authorization", b.jfAuthHeader(j.Token))
+	auth := b.jfAuthHeader(j.Token)
+	// Her senses read the file as a device of their own: to Jellyfin, a
+	// second stream from the player's device can end the player's own.
+	if dev := req.Header.Get(jfDeviceHeader); dev != "" {
+		req.Header.Del(jfDeviceHeader)
+		auth = strings.Replace(auth, `DeviceId="`+b.jfDeviceID()+`"`, `DeviceId="`+b.jfDeviceID()+"-"+dev+`"`, 1)
+		auth = strings.Replace(auth, `Device="Cosmos"`, `Device="Cosmos `+dev+`"`, 1)
+	}
+	req.Header.Set("Authorization", auth)
 	res, err := client.Do(req)
 	if err != nil {
 		return nil, errors.New("could not reach the Jellyfin server")
@@ -543,6 +563,9 @@ func (b *Brain) TVPlay(ctx context.Context, itemID, by string) (TVNow, error) {
 	if by != "thomas" {
 		by = "clarke"
 	}
+	// What played before is kept, if she took in enough of it.
+	b.stopWatchingFor(b.currentTV())
+	b.dropTape()
 	n := TVNow{ItemID: it.ID, Title: it.Name, Year: it.ProductionYear, Series: it.series(), Kind: it.Type,
 		StartedAt: b.Now(), DurationSec: int(it.RunTimeTicks / 10000000), By: by, Direct: it.browserPlayable()}
 	b.tv.mu.Lock()
@@ -553,6 +576,7 @@ func (b *Brain) TVPlay(ctx context.Context, itemID, by string) (TVNow, error) {
 	delete(b.tv.transcode, it.ID) // a new play is a new transcode session
 	b.tv.now = &n
 	b.tv.mu.Unlock()
+	b.startWatching(n)
 	b.Bus.Publish("tv", b.TVView())
 	b.Bus.Publish("room", nil)
 	n.Sound = b.Cfg.Get().Jellyfin.Sound
@@ -595,9 +619,11 @@ func (b *Brain) TVStop() *TVNow {
 	old := b.tv.encoding
 	b.tv.encoding = ""
 	b.tv.mu.Unlock()
+	b.dropTape()
 	if old != "" {
 		go b.jfEndEncoding(old)
 	}
+	b.stopWatchingFor(n)
 	if n != nil {
 		b.Bus.Publish("tv", b.TVView())
 		b.Bus.Publish("room", nil)

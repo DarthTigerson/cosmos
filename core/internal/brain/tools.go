@@ -38,7 +38,7 @@ type StepCall struct {
 	Items []string        `json:"items,omitempty"`
 }
 
-var toolNames = []string{"weather.now", "memory.search", "people.find", "calendar.list", "calendar.find", "calendar.add", "calendar.remove", "web.search", "web.read", "web.picture", "people.picture", "lists.add", "lists.show", "lists.done", "lists.remove", "podcasts.heard", "podcasts.listen", "podcasts.find", "books.read", "self.check", "room.go", "room.look", "room.move", "room.rest", "room.mug", "room.coffee", "tv.play", "tv.stop", "tv.find", "sleep.now", "workshop.build"}
+var toolNames = []string{"weather.now", "memory.search", "people.find", "calendar.list", "calendar.find", "calendar.add", "calendar.remove", "web.search", "web.read", "web.picture", "people.picture", "lists.add", "lists.show", "lists.done", "lists.remove", "podcasts.heard", "podcasts.listen", "podcasts.find", "books.read", "self.check", "room.go", "room.look", "room.move", "room.rest", "room.mug", "room.coffee", "tv.play", "tv.stop", "tv.find", "sleep.now", "workshop.build", "workshop.ask_claude", "workshop.screensaver", "workshop.show"}
 
 const toolHelp = `- weather.now: the weather now, today and tomorrow for a place, compared with her own log of recent days. Args: place (leave empty for the home location).
 - memory.search: look up what she remembers. Args: query.
@@ -64,6 +64,9 @@ const toolHelp = `- weather.now: the weather now, today and tomorrow for a place
 - tv.find: list what the library has that matches, without playing it, when they ask what there is to watch or whether something is there. Args: query.
 - sleep.now: go to bed and sleep now, when they ask her to go to sleep or say goodnight and tell her to sleep. After this reply she walks to bed, sleeps, and stays asleep until they talk to her again. No args.
 - workshop.build: build something for them (a web page, a small game, a tool) in a sealed universe, on her computer, in the background. It takes a while: she says she has started and will show it in this chat when it is done. Use it when they ask her to build, make or code something. Args: brief (what to build, in their words, with what they said about how it should look and work).
+- workshop.ask_claude: ask Claude, the AI coding assistant they build Cosmos with, about the newest thing she built (Claude is not them). Only that build goes to Claude: its brief, files, screenshots and her summary, never her memories or anyone she knows. The answer comes later, in a conversation of its own called "With Claude" that they can read. Use it when they ask her to ask Claude, or to get Claude's view on her build. Args: query (her question to Claude about the build, in her own words).
+- workshop.show: show them the 3D models in her newest build (shapes JSON, OBJ or STL files): each is drawn from outside her universe and the picture goes under her reply, where they can click it to turn the model round in 3D. She sees the pictures as she writes. Use it when they ask to see, or for screenshots or pictures of, something 3D she built. No args.
+- workshop.screensaver: put the page from her newest build on her desk monitor as her screensaver, shown whenever nobody is using it. Only a page drawn on a canvas works. Use it when they ask her to use what she built as her screensaver, or when she wants to herself. No args.
 - room.move: move a piece of furniture in her room to another place. It is her room: she may rearrange it when she wants or when asked. Args: name (computer, tv, bookshelf, radio, mirror or bed), place (back-left, back-middle, under-window, back-right, left-wall, by-door, front-middle, front-right or right-side).
 - room.mug: carry her mug (amber, "World's Best Daughter", a present from the user) somewhere else in her room, or pick it up and hold it. Only she moves it. Args: place (desk, nightstand, windowsill, bookshelf, tv, radio or hand).
 - room.coffee: make herself a coffee in her mug and hold it, when they ask her to have one or join them for a coffee, or when she fancies one. No args.
@@ -206,6 +209,15 @@ func (b *Brain) runTool(ctx context.Context, c StepCall) (any, error) {
 
 	case "workshop.build":
 		return b.startBuilding(ctx, c.Brief)
+
+	case "workshop.screensaver":
+		return b.useAsScreensaver(ctx, c.ID)
+
+	case "workshop.show":
+		return b.showModels(ctx, c.ID)
+
+	case "workshop.ask_claude":
+		return b.askClaude(ctx, c.Query, c.ID)
 
 	case "room.go":
 		if !knownThing(c.Name) {

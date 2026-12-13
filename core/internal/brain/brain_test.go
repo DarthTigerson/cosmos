@@ -2625,6 +2625,50 @@ func TestSheStaysInBedWhenSentToSleep(t *testing.T) {
 	}
 }
 
+func TestSheGetsUpWhenHerSleepIsDone(t *testing.T) {
+	r := newRig(t)
+	r.say("go to sleep now")
+	r.b.S.Set(turnedInKey, r.b.Now().Add(time.Second).Format(time.RFC3339))
+	r.b.S.Set("state", "asleep")
+	r.now = r.now.Add(2 * time.Hour)
+	if !r.b.turnedIn() {
+		t.Fatal("asleep, she stays in bed")
+	}
+	r.b.wake(r.b.Now())
+	if r.b.turnedIn() || r.b.HerRoom().Clarke.Activity == "asleep" {
+		t.Fatal("her sleep is done: she should be up and about")
+	}
+
+	// A sleep with nothing to sleep on still keeps her in bed a while.
+	r.say("go to sleep again")
+	r.b.S.Set(turnedInKey, r.b.Now().Add(time.Second).Format(time.RFC3339))
+	r.now = r.now.Add(2 * time.Minute)
+	r.b.wake(r.b.Now())
+	if !r.b.turnedIn() {
+		t.Fatal("she got straight back up")
+	}
+	r.now = r.now.Add(turnedInAtLeast)
+	if r.b.turnedIn() {
+		t.Fatal("she should be up after a while")
+	}
+}
+
+func TestABookReadToTheEndIsFinishedThatNight(t *testing.T) {
+	r, _ := bookRig(t)
+	book, err := r.b.AddBook(bytes.NewReader(testEPUB(t, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.b.finishingBook() {
+		t.Fatal("a book not yet read is not being finished")
+	}
+	book.Status, book.Part = "thinking", book.Parts
+	r.b.S.SaveBook(book)
+	if !r.b.finishingBook() {
+		t.Fatal("a book read to the end and being thought over should be finished past the time")
+	}
+}
+
 func TestRestingIsLyingInBedAwake(t *testing.T) {
 	r := newRig(t)
 	r.b.setRoomChoice(restingKey, "bed", 20*time.Minute)

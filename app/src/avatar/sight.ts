@@ -66,12 +66,19 @@ export interface Remembered {
   seconds: number
 }
 
+// How often the whole room in view is glanced at for a change.
+const SCENE_MS = 4000
+const SW = 448
+const SH = 336
+
 // Opens the camera into the given video element and reports what she
-// makes of it until stopped. Faces worth remembering go to remember.
+// makes of it until stopped. Faces worth remembering go to remember; the
+// room in view, when it has changed, goes to glance (a JPEG, base64).
 export async function openSight(
   video: HTMLVideoElement,
   report: (seen: Seen) => void,
   remember?: (face: Remembered) => void,
+  glance?: (jpeg: string) => void,
 ): Promise<{ stop: () => void }> {
   const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: 'user' }, audio: false })
   video.srcObject = stream
@@ -90,11 +97,16 @@ export async function openSight(
     | { kind: 'failed'; why: string }
     | { kind: 'seen'; seen: Seen & { wantsFace?: boolean } }
     | { kind: 'face'; face: Remembered }
+    | { kind: 'scene'; jpeg: string }
   worker.onmessage = (e: MessageEvent<Said>) => {
     const m = e.data
     if (m.kind === 'failed') console.warn(`She cannot find faces, only movement: ${m.why}`)
     if (m.kind === 'face') {
       if (!stopped) remember?.(m.face)
+      return
+    }
+    if (m.kind === 'scene') {
+      if (!stopped) glance?.(m.jpeg)
       return
     }
     if (m.kind !== 'seen') return
@@ -128,10 +140,23 @@ export async function openSight(
       })
   }, EVERY_MS)
 
+  const sceneTimer = glance
+    ? window.setInterval(() => {
+        if (stopped || video.readyState < 2 || document.hidden) return
+        createImageBitmap(video, { resizeWidth: SW, resizeHeight: SH, resizeQuality: 'medium' })
+          .then((picture) => {
+            if (stopped) return picture.close()
+            worker.postMessage({ kind: 'scene', picture }, [picture])
+          })
+          .catch(() => {})
+      }, SCENE_MS)
+    : 0
+
   return {
     stop() {
       stopped = true
       window.clearInterval(timer)
+      window.clearInterval(sceneTimer)
       worker.terminate()
       setSightStream(null, stream)
       for (const track of stream.getTracks()) track.stop()

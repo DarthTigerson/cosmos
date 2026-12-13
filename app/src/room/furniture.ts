@@ -97,7 +97,9 @@ export function buildRoom(scene: THREE.Scene): Built {
     rug: M(0xffffff, { map: rugTex, roughness: 1 }),
     leaf: M(0x3f7a4d, { roughness: 0.8 }),
     pot: M(0xb9643c, { roughness: 0.7 }),
-    screen: new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffffff, emissiveMap: screenTex, emissiveIntensity: 1.1, roughness: 0.3 }),
+    // Matte, like the TV's picture: a glossy screen showed the monitor's own
+    // light as a bright spot in the middle of what she reads.
+    screen: new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffffff, emissiveMap: screenTex, emissiveIntensity: 1.1, roughness: 1, metalness: 0, envMapIntensity: 0 }),
     tvGlass: M(0x07080c, { roughness: 0.55, metalness: 0.1, envMapIntensity: 0.2 }),
     sky: new THREE.MeshBasicMaterial({ map: skyTex }),
     glow: new THREE.MeshStandardMaterial({ color: 0xffe0a8, emissive: 0xffc070, emissiveIntensity: 2.2 }),
@@ -337,7 +339,8 @@ export function buildRoom(scene: THREE.Scene): Built {
     box(0.22, 0.015, 0.14, mat.metal, 0, 0.765, -0.17, d)
     box(0.42, 0.018, 0.13, M(0x2b2f3b), 0, 0.77, 0.08, d) // keyboard
     box(0.07, 0.02, 0.1, M(0x2b2f3b), 0.3, 0.77, 0.09, d) // mouse
-    surface('desk', -0.45, 0.76, 0.04, d) // her mug's place, by the keyboard
+    surface('desk', -0.36, 0.76, 0.19, d) // her mug's place, by the keyboard, in reach of her left hand
+    surface('claude', 0.36, 0.76, -0.06, d) // Claude's light, beside the monitor
     // Notebooks and a little desk lamp.
     box(0.2, 0.02, 0.26, M(0x9c3d35), -0.42, 0.77, -0.15, d).rotation.y = 0.2
     box(0.19, 0.02, 0.25, M(0x2f5f7a), -0.41, 0.79, -0.14, d).rotation.y = 0.1

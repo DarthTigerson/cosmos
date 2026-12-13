@@ -127,6 +127,7 @@ func (s *Server) phoneHandler() http.Handler {
 	mux.HandleFunc("GET /api/sessions/{id}", s.phoneAuth(s.session))
 	mux.HandleFunc("POST /api/sessions/{id}/open", s.phoneAuth(s.openSession))
 	mux.HandleFunc("GET /api/images/{id}", s.phoneAuth(s.image))
+	mux.HandleFunc("GET /api/images/{id}/model", s.phoneAuth(s.imageModel))
 	mux.HandleFunc("GET /api/now", s.phoneAuth(s.herNow))
 	mux.HandleFunc("GET /api/push", s.phoneAuth(s.pushInfo))
 	mux.HandleFunc("PUT /api/push", s.phoneAuth(s.putPush))

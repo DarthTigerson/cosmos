@@ -142,9 +142,26 @@ async function load() {
   setState(today.state)
   sessionId = today.session ? today.session.id : 0
   messages = today.messages || []
+  // A talk between her and Claude is read, not written in.
+  readOnly(!!today.session && today.session.started_by === 'claude')
   // What was sent and is now back from the core is no longer pending.
   pending = pending.filter((p) => !messages.some((m) => m.kind === 'user_msg' && m.text === p.text))
   render(true)
+}
+
+function readOnly(on) {
+  const bar = document.querySelector('footer.composer')
+  bar.hidden = on
+  let note = $('read-only')
+  if (on && !note) {
+    note = el('p', 'read-only')
+    note.id = 'read-only'
+    bar.after(note)
+  }
+  if (note) {
+    note.hidden = !on
+    note.textContent = `This conversation is between ${her.name} and Claude. You can read it; your messages go to your own sessions.`
+  }
 }
 
 function setState(st) {
@@ -209,13 +226,29 @@ function dayLabel(at) {
 
 function bubble(m) {
   const mine = m.kind === 'user_msg'
-  const box = el('div', 'msg ' + (mine ? 'mine' : 'hers') + (m.pending ? ' pending' : ''))
+  const fromClaude = m.kind === 'claude_talk' && m.meta && m.meta.who === 'claude'
+  const box = el('div', 'msg ' + (mine ? 'mine' : 'hers') + (fromClaude ? ' claude' : '') + (m.pending ? ' pending' : ''))
+  if (fromClaude) box.append(el('div', 'claude-who', 'Claude'))
   const ids = (m.meta && m.meta.image_ids) || []
+  const models = (m.meta && m.meta.image_models) || []
   for (const id of ids) {
     const img = el('img', 'photo')
     img.alt = 'Photo'
     img.loading = 'lazy'
     img.src = `/api/images/${id}?key=${encodeURIComponent(key)}`
+    if (models.includes(id)) {
+      // A 3D model: the picture opens it, with a badge to say so.
+      const wrap = el('button', 'model-pic')
+      wrap.type = 'button'
+      img.alt = '3D model'
+      wrap.append(img)
+      const badge = el('span', 'model-badge')
+      badge.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="M3 7l9 5 9-5M12 12v10"/></svg>View in 3D'
+      wrap.append(badge)
+      wrap.onclick = () => openModel(id)
+      box.append(wrap)
+      continue
+    }
     box.append(img)
   }
   for (const uri of m.shots || []) {
@@ -227,7 +260,7 @@ function bubble(m) {
   const photoOnly = m.text === '(picture)' && (ids.length > 0 || (m.shots || []).length > 0)
   if (m.text && !photoOnly) box.append(el('div', 'bubble', m.text))
   // Where her pictures are from: a site, or her own memory.
-  const from = (!mine && m.meta && m.meta.image_from) || []
+  const from = ((!mine && m.meta && m.meta.image_from) || []).filter(Boolean)
   if (from.length) box.append(el('div', 'time', from.map((f) => (f === 'your memory' ? 'From her memory' : 'From ' + f)).join(' · ')))
   box.append(el('div', 'time', m.pending ? 'Sending…' : clock(m.at)))
   return box
@@ -284,7 +317,7 @@ function render(jump) {
     }
     const next = all[i + 1]
     const last = !next || next.kind === 'user_msg' || next.kind === 'call' || dayLabel(next.at) !== label
-    thread.append(herRow(bubble(m), last && !(writing && !next)))
+    thread.append(herRow(bubble(m), last && !(writing && !next) && !(m.kind === 'claude_talk' && m.meta && m.meta.who === 'claude')))
   })
   if (writing) {
     const box = el('div', 'msg hers')
@@ -686,3 +719,231 @@ applySize()
 startWorker()
 if (key) start()
 else show('pair')
+
+
+// ---- The 3D model viewer ----------------------------------------------
+// The vendored three bundle only exports what her avatar needs (no meshes
+// or geometry), so this is a small WebGL viewer of its own: flat-shaded
+// triangles lit by a sky/ground light and one key light, one finger turns,
+// two fingers zoom and pan.
+const M4 = {
+  mul(a, b) {
+    const o = new Float32Array(16)
+    for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+      let v = 0
+      for (let k = 0; k < 4; k++) v += a[k * 4 + r] * b[c * 4 + k]
+      o[c * 4 + r] = v
+    }
+    return o
+  },
+  persp(fov, asp, n, f) {
+    const t = 1 / Math.tan(fov / 2), o = new Float32Array(16)
+    o[0] = t / asp; o[5] = t; o[10] = (f + n) / (n - f); o[11] = -1; o[14] = (2 * f * n) / (n - f)
+    return o
+  },
+  look(e, c) {
+    const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+    const norm = (v) => { const l = Math.hypot(...v) || 1; return [v[0] / l, v[1] / l, v[2] / l] }
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    const z = norm(sub(e, c))
+    const x = norm(cross([0, 1, 0], z))
+    const y = cross(z, x)
+    return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0,
+      -(x[0] * e[0] + x[1] * e[1] + x[2] * e[2]), -(y[0] * e[0] + y[1] * e[1] + y[2] * e[2]), -(z[0] * e[0] + z[1] * e[1] + z[2] * e[2]), 1])
+  },
+}
+
+function hexRGB(h) {
+  const n = parseInt((h || '#999999').replace('#', ''), 16)
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]
+}
+
+function openModel(id) {
+  const ov = el('div', 'mv-phone')
+  const head = el('div', 'mv-head')
+  const title = el('div', 'mv-title')
+  const name = el('strong', '', 'Loading the model…')
+  const file = el('span', '', '')
+  title.append(name, file)
+  const closeBtn = el('button', 'mv-x')
+  closeBtn.type = 'button'
+  closeBtn.setAttribute('aria-label', 'Close')
+  closeBtn.innerHTML = icon('close', 22)
+  head.append(title, closeBtn)
+  const seg = el('div', 'mv-seg')
+  const stage = el('div', 'mv-stage')
+  const canvas = el('canvas')
+  const note = el('div', 'mv-note', '')
+  const toggles = el('div', 'mv-toggles')
+  stage.append(canvas, note, toggles)
+  const parts = el('div', 'mv-parts')
+  parts.hidden = true
+  ov.append(head, seg, stage, parts)
+  document.body.append(ov)
+
+  let gl = null, raf = 0, dead = false
+  const close = () => {
+    dead = true
+    cancelAnimationFrame(raf)
+    if (gl) { const x = gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext() }
+    ov.remove()
+  }
+  closeBtn.onclick = close
+
+  fetch(`/api/images/${id}/model?key=${encodeURIComponent(key)}`)
+    .then((r) => { if (!r.ok) throw new Error('The model is not there any more.'); return r.json() })
+    .then((model) => { if (!dead) start(model) })
+    .catch((e) => { name.textContent = '3D model'; note.textContent = e.message || 'The model could not be loaded.' })
+
+  function start(model) {
+    name.textContent = model.name
+    file.textContent = model.file
+    gl = canvas.getContext('webgl', { antialias: true })
+    if (!gl) { note.textContent = 'This browser cannot draw 3D.'; return }
+    const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s }
+    const prog = gl.createProgram()
+    gl.attachShader(prog, sh(gl.VERTEX_SHADER, 'attribute vec3 p;attribute vec3 n;uniform mat4 mvp;varying vec3 vn;varying vec3 vp;void main(){vn=n;vp=p;gl_Position=mvp*vec4(p,1.0);}'))
+    gl.attachShader(prog, sh(gl.FRAGMENT_SHADER,
+      'precision mediump float;varying vec3 vn;varying vec3 vp;uniform vec3 col;uniform vec3 emi;uniform vec3 eye;uniform float rough;uniform float metal;uniform float flat_;' +
+      'void main(){vec3 n=normalize(vn);if(!gl_FrontFacing)n=-n;vec3 v=normalize(eye-vp);if(dot(n,v)<0.0&&flat_<0.5)n=-n;' +
+      'vec3 l=normalize(vec3(0.5,0.8,0.7));float up=n.y*0.5+0.5;vec3 amb=mix(vec3(0.22,0.22,0.26),vec3(0.75,0.8,0.95),up)*0.8;' +
+      'float d=max(dot(n,l),0.0);vec3 h=normalize(l+v);float sp=pow(max(dot(n,h),0.0),mix(80.0,6.0,rough))*(1.0-rough*0.7);' +
+      'vec3 base=col*(1.0-metal*0.6);vec3 c=base*(amb+vec3(1.0,0.97,0.92)*d*0.9)+mix(vec3(1.0),col,metal)*sp*0.5*(0.3+metal)+emi;' +
+      'if(flat_>0.5)c=col*0.9;gl_FragColor=vec4(pow(c,vec3(0.4545)),1.0);}'))
+    gl.linkProgram(prog)
+    gl.useProgram(prog)
+    const loc = (n) => gl.getUniformLocation(prog, n)
+    const u = { mvp: loc('mvp'), col: loc('col'), emi: loc('emi'), eye: loc('eye'), rough: loc('rough'), metal: loc('metal'), flat: loc('flat_') }
+    const aP = gl.getAttribLocation(prog, 'p'), aN = gl.getAttribLocation(prog, 'n')
+
+    // Flat-shaded triangles per part, turned upright when the model is z-up.
+    const zup = model.up === 'z'
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
+    const built = model.parts.map((p) => {
+      const tris = p.indices.length / 3
+      const pos = new Float32Array(tris * 9), nor = new Float32Array(tris * 9), wire = new Float32Array(tris * 18)
+      const at = (i) => {
+        let x = p.positions[i * 3], y = p.positions[i * 3 + 1], z = p.positions[i * 3 + 2]
+        if (zup) { const t = y; y = z; z = -t }
+        return [x, y, z]
+      }
+      for (let t = 0; t < tris; t++) {
+        const a = at(p.indices[t * 3]), b = at(p.indices[t * 3 + 1]), c = at(p.indices[t * 3 + 2])
+        const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]]
+        let nx = e1[1] * e2[2] - e1[2] * e2[1], ny = e1[2] * e2[0] - e1[0] * e2[2], nz = e1[0] * e2[1] - e1[1] * e2[0]
+        const l = Math.hypot(nx, ny, nz) || 1
+        nx /= l; ny /= l; nz /= l
+        ;[a, b, c].forEach((v, k) => {
+          pos.set(v, t * 9 + k * 3); nor.set([nx, ny, nz], t * 9 + k * 3)
+          for (let j = 0; j < 3; j++) { lo[j] = Math.min(lo[j], v[j]); hi[j] = Math.max(hi[j], v[j]) }
+        })
+        wire.set([...a, ...b, ...b, ...c, ...c, ...a], t * 18)
+      }
+      const buf = (data) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); return b }
+      return { pos: buf(pos), nor: buf(nor), wire: buf(wire), count: tris * 3, color: hexRGB(p.color), rough: p.roughness ?? 0.5, metal: p.metalness ?? 0 }
+    })
+    const centre = lo.map((v, i) => (v + hi[i]) / 2)
+    const radius = Math.max(Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2, 1e-3)
+    const fov = 0.7
+    const fit = (radius / Math.sin(fov / 2)) * 1.05
+
+    const cam = { yaw: 0.6, pitch: 0.4, dist: fit, tx: centre[0], ty: centre[1], tz: centre[2] }
+    const setView = (v) => {
+      cam.tx = centre[0]; cam.ty = centre[1]; cam.tz = centre[2]; cam.dist = fit
+      if (v === 'Front') { cam.yaw = 0; cam.pitch = 0 }
+      else if (v === 'Side') { cam.yaw = Math.PI / 2; cam.pitch = 0 }
+      else if (v === 'Top') { cam.yaw = 0; cam.pitch = Math.PI / 2 - 0.001 }
+      else { cam.yaw = 0.6; cam.pitch = 0.4 }
+    }
+    let wireOn = false, turn = false, picked = -1
+    const mkBtn = (host, text, fn) => { const b = el('button', '', text); b.type = 'button'; b.onclick = () => fn(b); host.append(b); return b }
+    for (const v of ['3D', 'Front', 'Side', 'Top']) {
+      mkBtn(seg, v, (b) => { setView(v); seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)) })
+    }
+    seg.firstChild.classList.add('on')
+    mkBtn(toggles, 'Turntable', (b) => { turn = !turn; b.classList.toggle('on', turn) })
+    mkBtn(toggles, 'Wireframe', (b) => { wireOn = !wireOn; b.classList.toggle('on', wireOn) })
+    const partsBtn = mkBtn(toggles, `Parts · ${model.parts.length}`, (b) => { parts.hidden = !parts.hidden; b.classList.toggle('on', !parts.hidden) })
+    partsBtn.className = ''
+    const cap = el('div', 'mv-cap', `PARTS · ${model.parts.length}`)
+    parts.append(cap)
+    model.parts.forEach((p, i) => {
+      const row = el('button', 'mv-part')
+      row.type = 'button'
+      const sw = el('i'); sw.style.background = p.color
+      row.append(sw, p.name)
+      row.onclick = () => {
+        picked = picked === i ? -1 : i
+        parts.querySelectorAll('.mv-part').forEach((x, j) => x.classList.toggle('on', j === picked))
+      }
+      parts.append(row)
+    })
+
+    // One finger turns; two fingers zoom and pan.
+    const ptrs = new Map()
+    let last = null
+    const gesture = () => {
+      const a = [...ptrs.values()]
+      return a.length === 2 ? { d: Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y), x: (a[0].x + a[1].x) / 2, y: (a[0].y + a[1].y) / 2 } : null
+    }
+    canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); last = gesture() })
+    canvas.addEventListener('pointermove', (e) => {
+      const p = ptrs.get(e.pointerId)
+      if (!p) return
+      const dx = e.clientX - p.x, dy = e.clientY - p.y
+      p.x = e.clientX; p.y = e.clientY
+      if (ptrs.size === 1) {
+        cam.yaw -= dx * 0.008
+        cam.pitch = Math.max(-1.5, Math.min(1.5, cam.pitch + dy * 0.008))
+      } else if (ptrs.size === 2) {
+        const g = gesture()
+        if (last && g) {
+          cam.dist = Math.max(radius * 0.3, Math.min(fit * 6, cam.dist * (last.d / (g.d || 1))))
+          const k = (cam.dist * Math.tan(fov / 2) * 2) / canvas.clientHeight
+          const mx = g.x - last.x, my = g.y - last.y
+          const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw)
+          cam.tx -= mx * k * cy; cam.tz += mx * k * sy; cam.ty += my * k
+        }
+        last = g
+      }
+    })
+    const up = (e) => { ptrs.delete(e.pointerId); last = gesture() }
+    canvas.addEventListener('pointerup', up)
+    canvas.addEventListener('pointercancel', up)
+    canvas.addEventListener('wheel', (e) => { e.preventDefault(); cam.dist = Math.max(radius * 0.3, Math.min(fit * 6, cam.dist * Math.exp(e.deltaY * 0.001))) }, { passive: false })
+
+    gl.enable(gl.DEPTH_TEST)
+    gl.clearColor(0.1, 0.12, 0.2, 1)
+    const frame = () => {
+      raf = requestAnimationFrame(frame)
+      if (document.hidden) return
+      const dpr = Math.min(window.devicePixelRatio || 1, 2)
+      const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr)
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h }
+      gl.viewport(0, 0, w, h)
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+      if (turn && !ptrs.size) cam.yaw += 0.006
+      const cp = Math.cos(cam.pitch)
+      const eye = [cam.tx + cam.dist * cp * Math.sin(cam.yaw), cam.ty + cam.dist * Math.sin(cam.pitch), cam.tz + cam.dist * cp * Math.cos(cam.yaw)]
+      const mvp = M4.mul(M4.persp(fov, w / Math.max(h, 1), cam.dist / 100, cam.dist * 20), M4.look(eye, [cam.tx, cam.ty, cam.tz]))
+      gl.uniformMatrix4fv(u.mvp, false, mvp)
+      gl.uniform3fv(u.eye, eye)
+      gl.uniform1f(u.flat, wireOn ? 1 : 0)
+      built.forEach((b, i) => {
+        gl.uniform3fv(u.col, wireOn ? b.color.map((c) => 0.3 + c * 0.7) : b.color)
+        gl.uniform3fv(u.emi, i === picked ? [0.35, 0.22, 0.05] : [0, 0, 0])
+        gl.uniform1f(u.rough, b.rough)
+        gl.uniform1f(u.metal, b.metal)
+        gl.bindBuffer(gl.ARRAY_BUFFER, wireOn ? b.wire : b.pos)
+        gl.enableVertexAttribArray(aP)
+        gl.vertexAttribPointer(aP, 3, gl.FLOAT, false, 0, 0)
+        gl.bindBuffer(gl.ARRAY_BUFFER, b.nor)
+        gl.enableVertexAttribArray(aN)
+        gl.vertexAttribPointer(aN, 3, gl.FLOAT, false, 0, 0)
+        if (wireOn) { gl.disableVertexAttribArray(aN); gl.vertexAttrib3f(aN, 0, 1, 0); gl.drawArrays(gl.LINES, 0, b.count * 2) }
+        else gl.drawArrays(gl.TRIANGLES, 0, b.count)
+      })
+    }
+    frame()
+  }
+}

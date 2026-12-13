@@ -33,6 +33,8 @@ type Senses struct {
 	// FaceModel and VoiceModel are the model files; either may be missing.
 	FaceModel  string
 	VoiceModel string
+	// SoundModel is the folder of a sherpa-onnx sound tagger (CED), or "".
+	SoundModel string
 
 	mu   sync.Mutex
 	cmd  *exec.Cmd
@@ -47,6 +49,9 @@ func DefaultSenses(dir string) *Senses {
 	if len(found) > 0 {
 		s.VoiceModel = found[0]
 	}
+	if found, _ := filepath.Glob(filepath.Join(home, "models", "sounds", "*", "model.int8.onnx")); len(found) > 0 {
+		s.SoundModel = filepath.Dir(found[0])
+	}
 	return s
 }
 
@@ -58,6 +63,11 @@ func (s *Senses) CanSeeFaces() bool {
 }
 func (s *Senses) CanHearVoices() bool {
 	return exists(s.python()) && s.VoiceModel != "" && exists(s.VoiceModel)
+}
+
+// CanHearSounds says whether the sound tagger is set up.
+func (s *Senses) CanHearSounds() bool {
+	return exists(s.python()) && s.SoundModel != "" && exists(filepath.Join(s.SoundModel, "model.int8.onnx"))
 }
 
 // Missing says what is not set up, for the settings screen.
@@ -83,8 +93,8 @@ func (s *Senses) ensure(ctx context.Context) (string, error) {
 	if s.cmd != nil && s.port != 0 {
 		return s.url(), nil
 	}
-	if !s.CanSeeFaces() && !s.CanHearVoices() {
-		return "", errors.New("neither faces nor voices are set up")
+	if !s.CanSeeFaces() && !s.CanHearVoices() && !s.CanHearSounds() {
+		return "", errors.New("no sense is set up")
 	}
 	script := filepath.Join(s.Dir, "senses_server.py")
 	if err := os.WriteFile(script, sensesServer, 0o600); err != nil {
@@ -103,7 +113,11 @@ func (s *Senses) ensure(ctx context.Context) (string, error) {
 	if s.CanHearVoices() {
 		voice = s.VoiceModel
 	}
-	cmd := exec.Command(s.python(), "-I", script, strconv.Itoa(port), face, voice)
+	sound := ""
+	if s.CanHearSounds() {
+		sound = s.SoundModel
+	}
+	cmd := exec.Command(s.python(), "-I", script, strconv.Itoa(port), face, voice, sound)
 	var problems bytes.Buffer
 	cmd.Stderr = &problems
 	if err := cmd.Start(); err != nil {
@@ -185,6 +199,40 @@ func (s *Senses) print(ctx context.Context, path string, data []byte) ([]float32
 		return nil, fmt.Errorf("the senses helper failed: %s", out.Error)
 	}
 	return out.Print, nil
+}
+
+// Sound is a kind of sound heard, and how sure the tagger is of it.
+type Sound struct {
+	Name string  `json:"name"`
+	Prob float64 `json:"prob"`
+}
+
+// Sounds names what can be heard in a WAV recording, most likely first.
+func (s *Senses) Sounds(ctx context.Context, wav []byte) ([]Sound, error) {
+	url, err := s.ensure(ctx)
+	if err != nil {
+		return nil, err
+	}
+	body, _ := json.Marshal(map[string]string{"data": base64.StdEncoding.EncodeToString(wav)})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url+"/sounds", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("the senses helper is not answering: %w", err)
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	var out struct {
+		Sounds []Sound `json:"sounds"`
+		Error  string  `json:"error"`
+	}
+	json.Unmarshal(raw, &out)
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("the senses helper failed: %s", out.Error)
+	}
+	return out.Sounds, nil
 }
 
 // Stop shuts the helper down.

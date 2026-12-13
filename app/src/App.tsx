@@ -160,8 +160,8 @@ export function App() {
                 {list.map((s) => (
                   <button type="button" key={s.id} className="session" aria-current={s.id === current ? 'true' : undefined} onClick={() => void go(`/api/sessions/${s.id}/open`)}>
                     <span className="session-title">{s.title || 'New session'}</span>
-                    <span className={s.id === current || s.started_by === 'nova' ? 'session-when hers' : 'session-when'}>
-                      {s.id === current ? 'now' : s.started_by === 'nova' ? 'hers' : clock(s.started_at)}
+                    <span className={s.started_by === 'claude' ? 'session-when claude' : s.id === current || s.started_by === 'nova' ? 'session-when hers' : 'session-when'}>
+                      {s.started_by === 'claude' ? 'Claude' : s.id === current ? 'now' : s.started_by === 'nova' ? 'hers' : clock(s.started_at)}
                     </span>
                   </button>
                 ))}

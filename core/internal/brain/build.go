@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
 
 	"cosmos/core/internal/llm"
+	"cosmos/core/internal/mcp"
 	"cosmos/core/internal/store"
 )
 
@@ -32,14 +34,17 @@ const (
 
 // Build is one build run, as the app lists it.
 type Build struct {
-	ID         int64                `json:"id"`
-	Brief      string               `json:"brief"`
-	Status     string               `json:"status"` // running, done, failed, cancelled, stopped
-	Universe   string               `json:"universe"`
-	Summary    string               `json:"summary"`
-	Error      string               `json:"error,omitempty"`
-	Files      []string             `json:"files"`
-	Pictures   []int64              `json:"pictures"` // image ids, newest last
+	ID       int64    `json:"id"`
+	Brief    string   `json:"brief"`
+	Status   string   `json:"status"` // running, done, failed, cancelled, stopped
+	Universe string   `json:"universe"`
+	Summary  string   `json:"summary"`
+	Error    string   `json:"error,omitempty"`
+	Files    []string `json:"files"`
+	Pictures []int64  `json:"pictures"`         // image ids, newest last
+	Models   []int64  `json:"models,omitempty"` // the pictures that show a model, which open in 3D
+	// Refs are the pictures the user gave with the request, to build from.
+	Refs       []int64              `json:"refs,omitempty"`
 	Steps      []store.PracticeStep `json:"steps"`
 	StepCount  int                  `json:"step_count"`
 	MaxSteps   int                  `json:"max_steps"`
@@ -231,6 +236,7 @@ func (b *Brain) BuildStart(ctx context.Context, brief string) (Build, error) {
 	}
 	run := Build{ID: id, Brief: clip(brief, 600), Status: "running", Universe: fmt.Sprintf("build-%d", id),
 		Files: []string{}, Pictures: []int64{}, MaxSteps: buildMaxSteps, StartedAt: b.Now()}
+	run.Refs = b.referencePictures(run.StartedAt)
 	b.build.builds = append(b.build.builds, run)
 	b.saveBuilds()
 	b.launchBuild(ctx, run)
@@ -265,6 +271,7 @@ var buildSchema = json.RawMessage(`{"type":"object","properties":{
  {"type":"object","properties":{"tool":{"const":"exec"},"command":{"type":"string","maxLength":600}},"required":["tool","command"]},
  {"type":"object","properties":{"tool":{"const":"write_file"},"path":{"type":"string","maxLength":200},"append":{"type":"boolean"},"content":{"type":"string","maxLength":24000}},"required":["tool","path","append","content"]},
  {"type":"object","properties":{"tool":{"const":"screenshot"},"url":{"type":"string","maxLength":300},"width":{"type":"integer","minimum":200,"maximum":2400},"height":{"type":"integer","minimum":200,"maximum":2400},"full_page":{"type":"boolean"},"wait_ms":{"type":"integer","minimum":0,"maximum":10000}},"required":["tool","url","width","height","full_page","wait_ms"]},
+ {"type":"object","properties":{"tool":{"const":"view_model"},"path":{"type":"string","maxLength":200},"view":{"enum":["three_quarter","front","side","back","top"]}},"required":["tool","path","view"]},
  {"type":"object","properties":{"tool":{"const":"job"},"job_id":{"type":"string","maxLength":80},"wait_seconds":{"type":"integer","minimum":1,"maximum":60}},"required":["tool","job_id","wait_seconds"]},
  {"type":"object","properties":{"tool":{"const":"kill_job"},"job_id":{"type":"string","maxLength":80}},"required":["tool","job_id"]},
  {"type":"object","properties":{"tool":{"const":"finish"},"summary":{"type":"string","maxLength":1000}},"required":["tool","summary"]}
@@ -299,9 +306,17 @@ func (b *Brain) runBuild(ctx context.Context, run Build) {
 			status, msg = "failed", fmt.Sprintf("the last %d steps all went wrong, so it is not working", buildErrorRun)
 		}
 	}
+	// Any model in it is drawn from outside, the picture he sees first.
+	models, _, _ := b.findModels(context.WithoutCancel(ctx), run.Universe, files, 2)
 	done := b.updateBuild(run.ID, func(x *Build) {
 		x.Status, x.Error, x.Files, x.FinishedAt = status, msg, files, b.Now()
+		x.Pictures = append(x.Pictures, models...)
+		x.Models = append(x.Models, models...)
 	})
+	if len(models) > 0 {
+		// The finished model turns on her monitor while the build lingers.
+		b.Bus.Publish("build", map[string]any{"build": run.ID, "status": "running", "picture": models[0], "model": true})
+	}
 	b.buildChanged(run.ID, status)
 	b.putAwayOldBuilds(context.WithoutCancel(ctx))
 	b.postBuild(done)
@@ -343,21 +358,34 @@ func (b *Brain) buildWork(ctx context.Context, pr *practiceRunner, run Build) er
 		cfg.CompanionName, cfg.UserName)
 	var look []string
 	shots := 0
+	// What the user gave to build from is shown with the first step and
+	// with every look, so what she made is held up against it.
+	refs := b.pictureURIs(b.buildRefs(run))
+	refNote := ""
+	if len(refs) > 0 {
+		refNote = fmt.Sprintf("\n\n%s gave you %d reference picture(s) of what to make. They come first among the pictures with your first step and with every screenshot or view_model look. Study them closely before you start: shape, proportions, depth and thickness, the side and back, colours, small details. After each look, compare what you made with them side by side and fix what differs.", cfg.UserName, len(refs))
+	}
+	first := true
 	for n := len(steps) + 1; n <= buildMaxSteps; n++ {
 		prompt := fmt.Sprintf(`What %s asked for:
-%s
+%s%s
 
-How to work. First make a short plan in your thought and write the files: for a web page use plain index.html, style.css and script.js, so it works when opened from a folder. Make it good-looking: a clear layout, a considered colour palette, readable type, spacing, small transitions; and make it work. Serve it with "nohup python3 -m http.server 8000 > /tmp/serve.log 2>&1 &" followed by "sleep 1", then use screenshot on http://localhost:8000 and look at what it really looks like. Test logic you can run with node or python. When something looks or works wrong, fix it and look again. Write files with write_file, never with echo, printf or a heredoc in exec: shell quoting breaks on quotes and newlines. Use exec for short plain commands only. If screenshot answers with an error, say in your thought that you cannot look at the page, do not keep retrying it, and judge the page by its code and by testing it. write_file writes a whole file (append: true adds to the end of one, for long files in parts). A command that runs long becomes a job: wait for it with job. When it is done and you have looked at it, finish with a short plain summary of what you made and how to use it, and anything that does not work yet.
+How to work. First make a short plan in your thought and write the files: for a web page use plain index.html, style.css and script.js, so it works when opened from a folder. Make it good-looking: a clear layout, a considered colour palette, readable type, spacing, small transitions; and make it work. Serve it with "nohup python3 -m http.server 8000 > /tmp/serve.log 2>&1 &" followed by "sleep 1", then use screenshot on http://localhost:8000 and look at what it really looks like. Test logic you can run with node or python. When something looks or works wrong, fix it and look again. Write files with write_file, never with echo, printf or a heredoc in exec: shell quoting breaks on quotes and newlines. Use exec for short plain commands only. For a 3D model (an object, a piece of furniture, a figure), write it as a shapes JSON file: {"name": "...", "parts": [{"name": "...", "shape": "box|roundedBox|cylinder|cone|sphere", "size": [x, y, z], "radius": r, "position": [x, y, z], "rotation": [x, y, z] in degrees, "color": [r, g, b] from 0 to 1, "roughness": 0-1, "metalness": 0-1}]}, z up, the front facing -y, sizes being the full size along each axis and position the centre; or as OBJ (with an MTL for colours) or STL. Look at it with view_model, which draws it from outside the universe (three_quarter, front, side, back or top), and fix what looks wrong. Do not write your own renderer: when the build ends, the model is drawn for them and they can turn it round in 3D. If screenshot answers with an error, say in your thought that you cannot look at the page, do not keep retrying it, and judge the page by its code and by testing it. write_file writes a whole file (append: true adds to the end of one, for long files in parts). A command that runs long becomes a job: wait for it with job. When it is done and you have looked at it, finish with a short plain summary of what you made and how to use it, and anything that does not work yet.
 
 You may take at most %d steps; this is step %d.
 
 Steps so far:
 %s
-Choose the next action.`, cfg.UserName, run.Brief, buildMaxSteps, n, practiceHistory(steps, "build"))
+Choose the next action.`, cfg.UserName, run.Brief, refNote, buildMaxSteps, n, practiceHistory(steps, "build"))
+		images := look
+		if len(refs) > 0 && (first || len(look) > 0) {
+			images = append(append([]string{}, refs...), look...)
+		}
+		first = false
 		var out practiceStepOut
 		err := pr.model(ctx, llm.Request{
 			Tier: "main", Role: "build", System: system, Schema: buildSchema, MaxTokens: 8000, Temperature: 0.2,
-			Messages: []llm.Message{{Role: "user", Content: prompt, Images: look}},
+			Messages: []llm.Message{{Role: "user", Content: prompt, Images: images}},
 		}, &out)
 		look = nil
 		if err != nil {
@@ -378,7 +406,22 @@ Choose the next action.`, cfg.UserName, run.Brief, buildMaxSteps, n, practiceHis
 			args, _ = json.Marshal(shown)
 		}
 		step.Args = args
-		res := pr.act(ctx, a)
+		var res outcome
+		var model *Model3D
+		if a.Tool == "view_model" {
+			text, shot, m := b.viewModel(ctx, run.Universe, a.Path, a.View)
+			model = m
+			res.text = text
+			if strings.HasPrefix(text, "error: ") {
+				code := 1
+				res.exit = &code
+			}
+			if shot != nil {
+				res.images = []mcp.Image{{Data: base64.StdEncoding.EncodeToString(shot), MimeType: "image/jpeg"}}
+			}
+		} else {
+			res = pr.act(ctx, a)
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -415,9 +458,17 @@ Choose the next action.`, cfg.UserName, run.Brief, buildMaxSteps, n, practiceHis
 				}
 			}
 			if len(ids) > 0 {
-				b.updateBuild(run.ID, func(x *Build) { x.Pictures = append(x.Pictures, ids...) })
-				// Her monitor shows the newest picture as it comes.
-				b.Bus.Publish("build", map[string]any{"build": run.ID, "status": "running", "picture": ids[len(ids)-1]})
+				newest := ids[len(ids)-1]
+				isModel := model != nil && b.keepModelFor(newest, model) == nil
+				b.updateBuild(run.ID, func(x *Build) {
+					x.Pictures = append(x.Pictures, ids...)
+					if isModel {
+						x.Models = append(x.Models, newest)
+					}
+				})
+				// Her monitor shows the newest picture as it comes; a model
+				// turns round on it.
+				b.Bus.Publish("build", map[string]any{"build": run.ID, "status": "running", "picture": newest, "model": isModel})
 			}
 			if cfg.Sees() {
 				look = uris
@@ -440,6 +491,57 @@ Choose the next action.`, cfg.UserName, run.Brief, buildMaxSteps, n, practiceHis
 	}
 	b.updateBuild(run.ID, func(x *Build) { x.Summary = strings.TrimSpace(out.Summary) })
 	return nil
+}
+
+// buildRefsAtMost is how many reference pictures a build is given.
+const buildRefsAtMost = 2
+
+// referencePictures are the pictures the user put in the chat just before
+// a build was asked for (the message asking for it included), newest last.
+func (b *Brain) referencePictures(at time.Time) []int64 {
+	evs, err := b.S.EventsBetween(at.Add(-15*time.Minute), at.Add(time.Minute), "user_msg")
+	if err != nil {
+		return nil
+	}
+	var ids []int64
+	for _, e := range evs {
+		var m struct {
+			ImageIDs []int64 `json:"image_ids"`
+		}
+		if json.Unmarshal(e.Meta, &m) == nil {
+			ids = append(ids, m.ImageIDs...)
+		}
+	}
+	if len(ids) > buildRefsAtMost {
+		ids = ids[len(ids)-buildRefsAtMost:]
+	}
+	return ids
+}
+
+// buildRefs are a build's reference pictures; a build from before they
+// were kept looks them up by when it started.
+func (b *Brain) buildRefs(x Build) []int64 {
+	if x.Refs != nil {
+		return x.Refs
+	}
+	return b.referencePictures(x.StartedAt)
+}
+
+// pictureURIs reads kept pictures as data URIs, leaving out any that are gone.
+func (b *Brain) pictureURIs(ids []int64) []string {
+	var uris []string
+	for _, id := range ids {
+		img, ok := b.S.GetImage(id)
+		if !ok {
+			continue
+		}
+		data, err := os.ReadFile(img.Path)
+		if err != nil {
+			continue
+		}
+		uris = append(uris, "data:image/jpeg;base64,"+base64.StdEncoding.EncodeToString(data))
+	}
+	return uris
 }
 
 // buildErrorRun is how many steps in a row going wrong means the build
@@ -570,9 +672,21 @@ func (b *Brain) postBuild(x Build) {
 	if len(pics) > 2 {
 		pics = pics[len(pics)-2:]
 	}
-	meta, _ := json.Marshal(map[string]any{"build_id": x.ID, "image_ids": pics})
+	about := map[string]any{"build_id": x.ID, "image_ids": pics}
+	var models []int64
+	for _, id := range pics {
+		for _, m := range x.Models {
+			if id == m {
+				models = append(models, id)
+			}
+		}
+	}
+	if len(models) > 0 {
+		about["image_models"] = models
+	}
+	meta, _ := json.Marshal(about)
 	now := b.Now()
-	sess, ok := b.CurrentSession()
+	sess, ok := b.ChatSession()
 	if !ok {
 		sess = b.startSession(now, "nova", "What I built")
 	}

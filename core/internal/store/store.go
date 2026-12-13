@@ -317,12 +317,12 @@ type Session struct {
 	Title     string    `json:"title"`
 	Summary   string    `json:"summary"`
 	SleptAt   time.Time `json:"slept_at"`
-	StartedBy string    `json:"started_by"` // user, nova
+	StartedBy string    `json:"started_by"` // user, nova, claude (her talks with Claude)
 	Messages  int       `json:"messages"`
 }
 
 const sessionCols = `id,started_at,ended_at,title,summary,slept_at,started_by,
-  (SELECT count(*) FROM events e WHERE e.session_id=sessions.id AND e.kind IN ('user_msg','nova_msg','initiative'))`
+  (SELECT count(*) FROM events e WHERE e.session_id=sessions.id AND e.kind IN ('user_msg','nova_msg','initiative','claude_talk'))`
 
 func (s *Store) querySessions(where string, args ...any) ([]Session, error) {
 	rows, err := s.db.Query(`SELECT `+sessionCols+` FROM sessions `+where, args...)

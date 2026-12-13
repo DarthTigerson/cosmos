@@ -219,6 +219,9 @@ func (b *Brain) routeSystem(cfg config.Config) string {
 		`"go sit by the window" -> {"intent":"self","mode":"once","steps":[{"tool":"room.go","name":"window"}]}`,
 		`"build me a site with a simple game, make it beautiful" -> {"intent":"self","mode":"once","steps":[{"tool":"workshop.build","brief":"a beautiful website with a simple game"}]}`,
 		`"can you code a little todo app for me?" -> {"intent":"self","mode":"once","steps":[{"tool":"workshop.build","brief":"a little todo app"}]}`,
+		`"put your clock on your monitor as a screensaver" -> {"intent":"self","mode":"once","steps":[{"tool":"workshop.screensaver"}]}`,
+		`"can you show me screenshots of the model you made?" -> {"intent":"self","mode":"once","steps":[{"tool":"workshop.show"}]}`,
+		`"ask Claude what he thinks of your screensaver" -> {"intent":"self","mode":"once","steps":[{"tool":"workshop.ask_claude","query":"I built a screensaver for my desk monitor. What would you improve?"}]}`,
 		`"go to sleep, goodnight" -> {"intent":"self","mode":"once","steps":[{"tool":"sleep.now"}]}`,
 		`"lie down for a bit" -> {"intent":"self","mode":"once","steps":[{"tool":"room.rest"}]}`,
 		`"put on Blade Runner" -> {"intent":"self","mode":"once","steps":[{"tool":"tv.play","query":"Blade Runner"}]}`,
@@ -976,6 +979,11 @@ func (b *Brain) compose(ctx context.Context, t *trace, cfg config.Config, mood M
 	if strings.Contains(factsJSON, "on_screen") {
 		page = b.screenStill()
 	}
+	// The frame on her TV, when he may be talking about what is on.
+	tvPic := ""
+	if b.currentTV() != nil {
+		tvPic = b.tvStill(text)
+	}
 	b.sending.mu.Lock()
 	sending := append([]string{}, b.sending.seen...)
 	b.sending.mu.Unlock()
@@ -991,6 +999,10 @@ func (b *Brain) compose(ctx context.Context, t *trace, cfg config.Config, mood M
 		}
 		if page != "" {
 			pics = append(pics, page)
+		}
+		if tvPic != "" {
+			pics = append(pics, tvPic)
+			msgs[len(msgs)-1].Content += "\n\n(One of the pictures is the frame on your TV right now, as you see it.)"
 		}
 		pics = append(pics, sending...)
 		pics = append(pics, said.Pictures...)
@@ -1671,6 +1683,8 @@ func (b *Brain) HandleMessage(ctx context.Context, text string) (Reply, error) {
 	if text == "" {
 		return Reply{}, errors.New("empty message")
 	}
+	b.answering.Add(1)
+	defer b.answering.Add(-1)
 	b.lockForMessage()
 	defer b.turn.Unlock()
 	// Cut short by Interrupt when the user speaks over her.
@@ -1884,8 +1898,12 @@ func (b *Brain) HandleMessage(ctx context.Context, text string) (Reply, error) {
 	sure, basis := sureness(cfg, facts, verified)
 	about := map[string]any{"run_id": run.ID, "verified": verified, "sure": sure, "basis": basis}
 	// The pictures she sends go under her words, each with where it is from.
+	models := b.sentModels()
 	if ids, _, from := b.takeSent(); len(ids) > 0 {
 		about["image_ids"], about["image_from"] = ids, from
+		if len(models) > 0 {
+			about["image_models"] = models
+		}
 	}
 	meta, _ := json.Marshal(about)
 	replyEv, err := b.S.AddEvent(store.Event{At: b.Now(), Kind: "nova_msg", Actor: cfg.CompanionName, Text: draft, Importance: 2, Meta: meta, SessionID: sess.ID})

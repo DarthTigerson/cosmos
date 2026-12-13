@@ -5,6 +5,7 @@ import type { MonitorBuild } from './monitor'
 // A build she is making in a universe, as her desk monitor shows it: the step
 // she is on, what she is doing, and the newest picture of it. After it ends
 // the last picture stays up for a minute, then the monitor goes back to chat.
+// A picture of a 3D model comes as its turntable, which the monitor turns.
 
 const LINGER_MS = 60_000
 
@@ -16,11 +17,12 @@ interface BuildSignal {
   thought?: string
   tool?: string
   picture?: number
+  model?: boolean
 }
 
 interface BuildsView {
   active: number
-  builds: { id: number; status: string; step_count: number; max_steps: number; pictures: number[]; steps: { thought?: string; tool?: string }[] | null }[]
+  builds: { id: number; status: string; step_count: number; max_steps: number; pictures: number[]; models?: number[]; steps: { thought?: string; tool?: string }[] | null }[]
 }
 
 const endedWords: Record<string, string> = { done: 'finished', failed: 'did not work out', stopped: 'stopped', ended: 'stopped' }
@@ -40,9 +42,9 @@ export function useBuild(): MonitorBuild | null {
         if (gone || !x) return
         const last = x.steps?.[x.steps.length - 1]
         const line = last ? `${last.tool ?? ''}${last.thought ? ` · ${last.thought}` : ''}` : 'Setting up a universe…'
-        setBuild((b) => b ?? { id: x.id, n: x.step_count, max: x.max_steps || 40, line, picture: null, pictureId: 0, ended: '' })
+        setBuild((b) => b ?? { id: x.id, n: x.step_count, max: x.max_steps || 40, line, picture: null, turntable: null, pictureId: 0, ended: '' })
         const pic = x.pictures[x.pictures.length - 1]
-        if (pic) void showPicture(x.id, pic)
+        if (pic) void showPicture(x.id, pic, x.models?.includes(pic) ?? false)
       })
       .catch(() => {
         // No build to show.
@@ -53,9 +55,9 @@ export function useBuild(): MonitorBuild | null {
   }, [])
 
   // Pictures are fetched as blobs so WebGL may use them.
-  const showPicture = async (id: number, pictureId: number) => {
+  const showPicture = async (id: number, pictureId: number, model: boolean) => {
     try {
-      const res = await fetch(await assetUrl(`/api/images/${pictureId}`))
+      const res = await fetch(await assetUrl(model ? `/api/images/${pictureId}/turntable` : `/api/images/${pictureId}`))
       if (!res.ok) return
       const picture = await createImageBitmap(await res.blob())
       setBuild((b) => {
@@ -64,7 +66,8 @@ export function useBuild(): MonitorBuild | null {
           return b
         }
         b.picture?.close()
-        return { ...b, picture, pictureId }
+        b.turntable?.close()
+        return model ? { ...b, picture: null, turntable: picture, pictureId } : { ...b, picture, turntable: null, pictureId }
       })
     } catch {
       // The monitor keeps the picture it had.
@@ -78,7 +81,10 @@ export function useBuild(): MonitorBuild | null {
       window.clearTimeout(linger.current)
       setBuild((b) => {
         const same = b && b.id === d.build && !b.ended ? b : null
-        if (!same) b?.picture?.close()
+        if (!same) {
+          b?.picture?.close()
+          b?.turntable?.close()
+        }
         const line = d.tool ? `${d.tool}${d.thought ? ` · ${d.thought}` : ''}` : d.thought
         return {
           id: d.build,
@@ -86,11 +92,12 @@ export function useBuild(): MonitorBuild | null {
           max: d.max ?? same?.max ?? 40,
           line: line ?? same?.line ?? 'Setting up a universe…',
           picture: same?.picture ?? null,
+          turntable: same?.turntable ?? null,
           pictureId: same?.pictureId ?? 0,
           ended: '',
         }
       })
-      if (d.picture) void showPicture(d.build, d.picture)
+      if (d.picture) void showPicture(d.build, d.picture, d.model ?? false)
       return
     }
     setBuild((b) => (b && b.id === d.build ? { ...b, ended: endedWords[d.status] ?? d.status } : b))
@@ -98,6 +105,7 @@ export function useBuild(): MonitorBuild | null {
     linger.current = window.setTimeout(() => {
       setBuild((b) => {
         b?.picture?.close()
+        b?.turntable?.close()
         return null
       })
     }, LINGER_MS)
