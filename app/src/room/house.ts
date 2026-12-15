@@ -18,6 +18,9 @@ export interface Opening {
   side: Side
   at: number
   width: number
+  // Which way along the wall its sliding door opens: toward the far end of
+  // the wall (1, the default) or its start (-1), wherever the wall is clear.
+  slide?: 1 | -1
 }
 
 export interface Doorway extends Opening {
@@ -120,9 +123,9 @@ export const ROOMS: Record<RoomName, RoomDef> = {
     frontDoor: { side: 'back', at: 2.0, width: 0.92 },
     doors: [
       { side: 'right', at: 2.55, width: 0.92, to: 'study' },
-      { side: 'right', at: 5.5, width: 0.92, to: 'living' },
-      { side: 'left', at: 2.0, width: 0.92, to: 'bedroom' },
-      { side: 'left', at: 5.0, width: 0.92, to: 'workshop', shut: true },
+      { side: 'right', at: 5.5, width: 0.92, to: 'living', slide: -1 },
+      { side: 'left', at: 2.0, width: 0.92, to: 'bedroom', slide: -1 },
+      { side: 'left', at: 5.0, width: 0.92, to: 'workshop', shut: true, slide: -1 },
       { side: 'front', at: 2.0, width: 0.92, to: 'kitchen', shut: true },
     ],
     places: {},

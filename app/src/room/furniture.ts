@@ -324,16 +324,19 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     }
     room.group.add(g)
     const half = o.width / 2
+    // The way it slides in the door's own frame, which is turned with its wall.
+    const dir = (o.slide ?? 1) * { left: 1, right: -1, back: -1, front: 1 }[o.side]
     const pivot = new THREE.Group()
     pivot.position.set(0.09, 0, -half)
-    pivot.userData.slide = o.width * 0.95
+    pivot.userData.slide = dir * o.width * 0.95
     g.add(pivot)
     box(0.05, DOOR_H - 0.02, o.width, mat.paint, 0, (DOOR_H - 0.02) / 2, half, pivot)
     for (const [y, hh] of [[1.45, 0.7], [0.52, 0.66]]) box(0.012, hh, o.width - 0.3, M(0x343e5e), 0.031, y, half, pivot)
     // A long pull, and the rail it runs on, over the doorway and the wall
     // it slides along.
     box(0.025, 0.32, 0.03, mat.brass, 0.04, 1.0, o.width - 0.1, pivot)
-    box(0.03, 0.04, 2 * o.width + 0.1, mat.brass, 0.09, DOOR_H + 0.01, o.width / 2, g)
+    // The rail belongs with the leaf: where the leaf is left out, so is it.
+    pivot.userData.rail = box(0.03, 0.04, 2 * o.width + 0.1, mat.brass, 0.09, DOOR_H + 0.01, (dir * o.width) / 2, g)
     box(0.08, DOOR_H + 0.08, 0.06, mat.trim, 0.02, (DOOR_H + 0.08) / 2, -half - 0.03, g)
     box(0.08, DOOR_H + 0.08, 0.06, mat.trim, 0.02, (DOOR_H + 0.08) / 2, half + 0.03, g)
     box(0.08, 0.06, o.width + 0.12, mat.trim, 0.02, DOOR_H + 0.05, 0, g)
@@ -726,7 +729,7 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
   rugAt(rooms.living, 2.6, 1.9, 3.1, 2.8)
   plant(rooms.living, 5.7, 1.0)
   // Bedroom: a lamp in the far corner and a small rug by the bed.
-  floorLampAt(rooms.bedroom, 3.65, 0.36)
+  floorLampAt(rooms.bedroom, 3.62, 3.62)
   rugAt(rooms.bedroom, 1.2, 1.6, 2.3, 2.2)
   // Hall: a runner, the coat hook with her scarf by the front door, a console
   // with a plant, and two framed pictures, Thomas's: a cockpit over the Earth
@@ -825,7 +828,7 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     const leaf = rooms.hall.doors[d.to]
     if (leaf) leaf.position.z += leaf.userData.slide
     const back = rooms[d.to]?.doors.hall
-    if (back) back.visible = false
+    if (back) back.visible = back.userData.rail.visible = false
   }
   built.enter(first)
   return built
