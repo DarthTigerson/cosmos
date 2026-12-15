@@ -3,6 +3,7 @@ import type { RoomId } from './roomStage'
 import { type Body, FADE, type Posture, type Root, type Step, wrap } from './body'
 import type { ClipName } from './clips'
 import { type Navigator, type Pt } from './paths'
+import type { RoomName } from './house'
 import { ARMCHAIR } from './places'
 
 // What she does in her room, and why (ROOM-12). The core says what she is up
@@ -67,6 +68,15 @@ export interface World {
   armchair: (travel: number) => { seat: Pt; yaw: number; stand: Pt; out: number } | null
   armchairNow: (travel: number) => { seat: Pt; yaw: number; stand: Pt; out: number }
   lieNow: () => Pt
+  // Her home (house.ts): the room she is in, the room a thing is in, the
+  // next room on the way to another, where she stands to go through the door
+  // to it, and going through: the room shows and she is just inside its door.
+  room: () => RoomName
+  roomOf: (id: RoomId) => RoomName
+  nextRoom: (to: RoomName) => RoomName | null
+  door: (next: RoomName) => { pos: Pt; face: number }
+  dim: (on: boolean) => void
+  enter: (next: RoomName) => { pos: Pt; face: number }
 }
 
 // How high the mattress surface is, and how far above it the hips are sitting.
@@ -93,6 +103,8 @@ export class Behaviour {
   private onOuting = false
   private lastAt: RoomId | '' = ''
   private shelfVisited = false
+  // On her way to another room.
+  private crossing = false
   private glanceFor = 0
   private nextGlance = rand(8, 20)
   // Her book, told when she takes and puts it down.
@@ -139,6 +151,44 @@ export class Behaviour {
     if (a === 'asleep' || a === 'resting') return { key: 'bed', posture: 'lie' }
     if (a === 'reading') return { key: this.shelfVisited ? 'bed' : 'shelf', posture: this.shelfVisited ? 'lie' : 'stand' }
     return { key: 'stand', posture: 'stand' }
+  }
+
+  // The thing a goal is at.
+  private thingOf(key: string): RoomId {
+    if (key === 'chair') return 'computer'
+    if (key === 'bed' || key === 'watchbed') return 'bed'
+    if (key === 'watchchair') return 'tv'
+    if (key === 'shelf') return 'bookshelf'
+    return this.inp.at
+  }
+
+  // Up, over to the door to the next room on the way, out through it, and
+  // in just inside the door of that room; then the goal is planned again
+  // there (and, from the hall, on into the next).
+  private cross(to: RoomName) {
+    const next = this.world.nextRoom(to)
+    if (!next) return
+    const b = this.body
+    this.endErrand()
+    this.onOuting = false
+    this.crossing = true
+    const d = this.world.door(next)
+    b.run([
+      ...this.getUp(),
+      { k: 'walk', to: d.pos, yaw: d.face, ry: 0 },
+      { k: 'call', fn: () => this.world.dim(true) },
+      { k: 'loop', clip: 'idle-female', secs: 0.35, ry: 0, yaw: d.face, fade: 0.2 },
+      {
+        k: 'call', fn: () => {
+          const at = this.world.enter(next)
+          b.place(at.pos.x, at.pos.z, at.face, 'stand')
+          this.world.dim(false)
+          this.crossing = false
+          this.goalKey = ''
+          this.rest = ''
+        },
+      },
+    ])
   }
 
   // ---- geometry helpers ----
@@ -284,6 +334,9 @@ export class Behaviour {
     const b = this.body
     const a = this.activity()
     if (!this.started || a === 'asleep' || a === 'resting' || a === 'reading' || b.endPosture === 'lie' || b.endPosture === 'bedsit') return false
+    // Only in the room she is in; anywhere else it is just moved.
+    const room = this.world.room()
+    if (this.crossing || (from && this.world.roomOf(from) !== room) || (to && this.world.roomOf(to) !== room)) return false
     this.endErrand()
     this.errandEnd = done
     const steps: Step[] = [...this.getUp()]
@@ -323,6 +376,9 @@ export class Behaviour {
     const b = this.body
     if (!this.started) {
       this.started = true
+      // She starts in the room of what she is doing.
+      const want = this.world.roomOf(this.thingOf(g.key))
+      if (want !== this.world.room()) this.world.enter(want)
       this.snap(g)
       return
     }
@@ -342,6 +398,19 @@ export class Behaviour {
       if (g.key === 'watchchair' && !b.locked && b.pending === 0 && Math.abs(wrap(a.yaw - b.yaw)) > 0.03) b.run([{ k: 'loop', clip: 'sit-idle', ry: this.sitYArm(), yaw: a.yaw, fade: 0.1 }])
     } else if (b.posture === 'lie') b.snapRoot(this.world.lieNow())
 
+    // What she is going to is in another room: through the doors first.
+    if (!this.crossing && !b.locked && this.world.roomOf(this.thingOf(g.key)) !== this.world.room()) this.cross(this.world.roomOf(this.thingOf(g.key)))
+    // Something else took her body over on the way (a wave, a stretch): the
+    // crossing is off, and she plans again from where she is.
+    if (this.crossing && !b.busy) {
+      this.crossing = false
+      this.world.dim(false)
+      this.goalKey = ''
+    }
+    if (this.crossing) {
+      this.state = `${this.activity()} / going to another room`
+      return
+    }
     // A new goal: plan the way there.
     if (g.key !== this.goalKey) {
       this.goalKey = g.key
@@ -474,7 +543,7 @@ export class Behaviour {
       }
     }
     // Sitting, she looks at the TV now and then.
-    if (g.posture === 'chair') {
+    if (g.posture === 'chair' && this.world.roomOf('tv') === this.world.room()) {
       if (this.glanceFor > 0) this.glanceFor -= dt
       else {
         this.nextGlance -= dt
@@ -520,7 +589,9 @@ export class Behaviour {
       const kinds: [string, number][] = [
         ['window', 2], ['mirror', 2], ['stretch', 1], ['yawn', evening ? 4 : 1], ['look', 1], ['desk', 1.5],
       ]
-      const pool = kinds.filter(([k]) => k !== this.lastOuting)
+      // Only to what is in this room.
+      const thing: Record<string, RoomId> = { window: 'window', mirror: 'mirror', desk: 'computer' }
+      const pool = kinds.filter(([k]) => k !== this.lastOuting && (!thing[k] || this.world.roomOf(thing[k]) === this.world.room()))
       let r = Math.random() * pool.reduce((a, [, w]) => a + w, 0)
       let kind = pool[0][0]
       for (const [k, w] of pool) {

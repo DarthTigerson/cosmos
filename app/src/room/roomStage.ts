@@ -6,7 +6,8 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { type VRM, VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm'
 import { ease, type Face, FaceLayer, type Mouth } from '../avatar/stage'
 import type { Seen } from '../avatar/sight'
-import { type Built, ROOM_D, ROOM_W, WINDOW, buildRoom } from './furniture'
+import { type Built, buildRoom } from './furniture'
+import { DEFAULT_PLACE, ROOMS, doorTo, homeOf, insideDoor, roomOf, route, type RoomName } from './house'
 import { Life, Saccades } from './life'
 import { Behaviour, type Inputs, type World } from './behaviour'
 import { Body } from './body'
@@ -19,7 +20,7 @@ import { OrnamentProp, type ClaudeWriting } from './ornament'
 import { ClipBank, type ClipName, SPECS } from './clips'
 import { Navigator, type Pt, type Rect } from './paths'
 import type { RoomActivity, ShelfBook, TVNow } from '../types'
-import { ARMCHAIR, DEFAULT_PLACE, PLACES, type Place, frameOf, sideOf, spotOf } from './places'
+import { ARMCHAIR, type Place, frameOf, sideOf, spotOf } from './places'
 import { type Falling, type Outside, type SkyKind, coverOf, makeRain, makeSnow, paintSky, phaseAt } from './weather'
 
 // The room is a small home of her abilities: every object is something she
@@ -60,6 +61,13 @@ const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t
 // Steps a value toward a target by at most `by`.
 const move = (v: number, to: number, by: number) => (v < to ? Math.min(to, v + by) : Math.max(to, v - by))
+
+// Whether an object is drawn: it and everything it hangs from is visible
+// (the rooms she is not in are hidden, and a ray still finds them).
+export function shown(o: THREE.Object3D | null) {
+  for (; o; o = o.parent) if (!o.visible) return false
+  return true
+}
 
 export class RoomStage {
   private renderer: THREE.WebGLRenderer
@@ -226,7 +234,8 @@ export class RoomStage {
     // The smart camera frames her by what she is doing (camera.ts); the first
     // frame places it. Dragging or zooming takes over from it. The user may
     // not take the camera behind the back or left wall.
-    const centre = new THREE.Vector3(2.95, 1.2, 2.2)
+    const def = ROOMS[this.built.current]
+    const centre = new THREE.Vector3(def.w / 2 - 0.05, 1.2, def.d / 2 - 0.1)
     this.camera.position.set(centre.x + 1.5, centre.y + 0.4, centre.z + 2.0)
     this.controls = new OrbitControls(this.camera, this.renderer.domElement)
     this.controls.target.copy(centre)
@@ -241,6 +250,7 @@ export class RoomStage {
     const furniture = Object.entries(this.built.groups).filter(([id]) => id !== 'window').map(([, g]) => g)
     this.smart = new SmartCamera(host, furniture, this.built.chair, this.built.groups.bed, this.built.armchair)
     this.smart.reduced = this.reduced
+    this.smart.setRoom(def.w, def.d)
     this.controls.addEventListener('start', () => this.smart.userStart())
     this.controls.addEventListener('end', () => this.smart.userEnd())
 
@@ -350,6 +360,7 @@ export class RoomStage {
     const pointer = new THREE.Vector2(((e.clientX - box.left) / box.width) * 2 - 1, -((e.clientY - box.top) / box.height) * 2 + 1)
     this.ray.setFromCamera(pointer, this.camera)
     for (const hit of this.ray.intersectObjects(Object.values(this.built.groups), true)) {
+      if (!shown(hit.object)) continue
       let o: THREE.Object3D | null = hit.object
       while (o && !o.userData?.id) o = o.parent
       if (o) return o.userData.id as RoomId
@@ -386,18 +397,20 @@ export class RoomStage {
     let atMoved = false
     for (const id of Object.keys(DEFAULT_PLACE)) {
       const to = places[id]
-      if (!to || !PLACES[to] || to === this.placeOf[id]) continue
+      // A place is one of the places of the room the thing lives in.
+      const p = to ? ROOMS[homeOf(id)!].places[to] : undefined
+      if (!to || !p || to === this.placeOf[id]) continue
       const g = this.built.groups[id]
       if (!g) continue
       this.placeOf[id] = to
-      this.built.arrange(id, PLACES[to])
+      this.built.arrange(id, p)
       if (id === this.at) atMoved = true
       if (first || this.reduced) {
-        g.position.set(PLACES[to].x, 0, PLACES[to].z)
-        g.rotation.y = PLACES[to].yaw
+        g.position.set(p.x, 0, p.z)
+        g.rotation.y = p.yaw
         this.slides.delete(id)
       } else {
-        this.slides.set(id, { from: { x: g.position.x, z: g.position.z, yaw: g.rotation.y }, to: PLACES[to], t: 0 })
+        this.slides.set(id, { from: { x: g.position.x, z: g.position.z, yaw: g.rotation.y }, to: p, t: 0 })
       }
     }
     this.rebuildNav()
@@ -418,7 +431,9 @@ export class RoomStage {
     this.tags.forEach((tag, id) => {
       const g = this.built.groups[id]
       const a = this.anchors.get(id)
-      if (!g || !a || !tag.visible) return
+      if (!g || !a) return
+      if (id === this.selected) tag.visible = shown(g)
+      if (!tag.visible) return
       g.updateWorldMatrix(true, false)
       tag.position.copy(a).applyMatrix4(g.matrixWorld)
     })
@@ -426,17 +441,25 @@ export class RoomStage {
 
   // The frame an object will have once it has arrived, so she can go to it
   // before it does.
+  // Where a movable thing will stand in its room; undefined for the window
+  // and the door, which are fixed in their walls.
+  private placeOfId(id: string): Place | undefined {
+    const home = homeOf(id)
+    return home ? ROOMS[home].places[this.placeOf[id]] : undefined
+  }
+
   private frame(id: RoomId): THREE.Matrix4 {
-    const p = PLACES[this.placeOf[id]]
+    const p = this.placeOfId(id)
     if (p) return frameOf(p)
     const g = this.built.groups[id]
+    if (!g) return new THREE.Matrix4()
     g.updateWorldMatrix(true, false)
     return g.matrixWorld
   }
 
   private side(id: RoomId) {
-    const p = PLACES[this.placeOf[id]]
-    return p ? sideOf(p) : 1
+    const p = this.placeOfId(id)
+    return p ? sideOf(p, ROOMS[homeOf(id)!]) : 1
   }
 
   // Where she stands for an object, what she looks at there, and the heading
@@ -452,6 +475,13 @@ export class RoomStage {
   // The same point on the object as it is this moment, sliding or not.
   private liveLook(id: RoomId, into = new THREE.Vector3()) {
     const g = this.built.groups[id]
+    // Not in the room she is in (on her way to it, or the hall's missing
+    // window): straight ahead of her at eye height.
+    if (!g || roomOf(id, this.built.current) !== this.built.current) {
+      const fig = this.figure()
+      const yaw = this.body ? this.body.yaw : this.yaw
+      return into.set(fig.position.x + Math.sin(yaw) * 2, 1.4, fig.position.z + Math.cos(yaw) * 2)
+    }
     const s = spotOf(id, this.side(id))
     g.updateWorldMatrix(true, false)
     return into.set(...s.look).applyMatrix4(g.matrixWorld)
@@ -610,7 +640,7 @@ export class RoomStage {
         const m = o as THREE.Mesh
         if (m.isMesh && !skip.has(o)) box.expandByObject(m)
       })
-      const inv = frameOf(PLACES[DEFAULT_PLACE[id]]).invert()
+      const inv = frameOf(ROOMS[homeOf(id)!].places[DEFAULT_PLACE[id]]).invert()
       const local = new THREE.Box3()
       for (const x of [box.min.x, box.max.x]) for (const z of [box.min.z, box.max.z]) local.expandByPoint(new THREE.Vector3(x, 0, z).applyMatrix4(inv))
       this.footprints.set(id, { x0: local.min.x, x1: local.max.x, z0: local.min.z, z1: local.max.z })
@@ -620,7 +650,7 @@ export class RoomStage {
       const m = o as THREE.Mesh
       if (m.isMesh) arm.expandByObject(m)
     })
-    const inv = frameOf(PLACES[DEFAULT_PLACE.tv]).invert()
+    const inv = frameOf(ROOMS.living.places[DEFAULT_PLACE.tv]).invert()
     const local = new THREE.Box3()
     for (const x of [arm.min.x, arm.max.x]) for (const z of [arm.min.z, arm.max.z]) local.expandByPoint(new THREE.Vector3(x, 0, z).applyMatrix4(inv))
     this.footprints.set('armchair', { x0: local.min.x, x1: local.max.x, z0: local.min.z, z1: local.max.z })
@@ -633,11 +663,16 @@ export class RoomStage {
 
   // The grid again from where everything will stand.
   private rebuildNav() {
-    const rects: Rect[] = []
+    const room = this.built.rooms[this.built.current]
+    const { w, d } = room.def
+    const rects: Rect[] = [...room.blocks]
     let arm: Rect | null = null
+    // Only what is in the room she is in.
+    const here = (id: string) => homeOf(id === 'armchair' ? 'tv' : id) === this.built.current
     for (const [id, f] of this.footprints) {
+      if (!here(id)) continue
       // The armchair is the TV's, and stands where the TV does.
-      const p = PLACES[this.placeOf[id === 'armchair' ? 'tv' : id]]
+      const p = this.placeOfId(id === 'armchair' ? 'tv' : id)
       if (!p) continue
       const m = frameOf(p)
       const b = new THREE.Box3()
@@ -646,17 +681,17 @@ export class RoomStage {
       rects.push(r)
       if (id === 'armchair') arm = r
     }
-    // The floor lamp and the plant.
-    const rounds = [{ x: 0.32, z: 0.34, r: 0.16 }, { x: 1.8, z: 4.2, r: 0.2 }]
-    this.nav.set(rects, rounds)
+    // The lamp, the plants and the like.
+    const rounds = room.rounds
+    this.nav.set(rects, rounds, w, d)
     if (arm) {
       const a: Rect = arm
       const gap = 0.08
-      let ok = a.x0 > gap && a.x1 < ROOM_W - gap && a.z0 > gap && a.z1 < ROOM_D - gap
+      let ok = a.x0 > gap && a.x1 < w - gap && a.z0 > gap && a.z1 < d - gap
       for (const [id, f] of this.footprints) {
         if (!ok) break
-        if (id === 'armchair' || id === 'tv') continue
-        const p = PLACES[this.placeOf[id]]
+        if (id === 'armchair' || id === 'tv' || !here(id)) continue
+        const p = this.placeOfId(id)
         if (!p) continue
         const m = frameOf(p)
         const b = new THREE.Box3()
@@ -779,8 +814,43 @@ export class RoomStage {
         return { pos: { x: s.pos.x, z: s.pos.z }, face: s.face }
       },
       hour: () => this.hour(),
+      room: () => this.built.current,
+      roomOf: (id) => roomOf(id, this.built.current),
+      nextRoom: (to) => route(this.built.current, to)[0] ?? null,
+      door: (next) => {
+        const def = ROOMS[this.built.current]
+        const p = insideDoor(def, doorTo(this.built.current, next)!, 0.45)
+        return { pos: { x: p.x, z: p.z }, face: wrap(p.yaw + Math.PI) }
+      },
+      dim: (on) => this.smart.dim(on),
+      enter: (next) => {
+        const from = this.built.current
+        this.setRoom(next)
+        // Just inside the door she came through (or, jumping rooms at the
+        // start, the door on the way back).
+        const back = doorTo(next, from) ?? doorTo(next, route(next, from)[0])
+        if (!back) return { pos: { x: ROOMS[next].w / 2, z: ROOMS[next].d / 2 }, face: 0 }
+        const p = insideDoor(ROOMS[next], back, 0.55)
+        return { pos: { x: p.x, z: p.z }, face: p.yaw }
+      },
     }
   }
+
+  // Shows another room of her home: its walls, its window and lamp, its
+  // floor for walking and the camera's bounds.
+  setRoom(name: RoomName) {
+    if (name === this.built.current) return
+    this.built.enter(name)
+    this.rebuildNav()
+    this.smart.setRoom(ROOMS[name].w, ROOMS[name].d)
+    // The rain or snow falls past the new window, if it has one.
+    this.fallKey = '-'
+    this.applyWeather(0, true)
+    this.onRoom(name)
+  }
+
+  // Told when she goes into another room.
+  onRoom: (room: RoomName) => void = () => {}
 
   async load(url: string) {
     try {
@@ -1067,6 +1137,8 @@ export class RoomStage {
     let place: Subject['place'] = null
     if (posture === 'stand') {
       for (const id of ['window', 'mirror'] as const) {
+        // Only what is in this room (the hall has no window).
+        if (!this.built.groups[id] || roomOf(id, this.built.current) !== this.built.current) continue
         const p = this.spot(id).pos
         if (Math.hypot(p.x - head.x, p.z - head.z) < 0.7) place = id
       }
@@ -1125,14 +1197,20 @@ export class RoomStage {
   // labels. A render target gets neither tone mapping nor the sRGB encoding
   // the screen gets, so both are applied here on the pixels to match what is
   // on screen. Stills are taken one at a time.
-  eyesOn(object: RoomId): Promise<string> {
-    const run = this.eyesQueue.then(() => this.takeEyes(object))
+  // A thing in another room of her home: she is on her way there, so this
+  // waits up to `walk` ms for her to be in that room (a glance does not wait).
+  eyesOn(object: RoomId, walk = 0): Promise<string> {
+    const run = this.eyesQueue.then(() => this.takeEyes(object, walk))
     this.eyesQueue = run.catch(() => {})
     return run
   }
 
-  private async takeEyes(object: RoomId): Promise<string> {
+  private async takeEyes(object: RoomId, walk: number): Promise<string> {
     if (!this.built.groups[object]) throw new Error(`there is no ${object} in her room`)
+    const there = () => roomOf(object, this.built.current) === this.built.current
+    const set = performance.now()
+    while (!there() && !this.disposed && performance.now() - set < walk) await new Promise((r) => setTimeout(r, 100))
+    if (!there()) throw new Error(`the ${object} is in another room`)
     this.glance = object
     try {
       const began = performance.now()
@@ -1313,7 +1391,8 @@ export class RoomStage {
       this.falling.dispose()
       this.falling = null
     }
-    const w = WINDOW
+    const w = this.built.rooms[this.built.current].def.window
+    if (!w) return
     const box = { x0: w.x0 - 0.25, x1: w.x1 + 0.25, y0: w.y0 - 0.15, y1: w.y1 + 0.15, z0: -0.6, z1: -0.15 }
     const slow = this.reduced ? 0.4 : 1
     if (rainy) this.falling = makeRain(box, count, wind, slow)
@@ -1370,7 +1449,8 @@ export class RoomStage {
     // Watching her TV, in the armchair or on the bed, her eyes stay on the
     // screen: no glances away, only the small jumps of eyes at rest on it.
     const watching = this.watchingTv()
-    const tv = !away && !viewer && (watching || (seated ? glancing || ((beh?.glanceTv ?? false) && !working) : this.looksAtTv || (beh?.glanceTv ?? false)))
+    const tvHere = homeOf('tv') === this.built.current
+    const tv = tvHere && !away && !viewer && (watching || (seated ? glancing || ((beh?.glanceTv ?? false) && !working) : this.looksAtTv || (beh?.glanceTv ?? false)))
     const watch = tv || viewer
     const cam = this.camera.position
     const aim = this.liveLook(focus, this.aimAt)

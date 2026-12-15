@@ -4,8 +4,6 @@
 // over free cells, string pulling straightens it, and a few rounds of corner
 // cutting (only where the cut stays free) take the sharp turns out.
 
-export const ROOM_X = 6
-export const ROOM_Z = 4.6
 export const CELL = 0.12
 // How wide she is, from her middle: walls and furniture are kept this far off.
 export const RADIUS = 0.2
@@ -13,23 +11,32 @@ export const RADIUS = 0.2
 export interface Rect { x0: number; x1: number; z0: number; z1: number }
 export interface Pt { x: number; z: number }
 
-const W = Math.ceil(ROOM_X / CELL)
-const H = Math.ceil(ROOM_Z / CELL)
-
 export class Navigator {
-  private blocked = new Uint8Array(W * H)
+  // The room's floor, x by z metres, and the grid over it.
+  private X = 6
+  private Z = 4.6
+  private W = Math.ceil(this.X / CELL)
+  private H = Math.ceil(this.Z / CELL)
+  private blocked = new Uint8Array(this.W * this.H)
   // A changing signature of the layout, so a walk can tell it changed.
   version = 0
 
-  // Rebuilds the grid from the furniture's rectangles (not yet grown) and
-  // round things (a lamp, a plant).
-  set(rects: Rect[], rounds: { x: number; z: number; r: number }[]) {
+  // Rebuilds the grid for a room x by z from the furniture's rectangles (not
+  // yet grown) and round things (a lamp, a plant).
+  set(rects: Rect[], rounds: { x: number; z: number; r: number }[], x: number, z: number) {
+    if (x !== this.X || z !== this.Z) {
+      this.X = x
+      this.Z = z
+      this.W = Math.ceil(x / CELL)
+      this.H = Math.ceil(z / CELL)
+      this.blocked = new Uint8Array(this.W * this.H)
+    }
     this.blocked.fill(0)
-    for (let j = 0; j < H; j++) {
-      for (let i = 0; i < W; i++) {
+    for (let j = 0; j < this.H; j++) {
+      for (let i = 0; i < this.W; i++) {
         const x = (i + 0.5) * CELL
         const z = (j + 0.5) * CELL
-        let b = x < RADIUS || x > ROOM_X - RADIUS || z < RADIUS || z > ROOM_Z - RADIUS
+        let b = x < RADIUS || x > this.X - RADIUS || z < RADIUS || z > this.Z - RADIUS
         if (!b) {
           for (const r of rects) {
             if (x > r.x0 - RADIUS && x < r.x1 + RADIUS && z > r.z0 - RADIUS && z < r.z1 + RADIUS) { b = true; break }
@@ -40,19 +47,19 @@ export class Navigator {
             if (Math.hypot(x - c.x, z - c.z) < c.r + RADIUS) { b = true; break }
           }
         }
-        if (b) this.blocked[j * W + i] = 1
+        if (b) this.blocked[j * this.W + i] = 1
       }
     }
     this.version++
   }
 
   private cell(p: Pt) {
-    return [Math.min(W - 1, Math.max(0, Math.floor(p.x / CELL))), Math.min(H - 1, Math.max(0, Math.floor(p.z / CELL)))] as const
+    return [Math.min(this.W - 1, Math.max(0, Math.floor(p.x / CELL))), Math.min(this.H - 1, Math.max(0, Math.floor(p.z / CELL)))] as const
   }
 
   isFree(p: Pt) {
     const [i, j] = this.cell(p)
-    return !this.blocked[j * W + i]
+    return !this.blocked[j * this.W + i]
   }
 
   // The nearest free point to p, p itself when it is free.
@@ -65,7 +72,7 @@ export class Navigator {
     for (let dj = -reach; dj <= reach; dj++) {
       for (let di = -reach; di <= reach; di++) {
         const i = ci + di, j = cj + dj
-        if (i < 0 || j < 0 || i >= W || j >= H || this.blocked[j * W + i]) continue
+        if (i < 0 || j < 0 || i >= this.W || j >= this.H || this.blocked[j * this.W + i]) continue
         const q = { x: (i + 0.5) * CELL, z: (j + 0.5) * CELL }
         const d = Math.hypot(q.x - p.x, q.z - p.z)
         if (d < bd) { bd = d; best = q }
@@ -104,14 +111,14 @@ export class Navigator {
   private astar(a: Pt, b: Pt): Pt[] | null {
     const [si, sj] = this.cell(a)
     const [gi, gj] = this.cell(b)
-    const start = sj * W + si
-    const goal = gj * W + gi
+    const start = sj * this.W + si
+    const goal = gj * this.W + gi
     if (start === goal) return [a, b]
-    const g = new Float32Array(W * H).fill(Infinity)
-    const from = new Int32Array(W * H).fill(-1)
-    const closed = new Uint8Array(W * H)
+    const g = new Float32Array(this.W * this.H).fill(Infinity)
+    const from = new Int32Array(this.W * this.H).fill(-1)
+    const closed = new Uint8Array(this.W * this.H)
     const open: number[] = [start]
-    const f = new Float32Array(W * H).fill(Infinity)
+    const f = new Float32Array(this.W * this.H).fill(Infinity)
     g[start] = 0
     const h = (i: number, j: number) => Math.hypot(i - gi, j - gj)
     f[start] = h(si, sj)
@@ -121,16 +128,16 @@ export class Navigator {
       const cur = open.splice(bi, 1)[0]
       if (cur === goal) break
       closed[cur] = 1
-      const ci = cur % W, cj = (cur / W) | 0
+      const ci = cur % this.W, cj = (cur / this.W) | 0
       for (let dj = -1; dj <= 1; dj++) {
         for (let di = -1; di <= 1; di++) {
           if (!di && !dj) continue
           const i = ci + di, j = cj + dj
-          if (i < 0 || j < 0 || i >= W || j >= H) continue
-          const n = j * W + i
+          if (i < 0 || j < 0 || i >= this.W || j >= this.H) continue
+          const n = j * this.W + i
           if (this.blocked[n] || closed[n]) continue
           // No cutting a corner of a blocked cell.
-          if (di && dj && (this.blocked[cj * W + i] || this.blocked[j * W + ci])) continue
+          if (di && dj && (this.blocked[cj * this.W + i] || this.blocked[j * this.W + ci])) continue
           const ng = g[cur] + (di && dj ? 1.414 : 1)
           if (ng < g[n]) {
             g[n] = ng
@@ -143,7 +150,7 @@ export class Navigator {
     }
     if (from[goal] < 0) return null
     const out: Pt[] = [b]
-    for (let n = from[goal]; n >= 0 && n !== start; n = from[n]) out.push({ x: ((n % W) + 0.5) * CELL, z: (((n / W) | 0) + 0.5) * CELL })
+    for (let n = from[goal]; n >= 0 && n !== start; n = from[n]) out.push({ x: ((n % this.W) + 0.5) * CELL, z: (((n / this.W) | 0) + 0.5) * CELL })
     out.push(a)
     return out.reverse()
   }

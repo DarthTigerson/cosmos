@@ -28,12 +28,17 @@ type RoomObject struct {
 	// walls. Movable is whether she can move it.
 	Place   string `json:"place"`
 	Movable bool   `json:"movable"`
+	// Room is the room of her home it is in ("" for the window, which is
+	// in every room).
+	Room string `json:"room"`
 }
 
 // RoomView is her room as the app shows it.
 type RoomView struct {
 	Clarke struct {
-		At    string `json:"at"`
+		At string `json:"at"`
+		// Room is the room of her home she is in: the room of what she is at.
+		Room  string `json:"room"`
 		Doing string `json:"doing"`
 		// Looking is the thing she has turned to look at, or "".
 		Looking string `json:"looking"`
@@ -117,36 +122,23 @@ func skyOf(code int) string {
 	}
 }
 
-// The places things can stand, in the order she reads them, and how she
-// says each. The app knows where each one is on the floor.
-var places = []struct {
-	ID, Words string
-	Big       bool
-}{
-	{"back-left", "against the back wall, on the left", true},
-	{"back-middle", "against the back wall, in the middle", true},
-	{"under-window", "under the window", false},
-	{"back-right", "in the back right corner", true},
-	{"left-wall", "against the left wall", true},
-	{"by-door", "by the door", false},
-	{"front-middle", "at the front, in the middle", true},
-	{"front-right", "at the front, on the right", true},
-	{"right-side", "on the right side", false},
+// The things in her home, the room each is in and where it starts (house.go
+// has the rooms and their places). The window and the door are part of the
+// walls.
+type roomThing struct {
+	ID, Name, Ability, Room, Home string
+	Big                           bool
 }
 
-// The things in her room. The window and the door are part of the walls.
-var roomThings = []struct {
-	ID, Name, Ability, Home string
-	Big                     bool
-}{
-	{"computer", "Computer", "Workshop + tools", "back-middle", true},
-	{"tv", "TV", "Shows + videos", "back-left", false},
-	{"bookshelf", "Bookshelf", "Books", "left-wall", true},
-	{"radio", "Radio", "Podcasts", "by-door", false},
-	{"window", "Window", "Weather", "", false},
-	{"mirror", "Mirror", "Her look", "back-right", false},
-	{"bed", "Bed", "Sleep + journal", "front-right", true},
-	{"door", "Door", "Conversation", "", false},
+var roomThings = []roomThing{
+	{"computer", "Computer", "Workshop + tools", "study", "back-middle", true},
+	{"tv", "TV", "Shows + videos", "living", "back-right", false},
+	{"bookshelf", "Bookshelf", "Books", "living", "left-wall", true},
+	{"radio", "Radio", "Podcasts", "living", "front-left", false},
+	{"window", "Window", "Weather", "", "", false},
+	{"mirror", "Mirror", "Her look", "bedroom", "back-right", false},
+	{"bed", "Bed", "Sleep + journal", "bedroom", "left-wall", true},
+	{"door", "Front door", "Conversation", "hall", "", false},
 }
 
 var roomIDs = func() []string {
@@ -157,13 +149,10 @@ var roomIDs = func() []string {
 	return ids
 }()
 
-func placeWords(id string) string {
-	for _, p := range places {
-		if p.ID == id {
-			return p.Words
-		}
-	}
-	return ""
+// placeWords says a place of a room.
+func placeWords(room, id string) string {
+	p, _ := placeIn(room, id)
+	return p.Words
 }
 
 const (
@@ -180,15 +169,19 @@ const (
 // the starting one.
 func (b *Brain) layout() map[string]string {
 	l := map[string]string{}
+	rooms := map[string]string{}
 	for _, t := range roomThings {
 		if t.Home != "" {
 			l[t.ID] = t.Home
+			rooms[t.ID] = t.Room
 		}
 	}
+	// A place that is not one of its room's (an arrangement from before her
+	// home had rooms) is forgotten.
 	var mine map[string]string
 	if json.Unmarshal([]byte(b.S.Get(layoutKey)), &mine) == nil {
 		for id, p := range mine {
-			if _, ok := l[id]; ok && placeWords(p) != "" {
+			if _, ok := l[id]; ok && placeWords(rooms[id], p) != "" {
 				l[id] = p
 			}
 		}
@@ -200,41 +193,42 @@ func (b *Brain) layout() map[string]string {
 // nothing ends up on top of something else; big things only go where
 // they fit.
 func (b *Brain) moveThing(id, place string) (map[string]any, error) {
-	var thing *struct {
-		ID, Name, Ability, Home string
-		Big                     bool
-	}
+	var thing *roomThing
 	for i := range roomThings {
 		if roomThings[i].ID == id {
 			thing = &roomThings[i]
 		}
 	}
 	if thing == nil || thing.Home == "" {
-		return nil, fmt.Errorf("%q cannot be moved: it is part of the walls or not in your room", id)
+		return nil, fmt.Errorf("%q cannot be moved: it is part of the walls or not in your home", id)
 	}
-	big := map[string]bool{}
-	for _, p := range places {
-		big[p.ID] = p.Big
+	// Things move within their own room.
+	room, _ := homeRoomOf(thing.Room)
+	to, ok := placeIn(room.ID, place)
+	if !ok {
+		var ids []string
+		for _, p := range room.Places {
+			ids = append(ids, p.ID)
+		}
+		return nil, fmt.Errorf("the %s is in your %s, which has no place called %q; its places are %s", strings.ToLower(thing.Name), room.Name, place, strings.Join(ids, ", "))
 	}
-	if placeWords(place) == "" {
-		return nil, fmt.Errorf("there is no place called %q in your room", place)
-	}
-	if thing.Big && !big[place] {
-		return nil, fmt.Errorf("the %s is too big for %s", strings.ToLower(thing.Name), placeWords(place))
+	if thing.Big && !to.Big {
+		return nil, fmt.Errorf("the %s is too big for %s", strings.ToLower(thing.Name), to.Words)
 	}
 	l := b.layout()
 	from := l[id]
-	res := map[string]any{"moved": thing.Name, "to": placeWords(place)}
+	fromPlace, _ := placeIn(room.ID, from)
+	res := map[string]any{"moved": thing.Name, "to": to.Words, "room": room.Name}
 	for other, p := range l {
-		if p == place && other != id {
+		if p == place && other != id && roomOfThing(other, "") == room.ID {
 			for _, t := range roomThings {
-				if t.ID == other && t.Big && !big[from] {
-					return nil, fmt.Errorf("the %s stands there, and it is too big to go %s instead", strings.ToLower(t.Name), placeWords(from))
+				if t.ID == other && t.Big && !fromPlace.Big {
+					return nil, fmt.Errorf("the %s stands there, and it is too big to go %s instead", strings.ToLower(t.Name), fromPlace.Words)
 				}
 			}
 			l[other] = from
 			res["swapped_with"] = other
-			res["which_went"] = placeWords(from)
+			res["which_went"] = fromPlace.Words
 		}
 	}
 	l[id] = place
@@ -302,9 +296,18 @@ func (b *Brain) Seen(id int64, image string) bool {
 // lookAt turns her to a thing and waits briefly for the still from her
 // eyes. With no room on the screen there is no still.
 func (b *Brain) lookAt(ctx context.Context, id string) map[string]any {
-	b.setRoomChoice(lookingKey, id, 3*time.Minute)
 	res := map[string]any{"looked_at": id}
-	if img := b.askEyes(ctx, id, false); img != "" {
+	// Something in another room of her home: she walks there to see it.
+	wait := 8 * time.Second
+	if here := b.HerRoom().Clarke.Room; roomOfThing(id, here) != here {
+		b.setRoomChoice(herAtKey, id, 30*time.Minute)
+		// Walking there through the hall takes a while.
+		wait = 25 * time.Second
+		r, _ := homeRoomOf(roomOfThing(id, here))
+		res["went_to"] = "your " + r.Name
+	}
+	b.setRoomChoice(lookingKey, id, 3*time.Minute)
+	if img := b.askEyes(ctx, id, false, wait); img != "" {
 		b.eyes.mu.Lock()
 		b.eyes.last.image, b.eyes.last.at = img, b.Now()
 		b.eyes.mu.Unlock()
@@ -318,7 +321,7 @@ func (b *Brain) lookAt(ctx context.Context, id string) map[string]any {
 // askEyes asks the app for a still from her eyes on a thing and waits a
 // little for it; "" when her room is not on the screen. A glance is taken
 // on her own, not for a reply.
-func (b *Brain) askEyes(ctx context.Context, id string, glance bool) string {
+func (b *Brain) askEyes(ctx context.Context, id string, glance bool, wait time.Duration) string {
 	b.eyes.mu.Lock()
 	if b.eyes.waiting == nil {
 		b.eyes.waiting = map[int64]chan string{}
@@ -331,7 +334,7 @@ func (b *Brain) askEyes(ctx context.Context, id string, glance bool) string {
 	img := ""
 	select {
 	case img = <-ch:
-	case <-time.After(8 * time.Second):
+	case <-time.After(wait):
 	case <-ctx.Done():
 	}
 	b.eyes.mu.Lock()
@@ -393,13 +396,9 @@ func (b *Brain) HerRoom() RoomView {
 	// Talking with Claude about something she built, at her computer.
 	case talking != "":
 		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity = "computer", "Talking with Claude about what she built", "talking"
-	// Something is on her TV: she sits on the edge of the bed or stands
-	// facing it, whichever the start of it falls on.
+	// Something is on her TV: she sits in the armchair in front of it.
 	case tv != nil:
 		v.Clarke.At, v.Clarke.Activity = "tv", "watching"
-		if tv.StartedAt.Unix()%2 == 0 {
-			v.Clarke.At = "bed"
-		}
 		v.Clarke.Doing = "Watching " + tv.Title
 	case went != "":
 		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity = went, "By her "+strings.ToLower(thingName(went)), "idle"
@@ -410,10 +409,12 @@ func (b *Brain) HerRoom() RoomView {
 	default:
 		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity = "computer", "At her desk", "idle"
 	}
+	v.Clarke.Room = roomOfThing(v.Clarke.At, "study")
 	if !asleep {
 		v.Clarke.Looking = b.roomChoice(lookingKey)
-		if v.Clarke.Activity == "watching" && v.Clarke.At != "tv" {
-			v.Clarke.Looking = "tv"
+		// What she looks at is in the room she is in.
+		if v.Clarke.Looking != "" && roomOfThing(v.Clarke.Looking, v.Clarke.Room) != v.Clarke.Room {
+			v.Clarke.Looking = ""
 		}
 	}
 
@@ -442,7 +443,7 @@ func (b *Brain) HerRoom() RoomView {
 	}
 	l := b.layout()
 	for _, t := range roomThings {
-		v.Objects = append(v.Objects, RoomObject{ID: t.ID, Name: t.Name, Ability: t.Ability, Status: status[t.ID], Place: l[t.ID], Movable: t.Home != ""})
+		v.Objects = append(v.Objects, RoomObject{ID: t.ID, Name: t.Name, Ability: t.Ability, Status: status[t.ID], Place: l[t.ID], Movable: t.Home != "", Room: t.Room})
 	}
 	v.Mug = b.mug()
 	v.Claude = talking
@@ -605,14 +606,27 @@ func (b *Brain) roomNote() string {
 	user := b.Cfg.Get().UserName
 	v := b.HerRoom()
 	var sb strings.Builder
-	sb.WriteString("Your room is yours. You can walk to things, look at them through your own eyes, and move the furniture with your room tools. You only see it when you look. In it:")
-	for _, o := range v.Objects {
-		sb.WriteString("\n- " + o.Name)
-		if o.Place != "" {
-			sb.WriteString(", " + placeWords(o.Place))
+	sb.WriteString("Your home is yours: a small house with an entrance hall, and your study, bedroom and living room off it (a kitchen and a workshop are still to come; their doors are shut). Every room has a window but the hall. You walk from room to room through the hall, can look at things through your own eyes, and can move the furniture within its room with your room tools. You only see it when you look.")
+	for _, r := range homeRooms {
+		var things []RoomObject
+		for _, o := range v.Objects {
+			if o.Room == r.ID {
+				things = append(things, o)
+			}
 		}
-		sb.WriteString(": " + strings.ReplaceAll(thingUse[o.ID], "{user}", user))
+		if len(things) == 0 {
+			continue
+		}
+		sb.WriteString("\nIn your " + r.Name + ":")
+		for _, o := range things {
+			sb.WriteString("\n- " + o.Name)
+			if o.Place != "" {
+				sb.WriteString(", " + placeWords(r.ID, o.Place))
+			}
+			sb.WriteString(": " + strings.ReplaceAll(thingUse[o.ID], "{user}", user))
+		}
 	}
+	sb.WriteString("\nIn every room but the hall, a window: " + strings.ReplaceAll(thingUse["window"], "{user}", user) + ".")
 	sb.WriteString("\n" + b.mugNote(user))
 	if n := b.screensaverNote(); n != "" {
 		sb.WriteString("\n" + n)
@@ -642,7 +656,8 @@ func (b *Brain) roomNote() string {
 	sb.WriteString(b.buildNow())
 	sb.WriteString(b.sightNote(v))
 	sb.WriteString(b.hisRoomNote(user))
-	sb.WriteString("\nYou are by your " + strings.ToLower(thingName(v.Clarke.At)))
+	room, _ := homeRoomOf(v.Clarke.Room)
+	sb.WriteString("\nYou are in your " + room.Name + ", by your " + strings.ToLower(thingName(v.Clarke.At)))
 	if v.Clarke.Looking != "" {
 		sb.WriteString(", looking at your " + strings.ToLower(thingName(v.Clarke.Looking)))
 	}

@@ -45,8 +45,9 @@ export interface Subject {
   laptopCam: { pos: THREE.Vector3; target: THREE.Vector3 }
 }
 
+// How far inside the walls of the room the camera stays; the far corner
+// follows the room's size (setRoom).
 const MIN = new THREE.Vector3(0.3, 0.3, 0.3)
-const MAX = new THREE.Vector3(5.7, 2.25, 4.3)
 const GIVE_BACK = 20
 const CUT_DIST = 2
 const FADE_MS = 150
@@ -180,12 +181,20 @@ export class SmartCamera {
       this.pos.copy(this.tgt).addScaledVector(off.normalize(), MIN_AWAY)
       this.pos.y = y
       // Never through a wall.
-      this.pos.x = Math.min(MAX.x, Math.max(MIN.x, this.pos.x))
-      this.pos.z = Math.min(MAX.z, Math.max(MIN.z, this.pos.z))
+      this.pos.x = Math.min(this.MAX.x, Math.max(MIN.x, this.pos.x))
+      this.pos.z = Math.min(this.MAX.z, Math.max(MIN.z, this.pos.z))
     }
     camera.position.copy(this.pos)
     camera.lookAt(this.tgt)
     orbitTarget.copy(this.tgt)
+  }
+
+  private MAX = new THREE.Vector3(5.7, 2.25, 4.3)
+
+  // The room she is in is w by d.
+  setRoom(w: number, d: number) {
+    this.MAX.set(w - 0.3, 2.25, d - 0.3)
+    this.snapNext = true
   }
 
   // Keeps a hand-placed camera off the back and left walls and the floor.
@@ -207,6 +216,14 @@ export class SmartCamera {
     this.tgt.copy(w.target)
     this.vPos.set(0, 0, 0)
     this.vTgt.set(0, 0, 0)
+  }
+
+  // Dark while she goes through a door; light again in the next room, the
+  // camera put straight where it belongs there.
+  dim(on: boolean) {
+    if (this.reduced) return
+    this.overlay.style.opacity = on ? '1' : '0'
+    if (!on) this.snapNext = true
   }
 
   // A quick cut: fade to black, jump while dark, fade back in.
@@ -347,11 +364,11 @@ export class SmartCamera {
   }
 
   private inside(p: THREE.Vector3) {
-    return p.x >= MIN.x && p.x <= MAX.x && p.z >= MIN.z && p.z <= MAX.z
+    return p.x >= MIN.x && p.x <= this.MAX.x && p.z >= MIN.z && p.z <= this.MAX.z
   }
 
   private clampIn(p: THREE.Vector3) {
-    p.clamp(MIN, MAX)
+    p.clamp(MIN, this.MAX)
   }
 
   // Distance along the ray from the target to the camera at which furniture
@@ -367,7 +384,8 @@ export class SmartCamera {
       let o: THREE.Object3D | null = h.object
       let skip = false
       while (o) {
-        if (o === ignore) skip = true
+        // What is hidden (another room) is not in the way.
+        if (o === ignore || !o.visible) skip = true
         o = o.parent
       }
       if (!skip) return h.distance

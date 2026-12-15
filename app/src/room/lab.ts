@@ -2,6 +2,7 @@ import type { RoomActivity, ShelfBook } from '../types'
 import { RoomStage, type RoomId } from './roomStage'
 import { tuning } from './body'
 import { advance, runSelfTest, type Options } from './labTest'
+import { DEFAULT_PLACE } from './house'
 
 // A test bench for her room that needs neither Electron nor the core (dev
 // only: room-lab.html is not part of the production build). It mounts the
@@ -91,7 +92,7 @@ const apply = () => {
   stage.setLooking(state.looking)
   paint()
 }
-const places: Record<string, string> = { tv: 'back-left', computer: 'back-middle', mirror: 'back-right', bookshelf: 'left-wall', radio: 'by-door', bed: 'front-right' }
+const places: Record<string, string> = { ...DEFAULT_PLACE }
 const sendPlaces = () => stage.setPlaces({ ...places })
 sendPlaces()
 
@@ -208,14 +209,14 @@ const rLook = row('Looking at')
 button(rLook, 'nothing', () => { state.looking = null; apply() }, () => state.looking === null)
 for (const o of OBJECTS) button(rLook, o.id, () => { state.looking = o.id; apply() }, () => state.looking === o.id)
 const rMove = row('Move things')
-button(rMove, 'bed: back-right', () => { places.bed = 'back-right'; sendPlaces() })
-button(rMove, 'bed: front-right', () => { places.bed = 'front-right'; sendPlaces() })
-button(rMove, 'bed: right-side', () => { places.bed = 'right-side'; sendPlaces() })
-button(rMove, 'radio: by-door', () => { places.radio = 'by-door'; sendPlaces() })
+button(rMove, 'bed: left-wall', () => { places.bed = 'left-wall'; sendPlaces() })
+button(rMove, 'mirror: back-left', () => { places.mirror = 'back-left'; sendPlaces() })
+button(rMove, 'mirror: back-right', () => { places.mirror = 'back-right'; sendPlaces() })
+button(rMove, 'radio: front-left', () => { places.radio = 'front-left'; sendPlaces() })
 button(rMove, 'radio: front-middle', () => { places.radio = 'front-middle'; sendPlaces() })
-button(rMove, 'radio: left-wall', () => { places.radio = 'left-wall'; sendPlaces() })
-button(rMove, 'desk: back-left', () => { places.computer = 'back-left'; places.tv = 'back-middle'; sendPlaces() })
-button(rMove, 'desk: back-middle', () => { places.computer = 'back-middle'; places.tv = 'back-left'; sendPlaces() })
+button(rMove, 'radio: right-side', () => { places.radio = 'right-side'; sendPlaces() })
+button(rMove, 'desk: back-left', () => { places.computer = 'back-left'; sendPlaces() })
+button(rMove, 'desk: back-middle', () => { places.computer = 'back-middle'; sendPlaces() })
 const rBooks = row('Books')
 button(rBooks, 'no shelf data', () => { books = null; stage.setShelf(null) })
 button(rBooks, '3 read', () => { books = makeShelf(3, 1, true); stage.setShelf(books) })

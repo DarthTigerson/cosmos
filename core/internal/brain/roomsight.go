@@ -55,7 +55,7 @@ func (b *Brain) roomSightTick(ctx context.Context) {
 		b.sight.mu.Unlock()
 	}()
 
-	img := b.askEyes(ctx, object, true)
+	img := b.askEyes(ctx, object, true, 8*time.Second)
 	if img == "" {
 		return // her room is not on the screen
 	}

@@ -2542,23 +2542,31 @@ func TestSkyOf(t *testing.T) {
 
 func TestShePutsThingsWhereSheWants(t *testing.T) {
 	r := newRig(t)
-	if _, err := r.b.moveThing("radio", "under-window"); err != nil {
+	if _, err := r.b.moveThing("radio", "right-side"); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.b.layout()["radio"]; got != "under-window" {
+	if got := r.b.layout()["radio"]; got != "right-side" {
 		t.Fatalf("radio at %q", got)
 	}
 	// Moving onto the TV's place swaps the two.
-	res, err := r.b.moveThing("radio", "back-left")
-	if err != nil || res["swapped_with"] != "tv" || r.b.layout()["tv"] != "under-window" {
+	res, err := r.b.moveThing("radio", "back-right")
+	if err != nil || res["swapped_with"] != "tv" || r.b.layout()["tv"] != "right-side" {
 		t.Fatalf("swap: %v %v %v", res, err, r.b.layout())
 	}
-	if _, err := r.b.moveThing("bed", "by-door"); err == nil {
-		t.Error("the bed fit by the door")
+	if _, err := r.b.moveThing("bed", "back-left"); err == nil {
+		t.Error("the bed fit in a small place")
 	}
-	// The desk cannot be swapped into the small place under the window.
-	if _, err := r.b.moveThing("tv", "back-middle"); err == nil || r.b.layout()["computer"] != "back-middle" {
-		t.Errorf("desk swapped into a place too small for it: %v", err)
+	// The bookshelf cannot be swapped into the small place the TV is in.
+	if _, err := r.b.moveThing("tv", "left-wall"); err == nil || r.b.layout()["bookshelf"] != "left-wall" {
+		t.Errorf("bookshelf swapped into a place too small for it: %v", err)
+	}
+	// Things stay in their own room: the study's places are not the living room's.
+	if _, err := r.b.moveThing("radio", "under-window"); err == nil {
+		t.Error("the radio went to a place of another room")
+	}
+	// The same place name in another room swaps nothing there.
+	if res, err := r.b.moveThing("mirror", "back-left"); err != nil || res["swapped_with"] != nil {
+		t.Errorf("mirror: %v %v", res, err)
 	}
 	if _, err := r.b.moveThing("radio", "front-middle"); err != nil {
 		t.Fatal(err)
@@ -2566,8 +2574,11 @@ func TestShePutsThingsWhereSheWants(t *testing.T) {
 	if _, err := r.b.moveThing("window", "back-left"); err == nil {
 		t.Error("moved the window")
 	}
-	if note := r.b.roomNote(); !strings.Contains(note, "Radio, at the front, in the middle") || !strings.Contains(note, "TV, under the window") {
-		t.Errorf("note does not follow her layout: %s", note)
+	note := r.b.roomNote()
+	for _, want := range []string{"In your living room:", "Radio, at the front, in the middle", "TV, against the right wall", "In your bedroom:", "Mirror, against the back wall, on the left", "In your study:\n- Computer, against the back wall, in the middle"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("note lacks %q: %s", want, note)
+		}
 	}
 }
 

@@ -251,6 +251,8 @@ export async function runSelfTest(stage: RoomStage, drive: Drive, opts: Options 
   let lightsAsleep = false
   let lightsSince = 0
   let cutUntil = -1
+  let prevRoom = S.built.current
+  let roomUntil = -1
   let lastShot = ''
   let shotSince = 0
   let armsOut = 0
@@ -358,10 +360,15 @@ export async function runSelfTest(stage: RoomStage, drive: Drive, opts: Options 
       if (slid[id] > 0.0005) lastSlide = simT
       groupPrev[id] = { x: g.position.x, z: g.position.z, yaw: g.rotation.y }
     }
-    // Root steps.
+    // Root steps. Going through a door into another room puts her and the
+    // camera somewhere else while the picture is dimmed: not a jump.
     const p = body.vrm.scene.position as THREE.Vector3
     hips.getWorldPosition(v1)
-    if (prev) {
+    if (S.built.current !== prevRoom) {
+      prevRoom = S.built.current
+      roomUntil = simT + 0.6
+    }
+    if (prev && simT >= roomUntil) {
       const step = Math.hypot(p.x - prev.x, p.z - prev.z)
       const dy = Math.abs(p.y - prev.y)
       const dyaw = Math.abs(Math.atan2(Math.sin(body.yaw - prev.yaw), Math.cos(body.yaw - prev.yaw)))
@@ -382,7 +389,7 @@ export async function runSelfTest(stage: RoomStage, drive: Drive, opts: Options 
         if (ct > 0.3) flag('camera spin', `${ct.toFixed(2)} rad (shot ${S.smart.shot}, ${where}) cam ${cam.position.x.toFixed(2)},${cam.position.y.toFixed(2)},${cam.position.z.toFixed(2)} was ${prev.cam.x.toFixed(2)},${prev.cam.y.toFixed(2)},${prev.cam.z.toFixed(2)} target ${S.controls.target.x.toFixed(2)},${S.controls.target.y.toFixed(2)},${S.controls.target.z.toFixed(2)} dist ${cam.position.distanceTo(S.controls.target).toFixed(2)}`)
       }
     }
-    if (S.smart.cutTimer) {
+    if (S.smart.cutTimer && simT >= roomUntil) {
       if (cutUntil < simT) stats.cuts = (stats.cuts as number) + 1
       cutUntil = simT + 0.5
     }
@@ -565,12 +572,12 @@ export async function runSelfTest(stage: RoomStage, drive: Drive, opts: Options 
     await scene('idle, furniture moved mid-walk', 70, () => setAll({ activity: 'idle', attending: false, typing: false, replying: false, speaking: false, building: false }), (t) => {
       const f = Math.floor(t * 30)
       if (f % (30 * 7) === 0) drive.at(pick(['window', 'mirror', 'radio', 'tv', 'computer'] as RoomId[]))
-      if (f % (30 * 7) === 45) drive.move('bed', pick(['back-right', 'front-right', 'right-side']))
-      if (f % (30 * 7) === 70) drive.move('radio', pick(['by-door', 'front-middle', 'left-wall']))
+      if (f % (30 * 7) === 45) drive.move('mirror', pick(['back-left', 'back-right']))
+      if (f % (30 * 7) === 70) drive.move('radio', pick(['front-left', 'front-middle', 'right-side']))
       if (f % (30 * 7) === 100) drive.move('computer', pick(['back-left', 'back-middle']))
     })
     drive.move('computer', 'back-middle')
-    drive.move('tv', 'back-left')
+    drive.move('mirror', 'back-right')
     await scene('to the desk and straight to sleep', 40, () => setAll({ activity: 'talking', attending: true }), (t) => {
       if (Math.abs(t - 14) < 0.02) setAll({ activity: 'asleep', attending: false, typing: false, replying: false, speaking: false, building: false })
     })
@@ -583,10 +590,9 @@ export async function runSelfTest(stage: RoomStage, drive: Drive, opts: Options 
     })
     await scene('get up from the bed to the desk', 35, () => setAll({ activity: 'talking', attending: true }), (t) => tg(t))
     await scene('desk to bed with the bed moved', 40, () => setAll({ activity: 'resting', attending: false }), (t) => {
-      if (Math.abs(t - 3) < 0.02) drive.move('bed', 'back-right')
-      if (Math.abs(t - 14) < 0.02) drive.move('bed', 'right-side')
+      if (Math.abs(t - 3) < 0.02) drive.move('mirror', 'back-left')
+      if (Math.abs(t - 14) < 0.02) drive.move('mirror', 'back-right')
     })
-    drive.move('bed', 'front-right')
     // Chaos: the activity changes every half second to few seconds, inputs flip.
     const acts: RoomActivity[] = ['idle', 'talking', 'reading', 'resting', 'asleep']
     let nextChange = 0

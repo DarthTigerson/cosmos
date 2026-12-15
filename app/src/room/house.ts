@@ -1,0 +1,190 @@
+import type { Place } from './places'
+
+// Her home: a few rooms off an entrance hall (HOME board; the plan is the
+// "Clarke's Mind Palace" artifact). Only the room she is in is drawn, so each
+// room is built in a frame of its own, the same as her single room was: x to
+// the right and z toward the viewer, the back wall along z = 0, the left wall
+// along x = 0, the floor from (0, 0) to (w, d). The camera looks from the
+// front, so each room is turned so that its main window is in its back wall.
+// How the rooms join is in their doors: a door names the room it leads to,
+// and that room has the matching door back.
+
+export type RoomName = 'study' | 'bedroom' | 'living' | 'hall' | 'kitchen' | 'workshop'
+export type Side = 'back' | 'front' | 'left' | 'right'
+
+// An opening in a wall. `at` is the middle of it along the wall: x on the back
+// and front walls, z on the left and right walls.
+export interface Opening {
+  side: Side
+  at: number
+  width: number
+}
+
+export interface Doorway extends Opening {
+  to: RoomName
+  // A door that stays shut: the room behind it is not built yet.
+  shut?: boolean
+}
+
+// The main window, always in the back wall, with its sill and its top.
+export interface WindowDef {
+  x0: number
+  x1: number
+  y0: number
+  y1: number
+  // Glass doors to the garden rather than a window: no sill, no curtains
+  // gathered over the opening.
+  glassDoor?: boolean
+}
+
+export interface RoomDef {
+  name: RoomName
+  title: string
+  w: number
+  d: number
+  window: WindowDef | null
+  doors: Doorway[]
+  // Where the movable things in this room can stand.
+  places: Record<string, Place>
+  // The movable things that live here, each at its starting place.
+  objects: Record<string, string>
+  // The front door of the house: the 'door' object, where he steps in.
+  frontDoor?: Opening
+}
+
+export const ROOM_H = 2.5
+
+export const ROOMS: Record<RoomName, RoomDef> = {
+  // Her desk under the street window; the hall through the left wall.
+  study: {
+    name: 'study',
+    title: 'Study',
+    w: 6,
+    d: 4.6,
+    window: { x0: 3.4, x1: 4.8, y0: 0.95, y1: 2.05 },
+    doors: [{ side: 'left', at: 2.6, width: 0.92, to: 'hall' }],
+    places: {
+      'back-left': { x: 1.3, z: 0, yaw: 0 },
+      'back-middle': { x: 2.5, z: 0, yaw: 0 },
+      'under-window': { x: 4.1, z: 0, yaw: 0 },
+      'back-right': { x: 5.4, z: 0, yaw: 0 },
+      'right-side': { x: 6, z: 2.3, yaw: -Math.PI / 2 },
+      'front-middle': { x: 3.2, z: 4.56, yaw: Math.PI },
+    },
+    objects: { computer: 'back-middle' },
+  },
+  // Bed against the left wall, the street window behind; the hall through
+  // the right wall.
+  bedroom: {
+    name: 'bedroom',
+    title: 'Bedroom',
+    w: 4.8,
+    d: 4.4,
+    window: { x0: 1.9, x1: 3.1, y0: 0.95, y1: 2.05 },
+    doors: [{ side: 'right', at: 2.6, width: 0.92, to: 'hall' }],
+    places: {
+      'left-wall': { x: 0, z: 2.4, yaw: Math.PI / 2 },
+      'back-left': { x: 0.9, z: 0, yaw: 0 },
+      'back-right': { x: 4.0, z: 0, yaw: 0 },
+      'front-middle': { x: 2.6, z: 4.36, yaw: Math.PI },
+    },
+    objects: { bed: 'left-wall', mirror: 'back-right' },
+  },
+  // Glass doors to the garden behind, the TV and armchair to one side, her
+  // shelves along the left wall; the hall through the right wall.
+  living: {
+    name: 'living',
+    title: 'Living room',
+    w: 6,
+    d: 5,
+    window: { x0: 2.0, x1: 3.6, y0: 0.06, y1: 2.15, glassDoor: true },
+    doors: [{ side: 'right', at: 4.3, width: 0.92, to: 'hall' }],
+    places: {
+      'back-left': { x: 1.1, z: 0, yaw: 0 },
+      'back-right': { x: 4.8, z: 0, yaw: 0 },
+      'left-wall': { x: 0, z: 2.1, yaw: Math.PI / 2 },
+      'front-left': { x: 0, z: 4.0, yaw: Math.PI / 2 },
+      'right-side': { x: 6, z: 2.3, yaw: -Math.PI / 2 },
+      'front-middle': { x: 3.0, z: 4.96, yaw: Math.PI },
+    },
+    objects: { tv: 'back-right', bookshelf: 'left-wall', radio: 'front-left' },
+  },
+  // The front door in the back wall, every room's door along the sides. The
+  // kitchen and the workshop are shut until they are built.
+  hall: {
+    name: 'hall',
+    title: 'Entrance hall',
+    w: 4,
+    d: 6,
+    window: null,
+    frontDoor: { side: 'back', at: 2.0, width: 0.92 },
+    doors: [
+      { side: 'right', at: 2.55, width: 0.92, to: 'study' },
+      { side: 'right', at: 5.3, width: 0.92, to: 'living' },
+      { side: 'left', at: 2.0, width: 0.92, to: 'bedroom' },
+      { side: 'left', at: 5.0, width: 0.92, to: 'workshop', shut: true },
+      { side: 'front', at: 2.0, width: 0.92, to: 'kitchen', shut: true },
+    ],
+    places: {},
+    objects: {},
+  },
+  // Not built yet: only their doors from the hall exist.
+  kitchen: { name: 'kitchen', title: 'Kitchen', w: 4, d: 4, window: null, doors: [], places: {}, objects: {} },
+  workshop: { name: 'workshop', title: 'Workshop', w: 4, d: 6, window: null, doors: [], places: {}, objects: {} },
+}
+
+// The rooms that are built and can be walked into.
+export const BUILT: RoomName[] = ['study', 'bedroom', 'living', 'hall']
+
+// The room each movable thing lives in, and where it starts.
+export function homeOf(id: string): RoomName | undefined {
+  return BUILT.find((r) => id in ROOMS[r].objects)
+}
+export const DEFAULT_PLACE: Record<string, string> = Object.assign({}, ...BUILT.map((r) => ROOMS[r].objects))
+
+// Which room each thing is in. The window is in whichever room she is in;
+// the door is the front door, in the hall.
+export function roomOf(id: string, current: RoomName): RoomName {
+  if (id === 'window') return ROOMS[current].window ? current : 'study'
+  if (id === 'door') return 'hall'
+  return homeOf(id) ?? current
+}
+
+// The way from one room to another, as the rooms passed through after the
+// first, ending with `to`. Every built room opens onto the hall, so it is
+// one step or two; a search keeps it right if that ever changes.
+export function route(from: RoomName, to: RoomName): RoomName[] {
+  if (from === to) return []
+  const prev = new Map<RoomName, RoomName>([[from, from]])
+  const queue: RoomName[] = [from]
+  while (queue.length) {
+    const r = queue.shift()!
+    for (const d of ROOMS[r].doors) {
+      if (d.shut || prev.has(d.to)) continue
+      prev.set(d.to, r)
+      if (d.to === to) {
+        const path: RoomName[] = [to]
+        for (let at = r; at !== from; at = prev.get(at)!) path.unshift(at)
+        return path
+      }
+      queue.push(d.to)
+    }
+  }
+  return []
+}
+
+// The doorway in `room` that leads to `to`.
+export function doorTo(room: RoomName, to: RoomName): Doorway | undefined {
+  return ROOMS[room].doors.find((d) => d.to === to && !d.shut)
+}
+
+// A point just inside a doorway, `inset` metres into the room, and the
+// heading that walks into the room through it.
+export function insideDoor(room: RoomDef, o: Opening, inset = 0.55): { x: number; z: number; yaw: number } {
+  switch (o.side) {
+    case 'back': return { x: o.at, z: inset, yaw: 0 }
+    case 'front': return { x: o.at, z: room.d - inset, yaw: Math.PI }
+    case 'left': return { x: inset, z: o.at, yaw: Math.PI / 2 }
+    default: return { x: room.w - inset, z: o.at, yaw: -Math.PI / 2 }
+  }
+}

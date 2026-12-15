@@ -36,11 +36,11 @@ export function HerRoom({ attending, typing = false, thinking = false, replying 
     if (s.kind === 'room' || s.kind === 'tv') view.reload()
     // Her eyes: the core asks for a still of what she sees of an object.
     if (s.kind === 'room_look') {
-      const d = s.data as { id?: number; object?: string }
+      const d = s.data as { id?: number; object?: string; glance?: boolean }
       const known = OBJECTS.find((o) => o.id === d.object)
       if (!stage.current || !known || d.id === undefined) return
       stage.current
-        .eyesOn(known.id)
+        .eyesOn(known.id, d.glance ? 0 : 22000)
         .then((image) => api('/api/room/eyes', { method: 'POST', body: { id: d.id, image } }))
         .catch((e) => console.warn(`Her room: her eyes could not send a still: ${(e as Error).message}`))
     }

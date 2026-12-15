@@ -6,6 +6,7 @@ import * as THREE from 'three'
 // floor; local -z is behind it (against the wall), local +z is its front,
 // local +x its right as seen from the front. The group is placed by a place
 // alone: position (x, 0, z) and rotation.y = yaw.
+// Each room has its own places (house.ts).
 //
 // Yaw convention for the whole room (objects and her): a heading `yaw` points
 // along (sin yaw, 0, cos yaw), so yaw 0 faces +z (toward the viewer) and
@@ -20,38 +21,10 @@ export interface Place {
   yaw: number
 }
 
-export const PLACES: Record<string, Place> = {
-  'back-left': { x: 1.3, z: 0, yaw: 0 },
-  'back-middle': { x: 2.8, z: 0, yaw: 0 },
-  'under-window': { x: 3.85, z: 0, yaw: 0 },
-  'back-right': { x: 5.3, z: 0, yaw: 0 },
-  'left-wall': { x: 0, z: 1.85, yaw: Math.PI / 2 },
-  'by-door': { x: 0, z: 3.2, yaw: Math.PI / 2 },
-  // The front edge of the floor is open to the viewer; things there stand
-  // with their backs to it, looking into the room.
-  'front-middle': { x: 2.9, z: 4.56, yaw: Math.PI },
-  // Backed onto the open right edge, so the camera sees the bed side on
-  // rather than the back of its headboard.
-  'front-right': { x: 6, z: 3.55, yaw: -Math.PI / 2 },
-  'right-side': { x: 6, z: 1.9, yaw: -Math.PI / 2 },
-}
-
-// The objects that can be moved, and where each starts.
-export const DEFAULT_PLACE: Record<string, string> = {
-  tv: 'back-left',
-  computer: 'back-middle',
-  mirror: 'back-right',
-  bookshelf: 'left-wall',
-  radio: 'by-door',
-  bed: 'front-right',
-}
-
-const CENTRE = { x: 2.95, z: 2.3 }
-
 // Which way the bed's nightstand and her standing spot lie, in the bed's own
-// x: +1 or -1, whichever side is toward the middle of the room.
-export function sideOf(p: Place): 1 | -1 {
-  const dot = Math.cos(p.yaw) * (CENTRE.x - p.x) - Math.sin(p.yaw) * (CENTRE.z - p.z)
+// x: +1 or -1, whichever side is toward the middle of its room.
+export function sideOf(p: Place, room: { w: number; d: number }): 1 | -1 {
+  const dot = Math.cos(p.yaw) * (room.w / 2 - p.x) - Math.sin(p.yaw) * (room.d / 2 - p.z)
   return dot < 0 ? -1 : 1
 }
 
