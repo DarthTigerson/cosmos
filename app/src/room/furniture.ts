@@ -784,13 +784,14 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     shelf,
     surfaces,
   }
-  // The doors between built rooms stand open, slid aside in the hall; the
-  // other side's leaf would be in the same doorway, so it is left out. Doors
-  // to rooms not built yet stay shut.
+  // The doors between built rooms are the hall's: they slide open as she
+  // comes near and shut behind her (roomStage). The other side's leaf would
+  // be in the same doorway, so it is left out. Doors to rooms not built yet
+  // stay shut.
   for (const d of ROOMS.hall.doors) {
     if (d.shut) continue
     const leaf = rooms.hall.doors[d.to]
-    if (leaf) leaf.position.z += leaf.userData.slide
+    if (leaf) Object.assign(leaf.userData, { shut: leaf.position.z, open: 0 })
     const back = rooms[d.to]?.doors.hall
     if (back) back.visible = back.userData.rail.visible = false
   }

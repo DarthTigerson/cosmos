@@ -428,6 +428,23 @@ export class RoomStage {
     this.behaviour?.retarget()
   }
 
+  // A hall door slides open while she is within a couple of metres of it,
+  // early enough that she never meets it shut, and slides shut once she has
+  // gone on. Eased, about half a second each way.
+  private doors(dt: number) {
+    const fig = this.figure()
+    const at = new THREE.Vector3()
+    for (const leaf of Object.values(this.built.rooms.hall.doors)) {
+      const u = leaf?.userData
+      if (!leaf || u?.shut === undefined) continue
+      leaf.parent!.getWorldPosition(at)
+      const near = Math.hypot(at.x - fig.position.x, at.z - fig.position.z) < 1.9
+      u.open = this.reduced ? (near ? 1 : 0) : move(u.open, near ? 1 : 0, dt / 0.55)
+      const k = u.open * u.open * (3 - 2 * u.open)
+      leaf.position.z = u.shut + u.slide * k
+    }
+  }
+
   private slide(dt: number) {
     for (const [id, s] of this.slides) {
       s.t = Math.min(1, s.t + dt / SLIDE)
@@ -1579,6 +1596,7 @@ export class RoomStage {
     }
 
     this.slide(dt)
+    this.doors(dt)
     const fig = this.figure()
     const body = this.body
     const beh = this.behaviour
