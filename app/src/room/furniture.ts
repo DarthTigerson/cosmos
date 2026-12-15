@@ -44,7 +44,7 @@ export interface RoomBuilt {
   curtains: THREE.Group[]
   // Where the room's own lamp light hangs.
   lamp: THREE.Vector3
-  // Its doors, by the room each leads to: a pivot that swings the leaf.
+  // Its doors, by the room each leads to: a slider that moves the leaf.
   doors: Partial<Record<RoomName, THREE.Group>>
   // What stands in the way on its floor besides the movable things.
   rounds: { x: number; z: number; r: number }[]
@@ -102,11 +102,19 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
   // Matte: a picture, not a mirror, so lamps and the window leave no glare on it.
   const feedMat = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffffff, emissiveIntensity: 0.9, roughness: 1, metalness: 0, envMapIntensity: 0 })
 
+  // The colour of each room's wallpaper.
+  const PAINT: Partial<Record<RoomName, number>> = {
+    hall: 0x4a4f63, // slate blue, as the whole house was
+    study: 0x4b5e50, // deep sage green
+    bedroom: 0x6a4e5d, // dusky plum
+    living: 0x6f5a3c, // warm ochre
+    kitchen: 0x5d6b6e, // sea grey
+    workshop: 0x5a4a40, // umber
+  }
   const M = (color: number, o: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.75, ...o })
   const mat = {
     floor: M(0xffffff, { map: woodTex, roughness: 0.62 }),
     wall: M(0xffffff, { map: wallTex, roughness: 0.95 }),
-    wall2: M(0xdfe2ef, { map: wallTex, roughness: 0.95 }),
     trim: M(0xd9d2c2, { roughness: 0.5 }),
     oak: M(0x8a5a35, { roughness: 0.55 }),
     walnut: M(0x4a2f22, { roughness: 0.5 }),
@@ -296,10 +304,11 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     room.window = g
   }
 
-  // ---------- a door in a doorway: a frame and a leaf on a hinge ----------
+  // ---------- a door in a doorway: a frame and a sliding leaf ----------
   // The door's own frame: local +x is into the room, the leaf lies along z
-  // and swings on its hinge at local z = -width/2. Returned: the group (put in
-  // the wall) and the pivot that swings the leaf.
+  // and hangs from a brass rail, sliding toward +z along the wall to open.
+  // Returned: the group (put in the wall) and the slider that moves the
+  // leaf; how far it slides to open is in its userData.slide.
   const buildDoor = (room: RoomBuilt, o: Opening, id?: string) => {
     const { w, d } = room.def
     const g = new THREE.Group()
@@ -316,13 +325,15 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     room.group.add(g)
     const half = o.width / 2
     const pivot = new THREE.Group()
-    pivot.position.set(0.02, 0, -half)
+    pivot.position.set(0.09, 0, -half)
+    pivot.userData.slide = o.width * 0.95
     g.add(pivot)
     box(0.05, DOOR_H - 0.02, o.width, mat.paint, 0, (DOOR_H - 0.02) / 2, half, pivot)
     for (const [y, hh] of [[1.45, 0.7], [0.52, 0.66]]) box(0.012, hh, o.width - 0.3, M(0x343e5e), 0.031, y, half, pivot)
-    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.03, 16, 12), mat.brass)
-    knob.position.set(0.07, 1.0, o.width - 0.12)
-    pivot.add(knob)
+    // A long pull, and the rail it runs on, over the doorway and the wall
+    // it slides along.
+    box(0.025, 0.32, 0.03, mat.brass, 0.04, 1.0, o.width - 0.1, pivot)
+    box(0.03, 0.04, 2 * o.width + 0.1, mat.brass, 0.09, DOOR_H + 0.01, o.width / 2, g)
     box(0.08, DOOR_H + 0.08, 0.06, mat.trim, 0.02, (DOOR_H + 0.08) / 2, -half - 0.03, g)
     box(0.08, DOOR_H + 0.08, 0.06, mat.trim, 0.02, (DOOR_H + 0.08) / 2, half + 0.03, g)
     box(0.08, 0.06, o.width + 0.12, mat.trim, 0.02, DOOR_H + 0.05, 0, g)
@@ -343,11 +354,16 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     if (win) holes.back.push([win.x0, win.x1, win.y0, win.y1])
     const openings: Opening[] = [...room.def.doors, ...(room.def.frontDoor ? [room.def.frontDoor] : [])]
     for (const o of openings) holes[o.side].push([o.at - o.width / 2, o.at + o.width / 2, 0, DOOR_H])
+    // Every room has its own wallpaper colour; the side walls a touch darker.
+    const paint = mat.wall.clone()
+    paint.color.setHex(PAINT[room.def.name] ?? 0x4a4f63)
+    const shade = paint.clone()
+    shade.color.multiplyScalar(0.88)
     // Each wall has its own materials so it can fade alone. A wall is
     // panels around its holes; its trim stops at a doorway.
     const sides = [
-      ['back', 'z', 0, 1, W, mat.wall], ['left', 'x', 0, 1, D, mat.wall2],
-      ['front', 'z', D, -1, W, mat.wall2], ['right', 'x', W, -1, D, mat.wall],
+      ['back', 'z', 0, 1, W, paint], ['left', 'x', 0, 1, D, shade],
+      ['front', 'z', D, -1, W, shade], ['right', 'x', W, -1, D, paint],
     ] as const
     for (const [side, axis, at, inner, len, base] of sides) {
       const wall: Wall = { axis, at, inner, meshes: [], mats: [], show: 1, extras: [] }
@@ -781,13 +797,13 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     shelf,
     surfaces,
   }
-  // The doors between built rooms stand open, swung into the hall; the
+  // The doors between built rooms stand open, slid aside in the hall; the
   // other side's leaf would be in the same doorway, so it is left out. Doors
   // to rooms not built yet stay shut.
   for (const d of ROOMS.hall.doors) {
     if (d.shut) continue
     const leaf = rooms.hall.doors[d.to]
-    if (leaf) leaf.rotation.y = 1.75
+    if (leaf) leaf.position.z += leaf.userData.slide
     const back = rooms[d.to]?.doors.hall
     if (back) back.visible = false
   }

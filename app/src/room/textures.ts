@@ -79,10 +79,11 @@ export function rugTexture(rnd: () => number) {
   })
 }
 
-// Painted plaster with the faintest vertical stripe.
+// Painted plaster with the faintest vertical stripe, in white: each room
+// tints it with its own paint (furniture.ts).
 export function wallTexture(rnd: () => number) {
   return canvasTex(512, 512, (g, w, h) => {
-    g.fillStyle = '#4a4f63'
+    g.fillStyle = '#ffffff'
     g.fillRect(0, 0, w, h)
     for (let x = 0; x < w; x += 32) {
       g.fillStyle = 'rgba(255,255,255,0.025)'
