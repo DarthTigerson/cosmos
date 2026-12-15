@@ -1712,6 +1712,11 @@ export class RoomStage {
       g.visible = true
       this.occBox.setFromObject(g).expandByScalar(was ? -0.03 : 0.12)
       g.visible = was
+      // What she sits or stands in (the armchair is the TV's) always stays.
+      if (this.occBox.containsPoint(chest) || this.occBox.containsPoint(fig.position)) {
+        g.visible = true
+        continue
+      }
       const hit = this.occRay.ray.intersectBox(this.occBox, this.occHit)
       g.visible = !(hit && hit.distanceTo(eye) < far - 0.25)
     }
