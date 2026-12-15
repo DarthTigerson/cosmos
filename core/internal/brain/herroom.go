@@ -131,7 +131,7 @@ type roomThing struct {
 }
 
 var roomThings = []roomThing{
-	{"computer", "Computer", "Workshop + tools", "study", "back-middle", true},
+	{"computer", "Computer", "Workshop + tools", "study", "front-middle", true},
 	{"tv", "TV", "Shows + videos", "living", "back-right", false},
 	{"bookshelf", "Bookshelf", "Books", "living", "left-wall", true},
 	{"radio", "Radio", "Podcasts", "living", "front-left", false},

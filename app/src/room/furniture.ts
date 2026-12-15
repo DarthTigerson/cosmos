@@ -647,11 +647,11 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     room.group.add(rug)
   }
   // Study: a lamp in the corner, a rug, a plant, a pinboard on the right wall.
-  floorLampAt(rooms.study, 0.34, 0.36)
-  rugAt(rooms.study, 2.2, 1.6, 3.2, 2.7)
-  plant(rooms.study, 5.55, 4.15)
-  box(0.03, 0.8, 1.3, M(0xb08a5a, { roughness: 1 }), 5.985, 1.45, 2.3, rooms.study.group)
-  for (let i = 0; i < 6; i++) box(0.006, 0.14 + (i % 3) * 0.04, 0.18, M([0xf2e8c8, 0xd8e6f2, 0xf2d0c8][i % 3], { roughness: 1 }), 5.965, 1.3 + Math.floor(i / 3) * 0.34, 1.9 + (i % 3) * 0.4, rooms.study.group)
+  floorLampAt(rooms.study, 0.34, 4.64)
+  rugAt(rooms.study, 2.2, 1.6, 3.0, 2.5)
+  plant(rooms.study, 5.6, 4.6)
+  box(0.03, 0.8, 1.3, M(0xb08a5a, { roughness: 1 }), 5.985, 1.45, 3.2, rooms.study.group)
+  for (let i = 0; i < 6; i++) box(0.006, 0.14 + (i % 3) * 0.04, 0.18, M([0xf2e8c8, 0xd8e6f2, 0xf2d0c8][i % 3], { roughness: 1 }), 5.965, 1.3 + Math.floor(i / 3) * 0.34, 2.8 + (i % 3) * 0.4, rooms.study.group)
   // Living room: a lamp, a big rug, a plant by the glass doors.
   floorLampAt(rooms.living, 0.34, 0.36)
   rugAt(rooms.living, 2.6, 1.9, 3.1, 2.8)

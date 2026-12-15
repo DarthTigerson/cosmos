@@ -18,12 +18,11 @@ type homeRoom struct {
 
 var homeRooms = []homeRoom{
 	{"study", "study", []homePlace{
-		{"back-left", "against the back wall, on the left", true},
-		{"back-middle", "against the back wall, in the middle", true},
+		{"back-left", "by the window, on the left", true},
 		{"under-window", "under the window", false},
-		{"back-right", "in the back right corner", true},
-		{"right-side", "against the right wall", false},
-		{"front-middle", "at the front, in the middle", true},
+		{"back-right", "by the window, on the right", true},
+		{"right-side", "against the right wall, by the window", false},
+		{"front-middle", "against the wall across from the window", true},
 	}},
 	{"bedroom", "bedroom", []homePlace{
 		{"left-wall", "against the left wall", true},

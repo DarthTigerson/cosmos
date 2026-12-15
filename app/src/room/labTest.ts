@@ -574,9 +574,9 @@ export async function runSelfTest(stage: RoomStage, drive: Drive, opts: Options 
       if (f % (30 * 7) === 0) drive.at(pick(['window', 'mirror', 'radio', 'tv', 'computer'] as RoomId[]))
       if (f % (30 * 7) === 45) drive.move('mirror', pick(['back-left', 'back-right']))
       if (f % (30 * 7) === 70) drive.move('radio', pick(['front-left', 'front-middle', 'right-side']))
-      if (f % (30 * 7) === 100) drive.move('computer', pick(['back-left', 'back-middle']))
+      if (f % (30 * 7) === 100) drive.move('computer', pick(['back-right', 'front-middle']))
     })
-    drive.move('computer', 'back-middle')
+    drive.move('computer', 'front-middle')
     drive.move('mirror', 'back-right')
     await scene('to the desk and straight to sleep', 40, () => setAll({ activity: 'talking', attending: true }), (t) => {
       if (Math.abs(t - 14) < 0.02) setAll({ activity: 'asleep', attending: false, typing: false, replying: false, speaking: false, building: false })

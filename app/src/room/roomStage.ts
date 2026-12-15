@@ -833,6 +833,11 @@ export class RoomStage {
         const p = insideDoor(ROOMS[next], back, 0.55)
         return { pos: { x: p.x, z: p.z }, face: p.yaw }
       },
+      arrive: () => {
+        this.setRoom('hall')
+        const p = insideDoor(ROOMS.hall, ROOMS.hall.frontDoor!, 0.6)
+        return { pos: { x: p.x, z: p.z }, face: p.yaw }
+      },
     }
   }
 

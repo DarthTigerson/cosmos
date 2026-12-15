@@ -55,23 +55,23 @@ export interface RoomDef {
 export const ROOM_H = 2.5
 
 export const ROOMS: Record<RoomName, RoomDef> = {
-  // Her desk under the street window; the hall through the left wall.
+  // A wide street window, and her desk against the inner wall across from
+  // it, her back to the window as on the plan; the hall through the left wall.
   study: {
     name: 'study',
     title: 'Study',
     w: 6,
-    d: 4.6,
-    window: { x0: 3.4, x1: 4.8, y0: 0.95, y1: 2.05 },
-    doors: [{ side: 'left', at: 2.6, width: 0.92, to: 'hall' }],
+    d: 5,
+    window: { x0: 1.5, x1: 4.5, y0: 0.95, y1: 2.05 },
+    doors: [{ side: 'left', at: 2.55, width: 0.92, to: 'hall' }],
     places: {
-      'back-left': { x: 1.3, z: 0, yaw: 0 },
-      'back-middle': { x: 2.5, z: 0, yaw: 0 },
-      'under-window': { x: 4.1, z: 0, yaw: 0 },
-      'back-right': { x: 5.4, z: 0, yaw: 0 },
-      'right-side': { x: 6, z: 2.3, yaw: -Math.PI / 2 },
-      'front-middle': { x: 3.2, z: 4.56, yaw: Math.PI },
+      'back-left': { x: 0.75, z: 0, yaw: 0 },
+      'under-window': { x: 3.0, z: 0, yaw: 0 },
+      'back-right': { x: 5.3, z: 0, yaw: 0 },
+      'right-side': { x: 6, z: 1.3, yaw: -Math.PI / 2 },
+      'front-middle': { x: 3.55, z: 5, yaw: Math.PI },
     },
-    objects: { computer: 'back-middle' },
+    objects: { computer: 'front-middle' },
   },
   // Bed against the left wall, the street window behind; the hall through
   // the right wall.

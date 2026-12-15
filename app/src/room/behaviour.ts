@@ -77,6 +77,8 @@ export interface World {
   door: (next: RoomName) => { pos: Pt; face: number }
   dim: (on: boolean) => void
   enter: (next: RoomName) => { pos: Pt; face: number }
+  // Into the entrance hall, just inside the front door.
+  arrive: () => { pos: Pt; face: number }
 }
 
 // How high the mattress surface is, and how far above it the hips are sitting.
@@ -376,10 +378,18 @@ export class Behaviour {
     const b = this.body
     if (!this.started) {
       this.started = true
-      // She starts in the room of what she is doing.
-      const want = this.world.roomOf(this.thingOf(g.key))
-      if (want !== this.world.room()) this.world.enter(want)
-      this.snap(g)
+      // In bed (asleep, resting, reading) she is already there. Otherwise she
+      // comes in by the front door, and walks on to what she is doing.
+      if (g.posture === 'lie') {
+        const want = this.world.roomOf(this.thingOf(g.key))
+        if (want !== this.world.room()) this.world.enter(want)
+        this.snap(g)
+        return
+      }
+      const at = this.world.arrive()
+      this.lastAt = this.inp.at
+      b.place(at.pos.x, at.pos.z, at.face, 'stand')
+      b.run([{ k: 'loop', clip: this.lastIdle, secs: 1.2, ry: 0, yaw: at.face }])
       return
     }
     // Told to be at another thing while standing about: go there.

@@ -2575,7 +2575,7 @@ func TestShePutsThingsWhereSheWants(t *testing.T) {
 		t.Error("moved the window")
 	}
 	note := r.b.roomNote()
-	for _, want := range []string{"In your living room:", "Radio, at the front, in the middle", "TV, against the right wall", "In your bedroom:", "Mirror, against the back wall, on the left", "In your study:\n- Computer, against the back wall, in the middle"} {
+	for _, want := range []string{"In your living room:", "Radio, at the front, in the middle", "TV, against the right wall", "In your bedroom:", "Mirror, against the back wall, on the left", "In your study:\n- Computer, against the wall across from the window"} {
 		if !strings.Contains(note, want) {
 			t.Errorf("note lacks %q: %s", want, note)
 		}

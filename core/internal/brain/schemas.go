@@ -48,7 +48,7 @@ const stepShapes = `{"anyOf":[
  {"type":"object","properties":{"tool":{"const":"tv.find"},"query":{"type":"string","maxLength":120}},"required":["tool","query"]},
  {"type":"object","properties":{"tool":{"const":"tv.stop"}},"required":["tool"]},
  {"type":"object","properties":{"tool":{"const":"sleep.now"}},"required":["tool"]},
- {"type":"object","properties":{"tool":{"const":"room.move"},"name":{"type":"string","enum":["computer","tv","bookshelf","radio","mirror","bed"]},"place":{"type":"string","enum":["back-left","back-middle","under-window","back-right","right-side","front-middle","left-wall","front-left"]}},"required":["tool","name","place"]},
+ {"type":"object","properties":{"tool":{"const":"room.move"},"name":{"type":"string","enum":["computer","tv","bookshelf","radio","mirror","bed"]},"place":{"type":"string","enum":["back-left","under-window","back-right","right-side","front-middle","left-wall","front-left"]}},"required":["tool","name","place"]},
  {"type":"object","properties":{"tool":{"const":"lists.add"},"list":{"type":"string","maxLength":40},"items":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"string","maxLength":60}}},"required":["tool","list","items"]},
  {"type":"object","properties":{"tool":{"const":"lists.remove"},"list":{"type":"string","maxLength":40},"items":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"string","maxLength":60}}},"required":["tool","list","items"]},
  {"type":"object","properties":{"tool":{"const":"lists.show"},"list":{"type":"string","maxLength":40}},"required":["tool","list"]},
