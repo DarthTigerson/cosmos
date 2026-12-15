@@ -6,8 +6,8 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { type VRM, VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm'
 import { ease, type Face, FaceLayer, type Mouth } from '../avatar/stage'
 import type { Seen } from '../avatar/sight'
-import { type Built, buildRoom } from './furniture'
-import { DEFAULT_PLACE, ROOMS, doorTo, homeOf, insideDoor, roomOf, route, type RoomName } from './house'
+import { type Built, buildRoom, frameShift } from './furniture'
+import { BUILT, DEFAULT_PLACE, ROOMS, doorTo, homeOf, insideDoor, roomOf, route, type RoomName } from './house'
 import { Life, Saccades } from './life'
 import { Behaviour, type Inputs, type World } from './behaviour'
 import { Body } from './body'
@@ -248,7 +248,7 @@ export class RoomStage {
     ;(this.deskScreenMat as THREE.MeshStandardMaterial).emissiveMap = this.monitor.texture
     this.deskScreenMat.needsUpdate = true
     const furniture = Object.entries(this.built.groups).filter(([id]) => id !== 'window').map(([, g]) => g)
-    this.smart = new SmartCamera(host, furniture, this.built.chair, this.built.groups.bed, this.built.armchair)
+    this.smart = new SmartCamera(host, furniture, this.built.chair, this.built.groups.bed, this.built.armchair, this.renderer.domElement)
     this.smart.reduced = this.reduced
     this.smart.setRoom(def.w, def.d)
     this.controls.addEventListener('start', () => this.smart.userStart())
@@ -290,7 +290,9 @@ export class RoomStage {
     this.view = view
     this.close = close
     this.smart.setMode(view === 'laptop' ? 'laptop' : 'smart')
-    this.controls.enabled = view === 'room'
+    // The follow camera takes the mouse itself; the orbit controls are only
+    // for when it is switched off (the lab).
+    this.controls.enabled = view === 'room' && !this.smart.enabled
     this.labels.domElement.style.display = view === 'room' ? '' : 'none'
     this.renderer.domElement.style.cursor = ''
     this.fit()
@@ -460,6 +462,49 @@ export class RoomStage {
   private side(id: RoomId) {
     const p = this.placeOfId(id)
     return p ? sideOf(p, ROOMS[homeOf(id)!]) : 1
+  }
+
+  // Where she is for the minimap: the room, her place and heading in its
+  // frame, and, while she walks, the way ahead through the doors to the spot
+  // of what she is going to (each point in the frame of its room).
+  mapState(): { room: RoomName; x: number; z: number; yaw: number; way: { room: RoomName; x: number; z: number }[] } | null {
+    const b = this.body
+    if (!b) return null
+    const room = this.built.current
+    const way: { room: RoomName; x: number; z: number }[] = []
+    const to = this.behaviour?.heading()
+    if (to && b.posture === 'stand' && b.clip === 'walk') {
+      way.push({ room, x: b.x, z: b.z })
+      let r = room
+      for (const next of route(room, roomOf(to, room))) {
+        const d = doorTo(r, next)
+        if (!d) break
+        const out = insideDoor(ROOMS[r], d, 0)
+        way.push({ room: r, x: out.x, z: out.z })
+        r = next
+      }
+      if (this.built.groups[to] && roomOf(to, room) === r) {
+        const s = this.spot(to).pos
+        way.push({ room: r, x: s.x, z: s.z })
+      }
+    }
+    return { room, x: b.x, z: b.z, yaw: b.yaw, way }
+  }
+
+  // The movable things, each in its room's frame, for the minimap.
+  mapThings(): { id: RoomId; room: RoomName; x: number; z: number }[] {
+    const out: { id: RoomId; room: RoomName; x: number; z: number }[] = []
+    for (const id of Object.keys(DEFAULT_PLACE) as RoomId[]) {
+      const g = this.built.groups[id]
+      const room = homeOf(id)
+      if (g && room) out.push({ id, room, x: g.position.x, z: g.position.z })
+    }
+    return out
+  }
+
+  // Whether the picture is through her own eyes (the minimap hides then).
+  get throughEyes() {
+    return this.eyes
   }
 
   // Where she stands for an object, what she looks at there, and the heading
@@ -819,7 +864,8 @@ export class RoomStage {
       nextRoom: (to) => route(this.built.current, to)[0] ?? null,
       door: (next) => {
         const def = ROOMS[this.built.current]
-        const p = insideDoor(def, doorTo(this.built.current, next)!, 0.45)
+        // In the doorway, facing out through it.
+        const p = insideDoor(def, doorTo(this.built.current, next)!, 0.15)
         return { pos: { x: p.x, z: p.z }, face: wrap(p.yaw + Math.PI) }
       },
       dim: (on) => this.smart.dim(on),
@@ -830,7 +876,8 @@ export class RoomStage {
         // start, the door on the way back).
         const back = doorTo(next, from) ?? doorTo(next, route(next, from)[0])
         if (!back) return { pos: { x: ROOMS[next].w / 2, z: ROOMS[next].d / 2 }, face: 0 }
-        const p = insideDoor(ROOMS[next], back, 0.55)
+        // The same doorway seen from this side: she carries on walking in.
+        const p = insideDoor(ROOMS[next], back, 0.15)
         return { pos: { x: p.x, z: p.z }, face: p.yaw }
       },
       arrive: () => {
@@ -845,7 +892,9 @@ export class RoomStage {
   // floor for walking and the camera's bounds.
   setRoom(name: RoomName) {
     if (name === this.built.current) return
+    const from = this.built.current
     this.built.enter(name)
+    this.smart.shift(frameShift(from, name), this.camera, this.controls.target)
     this.rebuildNav()
     this.smart.setRoom(ROOMS[name].w, ROOMS[name].d)
     // The rain or snow falls past the new window, if it has one.
@@ -1123,6 +1172,7 @@ export class RoomStage {
 
   setAutoCamera(on: boolean) {
     this.smart.enabled = on
+    this.controls.enabled = this.view === 'room' && !on && !this.eyes
   }
 
   autoCamera() {
@@ -1523,26 +1573,43 @@ export class RoomStage {
     this.labels.render(this.scene, this.camera)
   }
 
-  // A wall the camera is outside of (so it would stand between the camera and
-  // her) fades away, the others stay solid. Gone, it does not cast a shadow.
+  // The walls the camera is outside of, and the walls she is outside of
+  // (in the rooms she is not in), fade away, as in The Sims: from behind
+  // her or from high above, what is in front of the camera is cut away and
+  // the house shows. A wall takes its window, curtains and doors with it.
+  // Gone, it does not cast a shadow.
   private fadeWalls(dt: number) {
-    const c = this.camera.position
-    for (const w of this.built.walls) {
-      const out = ((w.axis === 'x' ? c.x : c.z) - w.at) * w.inner < 0.02
-      w.show += ((out ? 0 : 1) - w.show) * (1 - Math.exp(-14 * dt))
-      if (Math.abs(w.show - (out ? 0 : 1)) < 0.01) w.show = out ? 0 : 1
-      const solid = w.show > 0.99
-      for (const m of w.mats) {
-        m.opacity = w.show
-        m.transparent = !solid
-        m.depthWrite = solid
-      }
-      for (const m of w.meshes) {
-        m.visible = w.show > 0.02
-        m.castShadow = w.show > 0.5
+    const inv = new THREE.Matrix4()
+    const c = new THREE.Vector3()
+    const h = new THREE.Vector3()
+    const fig = this.figure()
+    for (const name of BUILT) {
+      const room = this.built.rooms[name]
+      if (!room) continue
+      inv.copy(room.group.matrixWorld).invert()
+      c.copy(this.camera.position).applyMatrix4(inv)
+      h.set(fig.position.x, 1, fig.position.z).applyMatrix4(inv)
+      for (const w of room.walls) {
+        const camOut = ((w.axis === 'x' ? c.x : c.z) - w.at) * w.inner < 0.02
+        const herOut = name !== this.built.current && ((w.axis === 'x' ? h.x : h.z) - w.at) * w.inner < 0
+        const out = camOut || herOut
+        w.show += ((out ? 0 : 1) - w.show) * (1 - Math.exp(-14 * dt))
+        if (Math.abs(w.show - (out ? 0 : 1)) < 0.01) w.show = out ? 0 : 1
+        const solid = w.show > 0.99
+        for (const m of w.mats) {
+          m.opacity = w.show
+          m.transparent = !solid
+          m.depthWrite = solid
+        }
+        for (const m of w.meshes) {
+          m.visible = w.show > 0.02
+          m.castShadow = w.show > 0.5
+        }
+        for (const x of w.extras) x.visible = w.show > 0.5
       }
     }
   }
+
 
   private updateCamera(dt: number) {
     const seated = this.body?.posture === 'chair'
@@ -1568,7 +1635,7 @@ export class RoomStage {
   setEyes(on: boolean) {
     if (on === this.eyes) return
     this.eyes = on
-    this.controls.enabled = !on && this.view === 'room'
+    this.controls.enabled = !on && this.view === 'room' && !this.smart.enabled
     this.labels.domElement.style.display = on || this.view !== 'room' ? 'none' : ''
     if (!on) this.vrm?.humanoid?.getRawBoneNode('head')?.scale.setScalar(1)
     if (on) this.eyeQ.copy(this.camera.quaternion)

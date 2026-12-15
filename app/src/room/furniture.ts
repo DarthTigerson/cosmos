@@ -4,7 +4,7 @@ import { rugTexture, screenTexture, seeded, wallTexture, woodTexture } from './t
 import { skyTexture } from './weather'
 import { ARMCHAIR, type Place, sideOf } from './places'
 import { Shelf } from './shelf'
-import { BUILT, ROOMS, ROOM_H, type Opening, type RoomDef, type RoomName } from './house'
+import { BUILT, PLAN, ROOMS, ROOM_H, type Opening, type RoomDef, type RoomName } from './house'
 
 // Everything in her home, built once (house.ts says what is where). Each room
 // is a group of its own in its own frame: metres, x to the right, z toward
@@ -30,6 +30,8 @@ export interface Wall {
   mats: THREE.Material[]
   // 1 solid, 0 gone.
   show: number
+  // What hangs in it (its window, curtains, doors), hidden with it.
+  extras: THREE.Object3D[]
 }
 
 // What one room is made of, beyond its furniture.
@@ -55,7 +57,7 @@ export interface Built {
   groups: Record<string, THREE.Group>
   rooms: Record<RoomName, RoomBuilt>
   current: RoomName
-  // Shows a room and no other, and makes it the current one.
+  // Makes a room the current one: the house is drawn from its frame.
   enter: (room: RoomName) => void
   // Things the weather and the TV need to reach.
   skyTex: THREE.CanvasTexture
@@ -348,7 +350,7 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
       ['front', 'z', D, -1, W, mat.wall2], ['right', 'x', W, -1, D, mat.wall],
     ] as const
     for (const [side, axis, at, inner, len, base] of sides) {
-      const wall: Wall = { axis, at, inner, meshes: [], mats: [], show: 1 }
+      const wall: Wall = { axis, at, inner, meshes: [], mats: [], show: 1, extras: [] }
       const solid = base.clone()
       const trim = mat.trim.clone()
       wall.mats.push(solid, trim)
@@ -385,6 +387,22 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     if (win) buildWindow(room)
     for (const d of room.def.doors) room.doors[d.to] = buildDoor(room, d)
     if (room.def.frontDoor) buildDoor(room, room.def.frontDoor, 'door')
+    // Everything new on the room's group since the walls went up hangs in
+    // a wall: the window and its curtains in the back one, each door in its own.
+    const wallOf: Record<string, Wall> = { back: room.walls[0], left: room.walls[1], front: room.walls[2], right: room.walls[3] }
+    if (room.window) wallOf.back.extras.push(room.window)
+    for (const c of room.curtains) wallOf.back.extras.push(topOf(c, room.group))
+    for (const d of room.def.doors) {
+      const leaf = room.doors[d.to]
+      if (leaf) wallOf[d.side].extras.push(topOf(leaf, room.group))
+    }
+    if (room.def.frontDoor) wallOf[room.def.frontDoor.side].extras.push(topOf(groups.door, room.group))
+  }
+  // The child of `root` that holds `o`.
+  const topOf = (o: THREE.Object3D, root: THREE.Object3D) => {
+    let x = o
+    while (x.parent && x.parent !== root) x = x.parent
+    return x
   }
 
   const rooms = {} as Record<RoomName, RoomBuilt>
@@ -657,8 +675,8 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
   rugAt(rooms.living, 2.6, 1.9, 3.1, 2.8)
   plant(rooms.living, 5.7, 1.0)
   // Bedroom: a lamp in the far corner and a small rug by the bed.
-  floorLampAt(rooms.bedroom, 4.45, 0.36)
-  rugAt(rooms.bedroom, 1.2, 1.6, 2.75, 2.4)
+  floorLampAt(rooms.bedroom, 3.65, 0.36)
+  rugAt(rooms.bedroom, 1.2, 1.6, 2.3, 2.2)
   // Hall: a runner, the coat hook with her scarf by the front door, a console
   // with a plant, and two framed pictures, Thomas's: a cockpit over the Earth
   // and a desk by the sea in Malta. They are 16:9, so the frames are too.
@@ -709,7 +727,14 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
   const built: Built = {
     walls: [], groups, rooms, current: first,
     enter: (name) => {
-      for (const r of BUILT) rooms[r].group.visible = r === name
+      // The whole house is drawn, each room where it is on the plan, seen
+      // from the frame of the room she is in (which stays put).
+      const into = houseFrame(name).invert()
+      for (const r of BUILT) {
+        rooms[r].group.visible = true
+        into.clone().multiply(houseFrame(r)).decompose(rooms[r].group.position, rooms[r].group.quaternion, rooms[r].group.scale)
+        rooms[r].group.updateMatrixWorld(true)
+      }
       const room = rooms[name]
       built.current = name
       built.walls = room.walls
@@ -741,6 +766,28 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     shelf,
     surfaces,
   }
+  // The doors between built rooms stand open, swung into the hall; the
+  // other side's leaf would be in the same doorway, so it is left out. Doors
+  // to rooms not built yet stay shut.
+  for (const d of ROOMS.hall.doors) {
+    if (d.shut) continue
+    const leaf = rooms.hall.doors[d.to]
+    if (leaf) leaf.rotation.y = 1.75
+    const back = rooms[d.to]?.doors.hall
+    if (back) back.visible = false
+  }
   built.enter(first)
   return built
+}
+
+// Where a room sits in the house: from its own frame to the plan's.
+export function houseFrame(room: RoomName): THREE.Matrix4 {
+  const p = PLAN[room]
+  const street = p.faces === 'street'
+  return new THREE.Matrix4().makeRotationY(street ? Math.PI : 0).setPosition(street ? p.x + p.w : p.x, 0, street ? p.z + p.d : p.z)
+}
+
+// What takes a point in one room's frame to the same place in another's.
+export function frameShift(from: RoomName, to: RoomName): THREE.Matrix4 {
+  return houseFrame(to).invert().multiply(houseFrame(from))
 }

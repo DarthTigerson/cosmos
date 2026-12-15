@@ -5,6 +5,7 @@ import { RoomStage, type RoomId } from './roomStage'
 import { onSightStream, sightStream } from '../avatar/sightStream'
 import { herSpeaking, onHerSpeaking } from '../avatar/herVoice'
 import type { MonitorData } from './monitor'
+import { Minimap } from './Minimap'
 import { onRoomShared, roomShared, setRoomReady, setRoomSlot, setRoomStage } from './shared'
 import { SHELF_CAPACITY } from './shelf'
 import { TvCard } from './TvCard'
@@ -53,6 +54,8 @@ export function HerRoom({ attending, typing = false, thinking = false, replying 
   const live = view.data
   const at = ((OBJECTS.some((o) => o.id === live?.clarke.at) ? live?.clarke.at : 'computer') ?? 'computer') as RoomId
   const [picked, setPicked] = useState<RoomId | null>(null)
+  // The stage once her body is in, for the minimap.
+  const [ready, setReady] = useState<RoomStage | null>(null)
   const selected = picked ?? at
 
   // The canvas lives in an element of its own, moved to whichever slot is on
@@ -70,7 +73,10 @@ export function HerRoom({ attending, typing = false, thinking = false, replying 
     attach()
     const off = onRoomShared(attach)
     const s = new RoomStage(host, OBJECTS)
-    s.onReady = () => setRoomReady(true)
+    s.onReady = () => {
+      setRoomReady(true)
+      setReady(s)
+    }
     setRoomStage(s)
     s.onPick = (id) => setPicked((cur) => (cur === id ? null : id))
     stage.current = s
@@ -196,6 +202,7 @@ export function HerRoom({ attending, typing = false, thinking = false, replying 
           </>
         )}
       </aside>
+      <Minimap stage={ready} />
     </>
   )
   return (

@@ -78,15 +78,15 @@ export const ROOMS: Record<RoomName, RoomDef> = {
   bedroom: {
     name: 'bedroom',
     title: 'Bedroom',
-    w: 4.8,
-    d: 4.4,
-    window: { x0: 1.9, x1: 3.1, y0: 0.95, y1: 2.05 },
-    doors: [{ side: 'right', at: 2.6, width: 0.92, to: 'hall' }],
+    w: 4,
+    d: 4,
+    window: { x0: 1.5, x1: 2.7, y0: 0.95, y1: 2.05 },
+    doors: [{ side: 'right', at: 2.0, width: 0.92, to: 'hall' }],
     places: {
-      'left-wall': { x: 0, z: 2.4, yaw: Math.PI / 2 },
-      'back-left': { x: 0.9, z: 0, yaw: 0 },
-      'back-right': { x: 4.0, z: 0, yaw: 0 },
-      'front-middle': { x: 2.6, z: 4.36, yaw: Math.PI },
+      'left-wall': { x: 0, z: 2.2, yaw: Math.PI / 2 },
+      'back-left': { x: 0.75, z: 0, yaw: 0 },
+      'back-right': { x: 3.35, z: 0, yaw: 0 },
+      'front-middle': { x: 2.2, z: 3.96, yaw: Math.PI },
     },
     objects: { bed: 'left-wall', mirror: 'back-right' },
   },
@@ -98,7 +98,7 @@ export const ROOMS: Record<RoomName, RoomDef> = {
     w: 6,
     d: 5,
     window: { x0: 2.0, x1: 3.6, y0: 0.06, y1: 2.15, glassDoor: true },
-    doors: [{ side: 'right', at: 4.3, width: 0.92, to: 'hall' }],
+    doors: [{ side: 'right', at: 4.5, width: 0.92, to: 'hall' }],
     places: {
       'back-left': { x: 1.1, z: 0, yaw: 0 },
       'back-right': { x: 4.8, z: 0, yaw: 0 },
@@ -120,7 +120,7 @@ export const ROOMS: Record<RoomName, RoomDef> = {
     frontDoor: { side: 'back', at: 2.0, width: 0.92 },
     doors: [
       { side: 'right', at: 2.55, width: 0.92, to: 'study' },
-      { side: 'right', at: 5.3, width: 0.92, to: 'living' },
+      { side: 'right', at: 5.5, width: 0.92, to: 'living' },
       { side: 'left', at: 2.0, width: 0.92, to: 'bedroom' },
       { side: 'left', at: 5.0, width: 0.92, to: 'workshop', shut: true },
       { side: 'front', at: 2.0, width: 0.92, to: 'kitchen', shut: true },
@@ -187,4 +187,33 @@ export function insideDoor(room: RoomDef, o: Opening, inset = 0.55): { x: number
     case 'left': return { x: inset, z: o.at, yaw: Math.PI / 2 }
     default: return { x: room.w - inset, z: o.at, yaw: -Math.PI / 2 }
   }
+}
+
+// The floor plan of the whole house (the "Clarke's Mind Palace" plan), in
+// metres: x to the east, z from the garden (0) to the street (10). Each room
+// has its rectangle on it and faces either the street or the garden; its
+// own frame is stretched onto the rectangle, so the minimap shows the rooms
+// fitting together even where a room is a little bigger inside than on the
+// plan.
+export const HOUSE = { w: 14, d: 10 }
+export const PLAN: Record<RoomName, { x: number; z: number; w: number; d: number; faces: 'street' | 'garden' }> = {
+  living: { x: 0, z: 0, w: 6, d: 5, faces: 'garden' },
+  kitchen: { x: 6, z: 0, w: 4, d: 4, faces: 'garden' },
+  workshop: { x: 10, z: 0, w: 4, d: 6, faces: 'garden' },
+  hall: { x: 6, z: 4, w: 4, d: 6, faces: 'street' },
+  study: { x: 0, z: 5, w: 6, d: 5, faces: 'street' },
+  bedroom: { x: 10, z: 6, w: 4, d: 4, faces: 'street' },
+}
+
+// A point of a room's own frame on the plan, and a heading on the plan
+// (yaw measured the same way: 0 toward +z).
+export function toPlan(room: RoomName, x: number, z: number): { x: number; z: number } {
+  const p = PLAN[room]
+  const r = ROOMS[room]
+  const u = x / r.w
+  const v = z / r.d
+  return p.faces === 'garden' ? { x: p.x + u * p.w, z: p.z + v * p.d } : { x: p.x + p.w - u * p.w, z: p.z + p.d - v * p.d }
+}
+export function yawOnPlan(room: RoomName, yaw: number): number {
+  return PLAN[room].faces === 'garden' ? yaw : yaw + Math.PI
 }

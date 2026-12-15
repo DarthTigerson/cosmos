@@ -155,6 +155,11 @@ export class Behaviour {
     return { key: 'stand', posture: 'stand' }
   }
 
+  // The thing she is on her way to (or at), for the map.
+  heading(): RoomId {
+    return this.thingOf(this.goal().key)
+  }
+
   // The thing a goal is at.
   private thingOf(key: string): RoomId {
     if (key === 'chair') return 'computer'
@@ -164,9 +169,10 @@ export class Behaviour {
     return this.inp.at
   }
 
-  // Up, over to the door to the next room on the way, out through it, and
-  // in just inside the door of that room; then the goal is planned again
-  // there (and, from the hall, on into the next).
+  // Up, over into the doorway to the next room on the way, and on through it
+  // into that room (the whole house is drawn, so she is seen walking
+  // through); then the goal is planned again there (and, from the hall, on
+  // into the next).
   private cross(to: RoomName) {
     const next = this.world.nextRoom(to)
     if (!next) return
@@ -178,13 +184,10 @@ export class Behaviour {
     b.run([
       ...this.getUp(),
       { k: 'walk', to: d.pos, yaw: d.face, ry: 0 },
-      { k: 'call', fn: () => this.world.dim(true) },
-      { k: 'loop', clip: 'idle-female', secs: 0.35, ry: 0, yaw: d.face, fade: 0.2 },
       {
         k: 'call', fn: () => {
           const at = this.world.enter(next)
           b.place(at.pos.x, at.pos.z, at.face, 'stand')
-          this.world.dim(false)
           this.crossing = false
           this.goalKey = ''
           this.rest = ''
@@ -414,7 +417,6 @@ export class Behaviour {
     // crossing is off, and she plans again from where she is.
     if (this.crossing && !b.busy) {
       this.crossing = false
-      this.world.dim(false)
       this.goalKey = ''
     }
     if (this.crossing) {

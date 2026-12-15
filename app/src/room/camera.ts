@@ -20,11 +20,15 @@ import * as THREE from 'three'
 //   laptop   mode 'laptop', she sits at    fixed webcam framing from the top of
 //            the desk                      the desk monitor, facing her (ROOM-18)
 //
-// The camera glides on a critically damped spring. When the place being
-// framed jumps more than 2 m, or the shot changes to somewhere far, it cuts
-// with a 150 ms fade instead. It stays inside the room and is pushed toward
-// her when a wall or a piece of furniture is in the way. Dragging or zooming
-// takes over; after 20 s of no input it eases back.
+// In the room view the camera is a third-person camera, as in a modern game
+// (the shots above name what she is doing; only 'laptop' still places it):
+// it follows her from behind, a little above, easing round as she turns.
+// Dragging looks around her (sideways turns, up and down tilts), and a few
+// seconds after letting go it drifts gently back behind her. Scrolling out
+// lifts it straight up, as in Baldur's Gate 3, until the whole house is seen
+// from above; the walls on the camera's side are cut away (roomStage
+// fadeWalls), as in The Sims. Moving between rooms shifts it with her
+// (shift), so the picture never jumps.
 
 export type ShotName = 'walk' | 'desk' | 'bed' | 'window' | 'mirror' | 'idle' | 'laptop' | 'watch'
 
@@ -51,9 +55,6 @@ const MIN = new THREE.Vector3(0.3, 0.3, 0.3)
 const GIVE_BACK = 20
 const CUT_DIST = 2
 const FADE_MS = 150
-// The nearest, across the floor, the gliding camera comes to what it looks at.
-const MIN_AWAY = 0.95
-const v1 = new THREE.Vector3()
 const IDLE_SIDES = [0, 0.9, -0.9, 1.8, -1.8, Math.PI]
 
 // A critically damped spring step: no overshoot, settles in about 4 / omega s.
@@ -67,8 +68,21 @@ function spring(x: THREE.Vector3, v: THREE.Vector3, to: THREE.Vector3, omega: nu
   }
 }
 
+// How long after the last drag or scroll the view starts drifting back.
+const SETTLE = 3.5
+// The zoom she was left at, kept between visits.
+const ZOOM_KEY = 'cosmos.room.zoom'
+
 export class SmartCamera {
   enabled = true
+  // The follow camera: the user's look-around offsets and zoom (0 close
+  // behind her, 1 high above the house), eased.
+  private yawOff = 0
+  private tilt = 0
+  private zoom = 0.2
+  private zoomS = 0.2
+  private grab: { x: number; y: number; moved: boolean } | null = null
+  private lastLook = -99
   // 'laptop': while she sits at the desk the camera is fixed there as her
   // webcam; away from it, and in 'smart', she is framed as above.
   private mode: 'smart' | 'laptop' = 'smart'
@@ -101,7 +115,19 @@ export class SmartCamera {
   private snapNext = false
   private overlay: HTMLDivElement
 
-  constructor(host: HTMLElement, private furniture: THREE.Object3D[], private chair: THREE.Object3D, private bed: THREE.Object3D, private armchair: THREE.Object3D) {
+  constructor(host: HTMLElement, private furniture: THREE.Object3D[], private chair: THREE.Object3D, private bed: THREE.Object3D, private armchair: THREE.Object3D, private dom?: HTMLElement) {
+    try {
+      const z = Number(localStorage.getItem(ZOOM_KEY))
+      if (Number.isFinite(z) && z > 0) this.zoom = this.zoomS = Math.min(1, z)
+    } catch {
+      // No storage: the default zoom.
+    }
+    if (dom) {
+      dom.addEventListener('pointerdown', this.onDown)
+      window.addEventListener('pointermove', this.onMove)
+      window.addEventListener('pointerup', this.onUp)
+      dom.addEventListener('wheel', this.onWheel, { passive: false })
+    }
     this.overlay = document.createElement('div')
     this.overlay.style.cssText = `position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;z-index:1;transition:opacity ${FADE_MS / 2}ms linear`
     if (getComputedStyle(host).position === 'static') host.style.position = 'relative'
@@ -152,12 +178,13 @@ export class SmartCamera {
     this.choose(s, dt)
     this.lastT = this.t - dt
     if (!this.started || this.snapNext) this.yawS = s.yaw
-    else this.yawS += Math.atan2(Math.sin(s.yaw - this.yawS), Math.cos(s.yaw - this.yawS)) * (1 - Math.exp(-3 * dt))
-    const want = this.compute({ ...s, yaw: this.yawS })
+    // Behind her, the view comes round slowly as she turns.
+    else this.yawS += Math.atan2(Math.sin(s.yaw - this.yawS), Math.cos(s.yaw - this.yawS)) * (1 - Math.exp(-(this.shot === 'laptop' ? 3 : 1.3) * dt))
+    const want = this.shot === 'laptop' ? this.compute({ ...s, yaw: this.yawS }) : this.follow(s, dt)
     if (!this.started) {
       this.snap(want)
       this.started = true
-    } else {
+    } else if (this.shot === 'laptop') {
       const jump = want.target.distanceTo(this.lastWant) > CUT_DIST
       if (jump || this.farChange) this.cut()
     }
@@ -169,20 +196,6 @@ export class SmartCamera {
     } else {
       spring(this.pos, this.vPos, want.pos, 3.4, dt)
       spring(this.tgt, this.vTgt, want.target, 5, dt)
-    }
-    // Gliding from one side of her to the other must go round, not through
-    // her head: the view would spin in a frame as the camera passes.
-    const off = v1.copy(this.pos).sub(this.tgt)
-    off.y = 0
-    const d = off.length()
-    if (d < MIN_AWAY && this.shot !== 'laptop') {
-      if (d < 1e-3) off.set(Math.sin(s.yaw), 0, Math.cos(s.yaw))
-      const y = this.pos.y
-      this.pos.copy(this.tgt).addScaledVector(off.normalize(), MIN_AWAY)
-      this.pos.y = y
-      // Never through a wall.
-      this.pos.x = Math.min(this.MAX.x, Math.max(MIN.x, this.pos.x))
-      this.pos.z = Math.min(this.MAX.z, Math.max(MIN.z, this.pos.z))
     }
     camera.position.copy(this.pos)
     camera.lookAt(this.tgt)
@@ -207,6 +220,91 @@ export class SmartCamera {
   dispose() {
     window.clearTimeout(this.cutTimer)
     this.overlay.remove()
+    if (this.dom) {
+      this.dom.removeEventListener('pointerdown', this.onDown)
+      window.removeEventListener('pointermove', this.onMove)
+      window.removeEventListener('pointerup', this.onUp)
+      this.dom.removeEventListener('wheel', this.onWheel)
+    }
+  }
+
+  // ---- looking around: drag and scroll ----
+
+  private following() {
+    return this.enabled && this.shot !== 'laptop'
+  }
+
+  private onDown = (e: PointerEvent) => {
+    if (!this.following() || e.button !== 0) return
+    this.grab = { x: e.clientX, y: e.clientY, moved: false }
+  }
+
+  private onMove = (e: PointerEvent) => {
+    const g = this.grab
+    if (!g) return
+    const dx = e.clientX - g.x
+    const dy = e.clientY - g.y
+    // A press that has not travelled is still a click on something.
+    if (!g.moved && Math.hypot(dx, dy) < 5) return
+    g.moved = true
+    g.x = e.clientX
+    g.y = e.clientY
+    this.yawOff -= dx * 0.006
+    this.tilt = Math.min(1, Math.max(-0.6, this.tilt + dy * 0.004))
+    this.lastLook = this.t
+  }
+
+  private onUp = () => {
+    if (this.grab?.moved) this.lastLook = this.t
+    this.grab = null
+  }
+
+  private onWheel = (e: WheelEvent) => {
+    if (!this.following()) return
+    e.preventDefault()
+    this.zoom = Math.min(1, Math.max(0, this.zoom + e.deltaY * 0.0012))
+    try {
+      localStorage.setItem(ZOOM_KEY, String(this.zoom))
+    } catch {
+      // Not kept; fine.
+    }
+  }
+
+  // She went into another room: the frame everything is measured in moves,
+  // so the camera moves with it and the picture stays where it was.
+  shift(m: THREE.Matrix4, camera: THREE.PerspectiveCamera, orbitTarget: THREE.Vector3) {
+    const turn = Math.atan2(m.elements[8], m.elements[0])
+    const rot = new THREE.Matrix3().setFromMatrix4(m)
+    for (const p of [this.pos, this.tgt, this.lastWant, camera.position, orbitTarget]) p.applyMatrix4(m)
+    for (const v of [this.vPos, this.vTgt]) v.applyMatrix3(rot)
+    this.yawS += turn
+    camera.lookAt(this.tgt)
+  }
+
+  // Third person behind her, lifted by the zoom; the user's look-around on
+  // top. The target drops from her head to the floor as it rises, so from
+  // high up the house is seen around her.
+  private follow(s: Subject, dt: number): { pos: THREE.Vector3; target: THREE.Vector3 } {
+    if (!this.grab?.moved && this.t - this.lastLook > SETTLE) {
+      const k = 1 - Math.exp(-0.9 * dt)
+      this.yawOff -= Math.atan2(Math.sin(this.yawOff), Math.cos(this.yawOff)) * k
+      this.tilt -= this.tilt * k
+    }
+    this.zoomS += (this.zoom - this.zoomS) * (this.reduced ? 1 : 1 - Math.exp(-6 * dt))
+    const z = this.zoomS
+    // Lying down, behind her is the headboard: from the foot of the bed instead.
+    const lying = s.posture === 'lie'
+    const yaw = this.yawS + (lying ? 0 : Math.PI) + this.yawOff
+    const seated = s.posture !== 'stand'
+    const back = 1.9 + 2.6 * z + (seated ? 0.2 : 0) + (lying ? 0.4 : 0)
+    const up = 1.55 + (lying ? 0.5 : 0) + 13 * z * z + this.tilt * (1.2 + 3 * z)
+    const target = s.head.clone()
+    target.y = s.head.y - 0.2 - (s.head.y - 0.2) * Math.min(1, z * 1.3)
+    const pos = target.clone()
+    pos.x += Math.sin(yaw) * back
+    pos.z += Math.cos(yaw) * back
+    pos.y = Math.max(0.5, up)
+    return { pos, target }
   }
 
   private farChange = false
