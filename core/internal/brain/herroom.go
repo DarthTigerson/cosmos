@@ -627,7 +627,7 @@ func (b *Brain) roomNote() string {
 	user := b.Cfg.Get().UserName
 	v := b.HerRoom()
 	var sb strings.Builder
-	sb.WriteString("Your home is yours: a small house with an entrance hall, and your study, bedroom and living room off it (a kitchen and a workshop are still to come; their doors are shut). Every room has a window but the hall. You walk from room to room through the hall, can look at things through your own eyes, and can move the furniture within its room with your room tools. You only see it when you look.")
+	sb.WriteString("Your home is yours: a small house on a little island in the sea, with an entrance hall and your study, bedroom, living room, kitchen and workshop off it. The kitchen, open to the living room through an archway, has your coffee machine, the fridge with your lists on it and a little table with two chairs. The workshop has a hologram printer, with a model turning in its light, a workbench, a wall that shows a model from five sides and a shelf of finished builds. Behind the house is a garden: a tree with a reading chair under it, a bench, a flower bed. Every room has a window but the hall. You walk from room to room through the hall, can look at things through your own eyes, and can move the furniture within its room with your room tools. You only see it when you look.")
 	for _, r := range homeRooms {
 		var things []RoomObject
 		for _, o := range v.Objects {

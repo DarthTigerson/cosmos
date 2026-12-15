@@ -35,10 +35,11 @@ var homeRooms = []homeRoom{
 		{"back-right", "against the back wall, on the right", true},
 		{"left-wall", "against the left wall", true},
 		{"front-left", "at the front, on the left", false},
-		{"right-side", "against the right wall", false},
 		{"front-middle", "at the front, in the middle", true},
 	}},
 	{"hall", "entrance hall", nil},
+	{"kitchen", "kitchen", nil},
+	{"workshop", "workshop", nil},
 }
 
 // homeRoomOf is the room by its id.

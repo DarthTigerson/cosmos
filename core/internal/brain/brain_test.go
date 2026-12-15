@@ -2542,15 +2542,9 @@ func TestSkyOf(t *testing.T) {
 
 func TestShePutsThingsWhereSheWants(t *testing.T) {
 	r := newRig(t)
-	if _, err := r.b.moveThing("radio", "right-side"); err != nil {
-		t.Fatal(err)
-	}
-	if got := r.b.layout()["radio"]; got != "right-side" {
-		t.Fatalf("radio at %q", got)
-	}
 	// Moving onto the TV's place swaps the two.
 	res, err := r.b.moveThing("radio", "back-right")
-	if err != nil || res["swapped_with"] != "tv" || r.b.layout()["tv"] != "right-side" {
+	if err != nil || res["swapped_with"] != "tv" || r.b.layout()["tv"] != "front-left" {
 		t.Fatalf("swap: %v %v %v", res, err, r.b.layout())
 	}
 	if _, err := r.b.moveThing("bed", "back-left"); err == nil {
@@ -2575,7 +2569,7 @@ func TestShePutsThingsWhereSheWants(t *testing.T) {
 		t.Error("moved the window")
 	}
 	note := r.b.roomNote()
-	for _, want := range []string{"In your living room:", "Radio, at the front, in the middle", "TV, against the right wall", "In your bedroom:", "Mirror, against the back wall, on the left", "In your study:\n- Computer, against the wall across from the window"} {
+	for _, want := range []string{"In your living room:", "Radio, at the front, in the middle", "TV, at the front, on the left", "In your bedroom:", "Mirror, against the back wall, on the left", "In your study:\n- Computer, against the wall across from the window"} {
 		if !strings.Contains(note, want) {
 			t.Errorf("note lacks %q: %s", want, note)
 		}
