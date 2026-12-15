@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"cosmos/core/internal/config"
 	"cosmos/core/internal/llm"
 	"cosmos/core/internal/mcp"
 	"cosmos/core/internal/store"
@@ -25,7 +26,6 @@ import (
 
 const (
 	buildMaxSteps  = 40
-	buildMaxTime   = 30 * time.Minute
 	buildKeepRuns  = 20 // builds remembered
 	buildKeepBoxes = 3  // universes left standing, newest first, so files can be copied out
 	buildMaxShots  = 6  // pictures kept per build
@@ -44,12 +44,23 @@ type Build struct {
 	Pictures []int64  `json:"pictures"`         // image ids, newest last
 	Models   []int64  `json:"models,omitempty"` // the pictures that show a model, which open in 3D
 	// Refs are the pictures the user gave with the request, to build from.
-	Refs       []int64              `json:"refs,omitempty"`
+	Refs []int64 `json:"refs,omitempty"`
+	// From is the build this one improves, whose files it starts from.
+	From int64 `json:"from,omitempty"`
+	// Notes are what the user said about it while it was being built.
+	Notes      []BuildNote          `json:"notes,omitempty"`
 	Steps      []store.PracticeStep `json:"steps"`
 	StepCount  int                  `json:"step_count"`
 	MaxSteps   int                  `json:"max_steps"`
 	StartedAt  time.Time            `json:"started_at"`
 	FinishedAt time.Time            `json:"finished_at"`
+}
+
+// BuildNote is something the user said while a build was going, taken in
+// from its next step.
+type BuildNote struct {
+	At   time.Time `json:"at"`
+	Text string    `json:"text"`
 }
 
 type buildState struct {
@@ -204,6 +215,23 @@ func (b *Brain) BuildBlocked() string {
 	return ""
 }
 
+// BuildNote gives the build that is going what the user just said about
+// it, to take in from its next step.
+func (b *Brain) BuildNote(text string) (Build, error) {
+	text = strings.TrimSpace(text)
+	id := b.BuildActive()
+	if id == 0 {
+		return Build{}, errors.New("no build is going")
+	}
+	if text == "" {
+		return Build{}, errors.New("there is nothing to tell the build")
+	}
+	run := b.updateBuild(id, func(x *Build) {
+		x.Notes = append(x.Notes, BuildNote{At: b.Now(), Text: clip(text, 600)})
+	})
+	return run, nil
+}
+
 // BuildCancel stops the build that is going.
 func (b *Brain) BuildCancel() error {
 	b.build.mu.Lock()
@@ -217,6 +245,11 @@ func (b *Brain) BuildCancel() error {
 
 // BuildStart begins a build in the background and returns it at once.
 func (b *Brain) BuildStart(ctx context.Context, brief string) (Build, error) {
+	return b.buildStart(ctx, brief, 0)
+}
+
+// buildStart begins a build, from nothing or from the files of build from.
+func (b *Brain) buildStart(ctx context.Context, brief string, from int64) (Build, error) {
 	brief = strings.TrimSpace(brief)
 	if brief == "" {
 		return Build{}, errors.New("there is nothing to build: say what it should be")
@@ -237,6 +270,22 @@ func (b *Brain) BuildStart(ctx context.Context, brief string) (Build, error) {
 	run := Build{ID: id, Brief: clip(brief, 600), Status: "running", Universe: fmt.Sprintf("build-%d", id),
 		Files: []string{}, Pictures: []int64{}, MaxSteps: buildMaxSteps, StartedAt: b.Now()}
 	run.Refs = b.referencePictures(run.StartedAt)
+	if from != 0 {
+		run.From = from
+		// What it was built from still holds: the reference pictures of
+		// the build it improves, or else of the newest build that had any
+		// (an earlier round of the same thing that went another way).
+		for i := len(b.build.builds) - 1; i >= 0 && len(run.Refs) == 0; i-- {
+			if x := b.build.builds[i]; x.ID == from {
+				run.Refs = x.Refs
+			}
+		}
+		for i := len(b.build.builds) - 1; i >= 0 && len(run.Refs) == 0; i-- {
+			if x := b.build.builds[i]; b.Now().Sub(x.StartedAt) < 24*time.Hour {
+				run.Refs = x.Refs
+			}
+		}
+	}
 	b.build.builds = append(b.build.builds, run)
 	b.saveBuilds()
 	b.launchBuild(ctx, run)
@@ -244,10 +293,36 @@ func (b *Brain) BuildStart(ctx context.Context, brief string) (Build, error) {
 	return run, nil
 }
 
+// A build may take buildMaxTime of her awake time, counted every
+// buildClockTick.
+var (
+	buildMaxTime   = 30 * time.Minute
+	buildClockTick = 5 * time.Second
+)
+
 // launchBuild runs a build in the background. Callers hold the lock.
 func (b *Brain) launchBuild(ctx context.Context, run Build) {
-	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), buildMaxTime)
+	runCtx, stop := context.WithCancelCause(context.WithoutCancel(ctx))
+	cancel := func() { stop(context.Canceled) }
 	b.build.active, b.build.cancel = run.ID, cancel
+	// Only the time she is awake counts: asleep, the build waits.
+	go func() {
+		spent := time.Duration(0)
+		for {
+			select {
+			case <-runCtx.Done():
+				return
+			case <-time.After(buildClockTick):
+			}
+			if b.S.Get("state") != "asleep" {
+				spent += buildClockTick
+			}
+			if spent >= buildMaxTime {
+				stop(context.DeadlineExceeded)
+				return
+			}
+		}
+	}()
 	b.Bus.Publish("build", map[string]any{"build": run.ID, "status": "running", "n": run.StepCount, "max": buildMaxSteps})
 	b.bg.Add(1)
 	go func() {
@@ -289,7 +364,7 @@ func (b *Brain) runBuild(ctx context.Context, run Build) {
 		status, msg = "failed", err.Error()
 		if ctx.Err() != nil {
 			status, msg = "cancelled", "stopped before it was finished"
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			if errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
 				msg = "it took longer than the time I allow myself"
 			}
 		}
@@ -307,7 +382,8 @@ func (b *Brain) runBuild(ctx context.Context, run Build) {
 		}
 	}
 	// Any model in it is drawn from outside, the picture he sees first.
-	models, _, _ := b.findModels(context.WithoutCancel(ctx), run.Universe, files, 2)
+	cur, _ := b.BuildByID(run.ID)
+	models, _, _ := b.findModels(context.WithoutCancel(ctx), run.Universe, builtModels(files, cur.Steps), 1)
 	done := b.updateBuild(run.ID, func(x *Build) {
 		x.Status, x.Error, x.Files, x.FinishedAt = status, msg, files, b.Now()
 		x.Pictures = append(x.Pictures, models...)
@@ -351,6 +427,10 @@ func (b *Brain) buildWork(ctx context.Context, pr *practiceRunner, run Build) er
 			b.recordBuildStep(run.ID, &steps, store.PracticeStep{Phase: "build", N: 1, Tool: "restart", Decision: -1,
 				Result: "The app restarted and the universe I was building in was gone, so the build started again from nothing. No files exist yet."})
 		}
+		if run.From != 0 {
+			b.recordBuildStep(run.ID, &steps, store.PracticeStep{Phase: "build", N: len(steps) + 1, Tool: "carry", Decision: -1,
+				Result: b.carryBuild(ctx, run)})
+		}
 	}
 	lostBefore := false
 	cfg := pr.cfg
@@ -365,18 +445,24 @@ func (b *Brain) buildWork(ctx context.Context, pr *practiceRunner, run Build) er
 	if len(refs) > 0 {
 		refNote = fmt.Sprintf("\n\n%s gave you %d reference picture(s) of what to make. They come first among the pictures with your first step and with every screenshot or view_model look. Study them closely before you start: shape, proportions, depth and thickness, the side and back, colours, small details. After each look, compare what you made with them side by side and fix what differs.", cfg.UserName, len(refs))
 	}
+	// What she knows that bears on it (her books, what she looked up) is
+	// brought to the desk, chosen once for the brief.
+	know := b.buildKnowledge(run.Brief) + b.buildFromNote(cfg, run)
 	first := true
 	for n := len(steps) + 1; n <= buildMaxSteps; n++ {
+		plan := b.buildPlan(ctx, run.Universe)
 		prompt := fmt.Sprintf(`What %s asked for:
-%s%s
+%s%s%s
 
-How to work. First make a short plan in your thought and write the files: for a web page use plain index.html, style.css and script.js, so it works when opened from a folder. Make it good-looking: a clear layout, a considered colour palette, readable type, spacing, small transitions; and make it work. Serve it with "nohup python3 -m http.server 8000 > /tmp/serve.log 2>&1 &" followed by "sleep 1", then use screenshot on http://localhost:8000 and look at what it really looks like. Test logic you can run with node or python. When something looks or works wrong, fix it and look again. Write files with write_file, never with echo, printf or a heredoc in exec: shell quoting breaks on quotes and newlines. Use exec for short plain commands only. For a 3D model (an object, a piece of furniture, a figure), write it as a shapes JSON file: {"name": "...", "parts": [{"name": "...", "shape": "box|roundedBox|cylinder|cone|sphere", "size": [x, y, z], "radius": r, "position": [x, y, z], "rotation": [x, y, z] in degrees, "color": [r, g, b] from 0 to 1, "roughness": 0-1, "metalness": 0-1}]}, z up, the front facing -y, sizes being the full size along each axis and position the centre; or as OBJ (with an MTL for colours) or STL. Look at it with view_model, which draws it from outside the universe (three_quarter, front, side, back or top), and fix what looks wrong. Do not write your own renderer: when the build ends, the model is drawn for them and they can turn it round in 3D. If screenshot answers with an error, say in your thought that you cannot look at the page, do not keep retrying it, and judge the page by its code and by testing it. write_file writes a whole file (append: true adds to the end of one, for long files in parts). A command that runs long becomes a job: wait for it with job. When it is done and you have looked at it, finish with a short plain summary of what you made and how to use it, and anything that does not work yet.
+%s
+
+How to work. Write the files: for a web page use plain index.html, style.css and script.js, so it works when opened from a folder. Make it good-looking: a clear layout, a considered colour palette, readable type, spacing, small transitions; and make it work. Serve it with "nohup python3 -m http.server 8000 > /tmp/serve.log 2>&1 &" followed by "sleep 1", then use screenshot on http://localhost:8000 and look at what it really looks like. Test logic you can run with node or python. When something looks or works wrong, fix it and look again. Write files with write_file, never with echo, printf or a heredoc in exec: shell quoting breaks on quotes and newlines. Use exec for short plain commands only. For a 3D model (an object, a piece of furniture, a figure), write it as a shapes JSON file: {"name": "...", "parts": [{"name": "...", "shape": "box|roundedBox|cylinder|cone|sphere", "size": [x, y, z], "radius": r, "position": [x, y, z], "rotation": [x, y, z] in degrees, "color": [r, g, b] from 0 to 1, "roughness": 0-1, "metalness": 0-1}]}, z up, the front facing -y, sizes being the full size along each axis and position the centre; or as OBJ (with an MTL for colours) or STL. Look at it with view_model, which draws it from outside the universe (three_quarter, front, side, back or top), and fix what looks wrong. Do not write your own renderer: when the build ends, the model is drawn for them and they can turn it round in 3D. If screenshot answers with an error, say in your thought that you cannot look at the page, do not keep retrying it, and judge the page by its code and by testing it. write_file writes a whole file (append: true adds to the end of one, for long files in parts). A command that runs long becomes a job: wait for it with job. When it is done and you have looked at it, finish with a short plain summary of what you made and how to use it, and anything that does not work yet.
 
 You may take at most %d steps; this is step %d.
 
 Steps so far:
-%s
-Choose the next action.`, cfg.UserName, run.Brief, refNote, buildMaxSteps, n, practiceHistory(steps, "build"))
+%s%s
+Choose the next action.`, cfg.UserName, run.Brief, refNote, know, plan, buildMaxSteps, n, practiceHistory(steps, "build"), b.buildNotesNote(cfg, run.ID))
 		images := look
 		if len(refs) > 0 && (first || len(look) > 0) {
 			images = append(append([]string{}, refs...), look...)
@@ -700,8 +786,55 @@ func (b *Brain) postBuild(x Build) {
 	b.Bus.Publish("sessions", nil)
 }
 
-// startBuilding is the workshop.build tool.
+// stopBuilding is the workshop.stop tool.
+func (b *Brain) stopBuilding() (any, error) {
+	id := b.BuildActive()
+	if id == 0 {
+		return map[string]any{"stopped": false, "note": "You have no build going, so there is nothing to stop. Say so plainly."}, nil
+	}
+	if err := b.BuildCancel(); err != nil {
+		return nil, err
+	}
+	return map[string]any{"stopped": true, "build_id": id, "note": "The build is stopping; what was made so far is kept, and a short note on where it got to follows in this chat."}, nil
+}
+
+// buildNow tells her about the build she has going, for the room note.
+func (b *Brain) buildNow() string {
+	id := b.BuildActive()
+	if id == 0 {
+		return b.lastBuildNote()
+	}
+	x, ok := b.BuildByID(id)
+	if !ok {
+		return ""
+	}
+	user := b.Cfg.Get().UserName
+	out := fmt.Sprintf("\nYou are building something right now, at your computer, in the background: %s. It is at step %d of %d.", clip(x.Brief, 200), x.StepCount, x.MaxSteps)
+	for i := len(x.Steps) - 1; i >= 0; i-- {
+		if t := strings.TrimSpace(x.Steps[i].Thought); t != "" {
+			out += " Your last step: " + clip(t, 200)
+			break
+		}
+	}
+	if len(x.Notes) > 0 {
+		out += fmt.Sprintf(" %s's notes on it (%d) are part of it.", user, len(x.Notes))
+	}
+	return out + " When " + user + " asks for changes to it, they go into this build; when they ask you to stop it, stop it with workshop.stop. You will show it in this chat when it is done."
+}
+
+// startBuilding is the workshop.build tool. While a build is going, what
+// they ask for goes into that one instead: fixes, changes, more detail.
 func (b *Brain) startBuilding(ctx context.Context, brief string) (any, error) {
+	if b.BuildActive() != 0 {
+		if run, err := b.BuildNote(brief); err == nil {
+			return map[string]any{
+				"added_to_running_build": true,
+				"build_id":               run.ID,
+				"steps_so_far":           run.StepCount,
+				"note":                   "You are already building it. What they said has gone into that build, which takes it in from its next step; no new build was started. Say plainly that you are working it in now, and that you will show it in this chat when it is done.",
+			}, nil
+		}
+	}
 	run, err := b.BuildStart(ctx, brief)
 	if err != nil {
 		return nil, fmt.Errorf("I cannot start building: %w", err)
@@ -712,4 +845,96 @@ func (b *Brain) startBuilding(ctx context.Context, brief string) (any, error) {
 		"brief":    run.Brief,
 		"note":     "The build has only just started and runs in the background; nothing is made yet. Say plainly that you have started and will show it in this chat when it is done. Do not describe what it will look like as if it existed.",
 	}, nil
+}
+
+// buildNotesNote is what the user said while the build was going, for its
+// steps to take in.
+func (b *Brain) buildNotesNote(cfg config.Config, id int64) string {
+	cur, ok := b.BuildByID(id)
+	if !ok || len(cur.Notes) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "\n\nWhile you were building, %s told you (oldest first). This comes before the brief where they differ; work each point in, then look again to check it:\n", cfg.UserName)
+	for _, n := range cur.Notes {
+		fmt.Fprintf(&sb, "- at %s: %s\n", n.At.Format("15:04"), n.Text)
+	}
+	return strings.TrimRight(sb.String(), "\n")
+}
+
+// buildPlanMax is how much of plan.md each step is shown.
+const buildPlanMax = 6000
+
+// buildPlan is the plan she wrote in plan.md, shown to every step; before
+// there is one, what the first step must do.
+func (b *Brain) buildPlan(ctx context.Context, universe string) string {
+	text, err := b.Univ.ReadFile(ctx, universe, "plan.md")
+	if err != nil || strings.TrimSpace(text) == "" {
+		return `Before anything else, plan. Your next action is write_file plan.md, and nothing is built until it exists. Use what you know (above) and the reference pictures. In it:
+- What it is and what matters most about it, in a sentence or two.
+- For a 3D model: every part, one line each: name, shape, size [x, y, z] in one unit (x width, y depth, z height; z up, the front facing -y), the centre position, its colour, and what it touches and where (for example "neck: top meets the back of the body at z 1.9"). Check that touching parts really meet: a part's top is its centre z plus half its height.
+- For a page, game or tool: the sections or screens, what each does, the files, and how you will test it.
+- The order you will build in, and for each part how you will check it (which view_model view, or which test), against the reference where there is one.
+Keep it short and concrete: numbers, not adjectives.`
+	}
+	if len(text) > buildPlanMax {
+		text = text[:buildPlanMax] + "\n(cut short)"
+	}
+	return "Your plan (plan.md). Build by it, part by part. When a look or a test shows the plan is wrong (a size, a position, a part that does not meet the next), fix plan.md first, then the files. Mark parts done in it as you finish them:\n" + strings.TrimSpace(text)
+}
+
+// What she knows goes to the desk in two parts: facts about the thing
+// itself, from what she looked up, and how to make it, from her books.
+const (
+	buildFactsAtMost = 4
+	buildCraftAtMost = 6
+)
+
+// build3D says whether a brief asks for a 3D model.
+func build3D(brief string) bool {
+	t := " " + norm(brief) + " "
+	for _, w := range []string{" 3d ", " model ", " shapes ", " furniture ", " figure ", " sculpt", " mesh ", " stl ", " obj "} {
+		if strings.Contains(t, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// buildKnowledge is what she knows that bears on a brief: what she looked
+// up about the thing, and notes from the books she read (and her own views
+// of them) on how such a thing is made.
+func (b *Brain) buildKnowledge(brief string) string {
+	mems, err := b.S.Memories()
+	if err != nil {
+		return ""
+	}
+	facts, craft := []store.Memory{}, []store.Memory{}
+	for _, m := range mems {
+		switch {
+		case m.Kind == "learned":
+			facts = append(facts, m)
+		case m.Kind == "read" || (m.Kind == "view" && isBookMemory(m)):
+			craft = append(craft, m)
+		}
+	}
+	craftQuery := brief
+	if build3D(brief) {
+		// Only the craft: the brief's own words ("model", "build") would
+		// bring notes on data models and build tools.
+		craftQuery = "3D modelling of an object from simple shapes: proportions, coordinates, geometry, transforms, meshes, rounded edges and curves, held up against a reference picture"
+	}
+	facts = b.rank(onTopic(facts, brief), brief, b.Now(), buildFactsAtMost)
+	craft = b.rank(onTopic(craft, craftQuery), craftQuery, b.Now(), buildCraftAtMost)
+	if len(facts)+len(craft) == 0 {
+		return ""
+	}
+	lines := []string{"\n\nWhat you know that bears on this. Use it in your plan and your work:"}
+	for _, m := range facts {
+		lines = append(lines, "- "+m.Content+" (you looked it up)")
+	}
+	for _, m := range craft {
+		lines = append(lines, "- "+m.Content+" ("+strings.TrimPrefix(m.Source, "Read in ")+")")
+	}
+	return strings.Join(lines, "\n")
 }

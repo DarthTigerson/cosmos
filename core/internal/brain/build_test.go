@@ -423,3 +423,220 @@ func TestPageOf(t *testing.T) {
 		}
 	}
 }
+
+func TestWhatHeSaysWhileSheBuildsGoesIntoTheBuild(t *testing.T) {
+	r := newBuildRig(t, nil)
+	step := make(chan string)
+	next := make(chan struct{})
+	n := 0
+	r.fake.Handlers["build"] = func(q llm.Request) (string, error) {
+		step <- q.Messages[len(q.Messages)-1].Content
+		<-next
+		n++
+		if n == 2 {
+			return `{"thought":"done","action":{"tool":"finish","summary":"An iMac."}}`, nil
+		}
+		return buildHappy, nil
+	}
+	if _, err := r.b.startBuilding(context.Background(), "a yellow iMac"); err != nil {
+		t.Fatal(err)
+	}
+	if first := <-step; strings.Contains(first, "While you were building") {
+		t.Fatal("nothing was said yet")
+	}
+	out, err := r.b.startBuilding(context.Background(), "the stand is wrong and the back logo should be flat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := out.(map[string]any); m["added_to_running_build"] != true {
+		t.Fatalf("a second ask should go into the running build: %v", m)
+	}
+	next <- struct{}{}
+	second := <-step
+	if !strings.Contains(second, "While you were building") || !strings.Contains(second, "the back logo should be flat") {
+		t.Fatalf("the build was not told:\n%s", second)
+	}
+	next <- struct{}{}
+	r.wait(t)
+	if list := r.b.Builds(); len(list) != 1 || len(list[0].Notes) != 1 {
+		t.Fatalf("one build with one note: %+v", list)
+	}
+}
+
+func TestABuildPlansFirstWithWhatSheKnows(t *testing.T) {
+	r := newBuildRig(t, nil)
+	r.b.S.AddMemory(store.Memory{Kind: "read", Category: "book", Content: "Gambetta says a 3D object is modelled from simple shapes placed by coordinates, so touching parts must share a face.", Source: "Read in Computer Graphics From Scratch by Gabriel Gambetta, chapter 10", Importance: 3})
+	r.b.S.AddMemory(store.Memory{Kind: "learned", Category: "research", Content: "The iMac 24-inch is 54.7 cm wide and 46.1 cm tall with its stand.", Importance: 2})
+	r.b.S.AddMemory(store.Memory{Kind: "fact", Category: "personal", Content: "Thomas likes yellow model iMacs.", Importance: 3})
+	r.b.S.AddMemory(store.Memory{Kind: "read", Category: "book", Content: "Habits compound over time like interest.", Source: "Read in Atomic Habits", Importance: 3})
+	var prompts []string
+	r.fake.Handlers["build"] = func(q llm.Request) (string, error) {
+		prompts = append(prompts, q.Messages[len(q.Messages)-1].Content)
+		switch len(prompts) {
+		case 1:
+			return `{"thought":"plan","action":{"tool":"write_file","path":"plan.md","append":false,"content":"- body: roundedBox size [54.7, 1.2, 41] centre z 30"}}`, nil
+		case 2:
+			return buildHappy, nil
+		}
+		return `{"thought":"done","action":{"tool":"finish","summary":"An iMac."}}`, nil
+	}
+	if _, err := r.b.BuildStart(context.Background(), "a 3D model of a yellow iMac"); err != nil {
+		t.Fatal(err)
+	}
+	r.wait(t)
+	first := prompts[0]
+	if !strings.Contains(first, "touching parts must share a face") || !strings.Contains(first, "Computer Graphics From Scratch") || !strings.Contains(first, "54.7 cm wide") {
+		t.Fatalf("what she knows did not reach the build:\n%s", first)
+	}
+	if strings.Contains(first, "Thomas likes yellow") || strings.Contains(first, "Habits compound") {
+		t.Fatalf("only her reading and research on the topic belong here:\n%s", first)
+	}
+	if !strings.Contains(first, "Your next action is write_file plan.md") {
+		t.Fatalf("the first step should be told to plan:\n%s", first)
+	}
+	if !strings.Contains(prompts[1], "Your plan (plan.md)") || !strings.Contains(prompts[1], "body: roundedBox size [54.7, 1.2, 41]") {
+		t.Fatalf("later steps should be shown the plan:\n%s", prompts[1])
+	}
+}
+
+func TestTimeAsleepDoesNotCountAgainstABuild(t *testing.T) {
+	r := newBuildRig(t, happyScript)
+	defer func(m, tick time.Duration) { buildMaxTime, buildClockTick = m, tick }(buildMaxTime, buildClockTick)
+	buildMaxTime, buildClockTick = 30*time.Millisecond, time.Millisecond
+	r.b.S.Set("state", "asleep")
+	if _, err := r.b.BuildStart(context.Background(), "a page"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(150 * time.Millisecond)
+	if r.b.BuildActive() == 0 {
+		t.Fatalf("asleep, the build should wait, not run out of time: %+v", r.b.Builds()[0])
+	}
+	r.b.BuildCancel()
+	r.wait(t)
+	if b := r.b.Builds()[0]; b.Status != "cancelled" || strings.Contains(b.Error, "longer than") {
+		t.Fatalf("build = %+v", b)
+	}
+}
+
+func TestSheKnowsWhatSheIsBuildingAndCanStopIt(t *testing.T) {
+	r := newBuildRig(t, nil)
+	release := make(chan struct{})
+	r.fake.Handlers["build"] = func(llm.Request) (string, error) {
+		<-release
+		return buildHappy, nil
+	}
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	if strings.Contains(r.b.roomNote(), "You are building") {
+		t.Fatal("nothing is being built yet")
+	}
+	if _, err := r.b.BuildStart(context.Background(), "a yellow iMac"); err != nil {
+		t.Fatal(err)
+	}
+	if note := r.b.roomNote(); !strings.Contains(note, "You are building something right now") || !strings.Contains(note, "a yellow iMac") {
+		t.Fatalf("she should know what she is building:\n%s", note)
+	}
+	out, err := r.b.stopBuilding()
+	if err != nil || out.(map[string]any)["stopped"] != true {
+		t.Fatalf("stop: %v %v", out, err)
+	}
+	close(release)
+	r.wait(t)
+	if b := r.b.Builds()[0]; b.Status != "cancelled" {
+		t.Fatalf("build = %+v", b)
+	}
+	if out, _ := r.b.stopBuilding(); out.(map[string]any)["stopped"] != false {
+		t.Fatal("there is nothing to stop now")
+	}
+}
+
+// keptUniverse keeps its files when a new universe is made, as the old
+// build's own universe would.
+type keptUniverse struct{ *fakeUniverse }
+
+func (k keptUniverse) Create(_ context.Context, name, _, _ string) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.created = append(k.created, name)
+	return nil
+}
+
+func TestImprovingABuildStartsFromItsFilesAndItsReview(t *testing.T) {
+	r := newBuildRig(t, happyScript)
+	r.b.Univ = keptUniverse{r.u}
+	if _, err := r.b.BuildStart(context.Background(), "a yellow iMac"); err != nil {
+		t.Fatal(err)
+	}
+	r.wait(t)
+	first := r.b.Builds()[0]
+	r.u.WriteFile(context.Background(), first.Universe, "plan.md", "- chin: 3 cm", false)
+	r.b.S.SetJSON(claudeKey, []ClaudeTalk{{ID: 1, BuildID: first.ID, Status: "done", Lines: []ClaudeLine{
+		{Who: "her", Text: "what is off?"},
+		{Who: "claude", Text: "Chin too short by about 4 cm. Stand is thin flat plate."},
+	}}})
+	if note := r.b.roomNote(); !strings.Contains(note, "Chin too short by about 4 cm") || !strings.Contains(note, "workshop.improve") {
+		t.Fatalf("she should know what Claude said of her newest build:\n%s", note)
+	}
+
+	var prompt string
+	r.fake.Handlers["build"] = func(q llm.Request) (string, error) {
+		if prompt == "" {
+			prompt = q.Messages[len(q.Messages)-1].Content
+		}
+		return `{"thought":"done","action":{"tool":"finish","summary":"Taller chin."}}`, nil
+	}
+	out, err := r.b.improveBuilding(context.Background(), "make the chin taller", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := out.(map[string]any); m["improves"] != first.ID {
+		t.Fatalf("improve: %v", m)
+	}
+	r.wait(t)
+	next := r.b.Builds()[0]
+	if next.From != first.ID {
+		t.Fatalf("build = %+v", next)
+	}
+	if note := r.b.roomNote(); !strings.Contains(note, "build 1 (done)") || !strings.Contains(note, "build 2 (done)") || !strings.Contains(note, "Claude's review of build 1") {
+		t.Fatalf("she should know her builds and which one Claude reviewed:\n%s", note)
+	}
+	if _, err := r.b.improveBuilding(context.Background(), "go back to the first", 7); err == nil {
+		t.Fatal("there is no build 7")
+	}
+	if !strings.Contains(prompt, "Do not start over") || !strings.Contains(prompt, "Chin too short by about 4 cm") || !strings.Contains(prompt, "A small catch-the-star game") {
+		t.Fatalf("the build should start from the old one and its review:\n%s", prompt)
+	}
+	if !strings.Contains(prompt, "Brought over the files of build 1") || !strings.Contains(prompt, "plan.md") {
+		t.Fatalf("the files should come over:\n%s", prompt)
+	}
+	if !strings.Contains(prompt, "Your plan (plan.md)") {
+		t.Fatalf("the carried plan should be shown, not a new one asked for:\n%s", prompt)
+	}
+}
+
+func TestAnImprovedBuildKeepsTheReferencePictures(t *testing.T) {
+	r := newBuildRig(t, nil)
+	r.b.Univ = keptUniverse{r.u}
+	r.fake.Handlers["build"] = func(llm.Request) (string, error) {
+		return `{"thought":"done","action":{"tool":"finish","summary":"An iMac."}}`, nil
+	}
+	r.u.WriteFile(context.Background(), "", "imac.json", "{}", false)
+	r.b.BuildStart(context.Background(), "a yellow iMac")
+	r.wait(t)
+	r.b.updateBuild(1, func(x *Build) { x.Refs = []int64{178} })
+	// A second round that went another way, without the picture.
+	r.b.BuildStart(context.Background(), "a silver iMac")
+	r.wait(t)
+	if _, err := r.b.improveBuilding(context.Background(), "fix the chin", 0); err != nil {
+		t.Fatal(err)
+	}
+	r.wait(t)
+	if x := r.b.Builds()[0]; x.From != 2 || len(x.Refs) != 1 || x.Refs[0] != 178 {
+		t.Fatalf("the reference picture should come along: %+v", x)
+	}
+}

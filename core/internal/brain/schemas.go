@@ -38,6 +38,8 @@ const stepShapes = `{"anyOf":[
  {"type":"object","properties":{"tool":{"const":"workshop.build"},"brief":{"type":"string","maxLength":600}},"required":["tool","brief"]},
  {"type":"object","properties":{"tool":{"const":"workshop.screensaver"}},"required":["tool"]},
  {"type":"object","properties":{"tool":{"const":"workshop.show"}},"required":["tool"]},
+ {"type":"object","properties":{"tool":{"const":"workshop.stop"}},"required":["tool"]},
+ {"type":"object","properties":{"tool":{"const":"workshop.improve"},"brief":{"type":"string","maxLength":600},"id":{"type":"integer","minimum":0}},"required":["tool","brief"]},
  {"type":"object","properties":{"tool":{"const":"workshop.ask_claude"},"query":{"type":"string","maxLength":600}},"required":["tool","query"]},
  {"type":"object","properties":{"tool":{"const":"room.rest"}},"required":["tool"]},
  {"type":"object","properties":{"tool":{"const":"room.mug"},"place":{"type":"string","enum":["desk","nightstand","windowsill","bookshelf","tv","radio","hand"]}},"required":["tool","place"]},

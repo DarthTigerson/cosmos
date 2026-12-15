@@ -2,6 +2,7 @@ package brain
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -10,12 +11,15 @@ import (
 	"image"
 	"image/draw"
 	"image/jpeg"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"cosmos/core/internal/store"
 )
 
 // Showing a model: the core reads it out of her universe, draws it from
@@ -66,14 +70,10 @@ func (b *Brain) loadModel(ctx context.Context, universe, file string) (*Model3D,
 		return nil, fmt.Errorf("%s is %d KB, more than the %d KB that can be drawn", file, size>>10, modelFileMax>>10)
 	}
 	var data []byte
-	if strings.EqualFold(path.Ext(file), ".stl") {
-		// It may be binary, which a text read would spoil.
-		res, err := b.Univ.Exec(ctx, universe, "base64 -w0 "+shellQuote(file))
-		if err != nil {
+	if size > universeReadMax || strings.EqualFold(path.Ext(file), ".stl") {
+		// Too big for one read, or binary, which a text read would spoil.
+		if data, err = b.readInPieces(ctx, universe, file); err != nil {
 			return nil, err
-		}
-		if data, err = base64.StdEncoding.DecodeString(strings.TrimSpace(res.Output)); err != nil {
-			return nil, fmt.Errorf("%s could not be read whole", file)
 		}
 	} else {
 		text, err := b.Univ.ReadFile(ctx, universe, file)
@@ -93,6 +93,96 @@ func (b *Brain) loadModel(ctx context.Context, universe, file string) (*Model3D,
 		return text
 	}
 	return readModel(file, data, more)
+}
+
+const (
+	// universeReadMax is the most one read of a universe file gives back.
+	universeReadMax = 32 << 10
+	// universePiece is how much base64 one exec brings back, well under
+	// the 16 KB of output it keeps.
+	universePiece = 12000
+)
+
+// readInPieces reads a file out of a universe whole, however big or
+// binary: zipped and in base64, a piece an exec.
+func (b *Brain) readInPieces(ctx context.Context, universe, file string) ([]byte, error) {
+	unread := fmt.Errorf("%s could not be read whole", file)
+	res, err := b.Univ.Exec(ctx, universe, `t=$(mktemp /tmp/model.XXXXXX) && gzip -c -- `+shellQuote(file)+` | base64 | tr -d '\n' > "$t" && echo "$t" && wc -c < "$t"`)
+	if err != nil {
+		return nil, err
+	}
+	head := strings.Fields(res.Output)
+	if res.Code != 0 || len(head) != 2 || !strings.HasPrefix(head[0], "/tmp/") {
+		return nil, unread
+	}
+	tmp := head[0]
+	defer b.Univ.Exec(context.WithoutCancel(ctx), universe, "rm -f "+shellQuote(tmp))
+	n, err := strconv.Atoi(head[1])
+	if err != nil || n > modelFileMax*2 {
+		return nil, unread
+	}
+	var sb strings.Builder
+	for sb.Len() < n {
+		res, err := b.Univ.Exec(ctx, universe, fmt.Sprintf("tail -c +%d %s | head -c %d", sb.Len()+1, shellQuote(tmp), universePiece))
+		if err != nil {
+			return nil, err
+		}
+		piece := strings.TrimSpace(res.Output)
+		if res.Code != 0 || piece == "" {
+			return nil, unread
+		}
+		sb.WriteString(piece)
+	}
+	zipped, err := base64.StdEncoding.DecodeString(sb.String())
+	if err != nil {
+		return nil, unread
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(zipped))
+	if err != nil {
+		return nil, unread
+	}
+	data, err := io.ReadAll(io.LimitReader(zr, modelFileMax+1))
+	if err != nil {
+		return nil, unread
+	}
+	return data, nil
+}
+
+// builtModels are the model files of a build worth showing: the ones she
+// looked at with view_model, the last looked at first, and only those, so
+// a test or a scrap is not shown as what she made. When she looked at
+// none, every model file.
+func builtModels(files []string, steps []store.PracticeStep) []string {
+	have := map[string]bool{}
+	for _, f := range files {
+		have[f] = true
+	}
+	seen := map[string]bool{}
+	out := []string{}
+	for i := len(steps) - 1; i >= 0; i-- {
+		s := steps[i]
+		if s.Tool != "view_model" || strings.HasPrefix(s.Result, "error: ") {
+			continue
+		}
+		var a struct {
+			Path string `json:"path"`
+		}
+		json.Unmarshal(s.Args, &a)
+		f := strings.TrimPrefix(strings.TrimPrefix(a.Path, "/workspace/"), "./")
+		if have[f] && !seen[f] {
+			seen[f] = true
+			out = append(out, f)
+		}
+	}
+	if len(out) > 0 {
+		return out
+	}
+	for _, f := range files {
+		if isModelFile(f) {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // keepModel draws a model and keeps the drawing as a picture, and the
@@ -165,7 +255,7 @@ func (b *Brain) showModels(ctx context.Context, buildID int64) (any, error) {
 	if b.Univ == nil || x.Universe == "" {
 		return nil, errors.New("that build's universe has been put away, so its files are gone")
 	}
-	ids, shots, names := b.findModels(ctx, x.Universe, x.Files, sendsAtMost)
+	ids, shots, names := b.findModels(ctx, x.Universe, builtModels(x.Files, x.Steps), sendsAtMost)
 	if len(ids) == 0 {
 		return map[string]any{"shown": []string{}, "note": "Nothing in your newest build is a 3D model (shapes JSON, OBJ or STL), so there is nothing to draw. Say so plainly."}, nil
 	}

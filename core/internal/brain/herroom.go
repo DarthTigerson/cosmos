@@ -639,6 +639,7 @@ func (b *Brain) roomNote() string {
 			sb.WriteString(" Say so if it comes up; you have seen only the title, not what happens in it.")
 		}
 	}
+	sb.WriteString(b.buildNow())
 	sb.WriteString(b.sightNote(v))
 	sb.WriteString(b.hisRoomNote(user))
 	sb.WriteString("\nYou are by your " + strings.ToLower(thingName(v.Clarke.At)))

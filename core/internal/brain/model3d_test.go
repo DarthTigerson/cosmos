@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image/jpeg"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -190,5 +193,62 @@ func TestTheModelTurnsRoundOnHerMonitor(t *testing.T) {
 	}
 	if dir := os.Getenv("COSMOS_MODEL_SHOTS"); dir != "" {
 		os.WriteFile(dir+"/turntable.jpg", strip, 0o644)
+	}
+}
+
+func TestABigModelIsReadWholeInPieces(t *testing.T) {
+	r := newBuildRig(t, nil)
+	dir := t.TempDir()
+	var sb strings.Builder
+	sb.WriteString("o mouse\n")
+	for i := 0; i < 3000; i++ {
+		fmt.Fprintf(&sb, "v %d.%04d %d.5 0.%d\n", i%7, i, i%11, i%9)
+	}
+	for i := 1; i+2 <= 3000; i += 3 {
+		fmt.Fprintf(&sb, "f %d %d %d\n", i, i+1, i+2)
+	}
+	obj := sb.String()
+	if len(obj) <= universeReadMax {
+		t.Fatalf("the model is only %d bytes", len(obj))
+	}
+	os.WriteFile(filepath.Join(dir, "mouse.obj"), []byte(obj), 0o600)
+	// The universe's own shell, here.
+	r.u.Run = func(cmd string) ExecResult {
+		out, err := exec.Command("sh", "-c", "cd "+dir+" && "+cmd).Output()
+		if err != nil {
+			return ExecResult{Code: 1}
+		}
+		if len(out) > 16<<10 {
+			t.Errorf("one exec brought back %d bytes, more than it keeps", len(out))
+		}
+		return ExecResult{Output: string(out)}
+	}
+	// A read gives back only the first 32 KB, as the universe's does.
+	r.u.files["mouse.obj"] = obj[:universeReadMax]
+	m, err := r.b.loadModel(context.Background(), "build-1", "mouse.obj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := m.triangles(); n != 1000 {
+		t.Fatalf("%d triangles read, not 1000", n)
+	}
+}
+
+func TestOnlyTheModelSheWorkedOnIsShown(t *testing.T) {
+	step := func(path, result string) store.PracticeStep {
+		args, _ := json.Marshal(map[string]string{"path": path})
+		return store.PracticeStep{Tool: "view_model", Args: args, Result: result}
+	}
+	files := []string{"generate_mouse.py", "mouse.obj", "mouse.shapes.json", "plan.md", "test.obj"}
+	steps := []store.PracticeStep{
+		step("mouse.obj", "error: mouse.obj could not be read whole"),
+		{Tool: "exec", Result: "view_model: not found"},
+		step("/workspace/mouse.shapes.json", "Drew mouse.shapes.json"),
+	}
+	if got := builtModels(files, steps); len(got) != 1 || got[0] != "mouse.shapes.json" {
+		t.Fatalf("shown %v", got)
+	}
+	if got := builtModels(files, nil); len(got) != 3 {
+		t.Fatalf("with no looks, every model file: %v", got)
 	}
 }

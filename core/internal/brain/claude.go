@@ -444,8 +444,8 @@ func (b *Brain) shareBuild(ctx context.Context, dir string, x Build) []string {
 	// A model is drawn from every side, as Cosmos draws it for the user.
 	if b.Univ != nil && x.Universe != "" {
 		models := 0
-		for _, f := range x.Files {
-			if models == 2 || !isModelFile(f) {
+		for _, f := range builtModels(x.Files, x.Steps) {
+			if models == 2 {
 				continue
 			}
 			mctx, cancel := context.WithTimeout(ctx, time.Minute)
