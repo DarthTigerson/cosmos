@@ -481,8 +481,8 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     deskScreen = screen
     box(0.05, 0.2, 0.04, mat.metal, 0, 0.86, -0.19, d)
     box(0.22, 0.015, 0.14, mat.metal, 0, 0.765, -0.17, d)
-    box(0.42, 0.018, 0.13, M(0x2b2f3b), 0, 0.77, 0.08, d) // keyboard
-    box(0.07, 0.02, 0.1, M(0x2b2f3b), 0.3, 0.77, 0.09, d) // mouse
+    box(0.42, 0.018, 0.13, M(0x2b2f3b), 0, 0.77, 0.16, d) // keyboard, where her typing hands land
+    box(0.07, 0.02, 0.1, M(0x2b2f3b), 0.3, 0.77, 0.17, d) // mouse
     surface('desk', -0.36, 0.76, 0.19, d) // her mug's place, by the keyboard, in reach of her left hand
     surface('claude', 0.36, 0.76, -0.06, d) // Claude's light, beside the monitor
     // Notebooks and a little desk lamp.

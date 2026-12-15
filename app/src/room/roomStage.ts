@@ -685,7 +685,9 @@ export class RoomStage {
         const m = o as THREE.Mesh
         if (m.isMesh && !skip.has(o)) box.expandByObject(m)
       })
-      const inv = frameOf(ROOMS[homeOf(id)!].places[DEFAULT_PLACE[id]]).invert()
+      // Into its room's own frame first: the rooms stand around the one she
+      // is in, so the world is not any room's frame.
+      const inv = frameOf(ROOMS[homeOf(id)!].places[DEFAULT_PLACE[id]]).invert().multiply(this.built.rooms[homeOf(id)!].group.matrixWorld.clone().invert())
       const local = new THREE.Box3()
       for (const x of [box.min.x, box.max.x]) for (const z of [box.min.z, box.max.z]) local.expandByPoint(new THREE.Vector3(x, 0, z).applyMatrix4(inv))
       this.footprints.set(id, { x0: local.min.x, x1: local.max.x, z0: local.min.z, z1: local.max.z })
@@ -695,7 +697,7 @@ export class RoomStage {
       const m = o as THREE.Mesh
       if (m.isMesh) arm.expandByObject(m)
     })
-    const inv = frameOf(ROOMS.living.places[DEFAULT_PLACE.tv]).invert()
+    const inv = frameOf(ROOMS.living.places[DEFAULT_PLACE.tv]).invert().multiply(this.built.rooms.living.group.matrixWorld.clone().invert())
     const local = new THREE.Box3()
     for (const x of [arm.min.x, arm.max.x]) for (const z of [arm.min.z, arm.max.z]) local.expandByPoint(new THREE.Vector3(x, 0, z).applyMatrix4(inv))
     this.footprints.set('armchair', { x0: local.min.x, x1: local.max.x, z0: local.min.z, z1: local.max.z })
@@ -848,7 +850,9 @@ export class RoomStage {
       nav: this.nav,
       chair: (t) => this.chairPose(t, false),
       seatNow: () => this.chairPose(0.4, true).seat,
-      armchair: (t) => (this.armOk ? this.armPose(t, false) : null),
+      // The bed is only a way to watch when it is in the TV's room; else the
+      // armchair it is, even crowded.
+      armchair: (t) => (this.armOk || roomOf('bed', this.built.current) !== roomOf('tv', this.built.current) ? this.armPose(t, false) : null),
       armchairNow: (t) => this.armPose(t, true),
       lieNow: () => this.bedPose(0.4, true).lie,
       bed: (t) => this.bedPose(t, false),
