@@ -156,3 +156,17 @@ func (s *Server) jellyfinImage(w http.ResponseWriter, r *http.Request) {
 	pass(w, res, "Content-Type", "Content-Length")
 	io.Copy(w, res.Body)
 }
+
+// wardrobeWear is Thomas picking an outfit for her on the wardrobe card: she
+// walks to her wardrobe and changes into it.
+func (s *Server) wardrobeWear(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Outfit string `json:"outfit"`
+	}
+	json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&in)
+	if err := s.B.Wear(in.Outfit); err != nil {
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, 200, s.B.HerRoom())
+}

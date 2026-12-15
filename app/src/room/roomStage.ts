@@ -1682,7 +1682,26 @@ export class RoomStage {
         for (const x of w.extras) x.visible = w.show > 0.5
       }
     }
+    // Furniture between the camera and her steps aside too, as the walls
+    // do: the camera can be behind the wardrobe once its wall is cut away.
+    // The bed, her desk and the fixed door and window always stay.
+    const eye = this.camera.position
+    const chest = new THREE.Vector3(fig.position.x, 1.1, fig.position.z)
+    const dir = chest.clone().sub(eye)
+    const far = dir.length()
+    this.occRay.set(eye, dir.normalize())
+    this.occRay.far = far
+    for (const [id, g] of Object.entries(this.built.groups)) {
+      if (id === 'bed' || id === 'computer' || id === 'door' || id === 'window') continue
+      g.visible = true
+      this.occBox.setFromObject(g).expandByScalar(-0.03)
+      const hit = this.occRay.ray.intersectBox(this.occBox, this.occHit)
+      g.visible = !(hit && hit.distanceTo(eye) < far - 0.25)
+    }
   }
+  private occRay = new THREE.Raycaster()
+  private occBox = new THREE.Box3()
+  private occHit = new THREE.Vector3()
 
 
   private updateCamera(dt: number) {

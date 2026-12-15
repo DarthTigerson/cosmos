@@ -14,10 +14,10 @@ type outfit struct {
 }
 
 var outfits = []outfit{
-	{"space-suit", "Space suit", "the white space suit you have always worn", "./nova.vrm"},
-	{"outfit-1105", "White coat", "a long, soft white coat over dark trousers, your hair in a side ponytail", "./bodies/outfit-1105.vrm"},
+	{"space-suit", "Space suit", "the white space suit, the first thing she ever wore", "./nova.vrm"},
+	{"outfit-1105", "White coat", "a long, soft white coat over dark trousers, hair in a side ponytail", "./bodies/outfit-1105.vrm"},
 	{"outfit-25", "Black jacket", "a black jacket with straps and buckles, dark leggings and boots; a bit tough, a bit street", "./bodies/outfit-25.vrm"},
-	{"long-hair", "White and gold gown", "a flowing white gown with gold leaves at the hems and wide sleeves, your hair long and loose", "./bodies/long-hair.vrm"},
+	{"long-hair", "White and gold gown", "a flowing white gown with gold leaves at the hems and wide sleeves, hair long and loose", "./bodies/long-hair.vrm"},
 	{"dress", "Red dress", "a short red party dress with a big bow and a rose at the waist, a black choker and red shoes", "./bodies/dress.vrm"},
 }
 
@@ -65,6 +65,27 @@ func (b *Brain) wearOutfit(id string) (map[string]any, error) {
 	b.S.Set(outfitKey, o.ID)
 	b.Bus.Publish("room", nil)
 	return map[string]any{"now_wearing": o.Name, "was": was.Name}, nil
+}
+
+// Wear changes her into an outfit because Thomas picked it in the app.
+func (b *Brain) Wear(id string) error {
+	_, err := b.wearOutfit(id)
+	return err
+}
+
+// OutfitView is one outfit as the app's wardrobe card lists it.
+type OutfitView struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Words string `json:"words"`
+}
+
+func wardrobeView() []OutfitView {
+	var v []OutfitView
+	for _, o := range outfits {
+		v = append(v, OutfitView{o.ID, o.Name, o.Words})
+	}
+	return v
 }
 
 // wardrobeNote tells her what she wears and what else hangs in her wardrobe.

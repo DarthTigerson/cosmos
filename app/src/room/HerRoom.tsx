@@ -9,6 +9,7 @@ import { Minimap } from './Minimap'
 import { onRoomShared, roomShared, setRoomReady, setRoomSlot, setRoomStage } from './shared'
 import { SHELF_CAPACITY } from './shelf'
 import { TvCard } from './TvCard'
+import { WardrobeCard } from './WardrobeCard'
 import type { RoomView } from '../types'
 
 // Her room, shown in the chat's side rail so the user can keep talking to
@@ -199,9 +200,11 @@ export function HerRoom({ attending, typing = false, thinking = false, replying 
       <div className="room-top">
         {live?.clarke.doing && <span className="room-doing">{live.clarke.doing}</span>}
       </div>
-      <aside className={item.id === 'tv' ? 'room-card tv' : 'room-card'} aria-live="polite">
+      <aside className={item.id === 'tv' || item.id === 'wardrobe' ? 'room-card tv' : 'room-card'} aria-live="polite">
         {item.id === 'tv' ? (
           <TvCard now={tv} progress={tvProgress} seek={tvSeek} />
+        ) : item.id === 'wardrobe' ? (
+          <WardrobeCard live={live} />
         ) : (
           <>
             <span className="eyebrow">{item.ability}</span>

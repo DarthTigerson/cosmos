@@ -56,6 +56,8 @@ type RoomView struct {
 		Name string `json:"name"`
 		File string `json:"file"`
 	} `json:"outfit"`
+	// Wardrobe is every outfit she has, for the wardrobe card.
+	Wardrobe []OutfitView `json:"wardrobe"`
 	// Shelf is every book she has, in the order they came, for her
 	// bookshelf to show: read ones with their covers, the one she is
 	// reading, and those waiting.
@@ -462,6 +464,7 @@ func (b *Brain) HerRoom() RoomView {
 	}
 	cur := b.outfit()
 	v.Outfit.ID, v.Outfit.Name, v.Outfit.File = cur.ID, cur.Name, cur.File
+	v.Wardrobe = wardrobeView()
 	v.Mug = b.mug()
 	v.Claude = talking
 	if _, info, ok := b.Screensaver(); ok {

@@ -771,6 +771,8 @@ export interface RoomView {
   clarke: { at: string; doing: string; looking: string; activity?: RoomActivity; building?: boolean; room?: string }
   // What she wears, from her wardrobe: file is the model the app loads.
   outfit?: { id: string; name: string; file: string }
+  // Every outfit she has, for the wardrobe card.
+  wardrobe?: { id: string; name: string; words: string }[]
   // All her books in arrival order; the one she is reading is not on the shelf.
   shelf?: ShelfBook[]
   // What her window shows; missing when she has not looked outside lately.

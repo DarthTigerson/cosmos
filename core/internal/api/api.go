@@ -258,6 +258,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/tv", s.auth(s.tvNow))
 	mux.HandleFunc("POST /api/tv/play", s.auth(s.tvPlay))
 	mux.HandleFunc("POST /api/tv/stop", s.auth(s.tvStop))
+	mux.HandleFunc("POST /api/wardrobe/wear", s.auth(s.wardrobeWear))
 	mux.HandleFunc("POST /api/tv/ended", s.auth(s.tvEnded))
 	mux.HandleFunc("POST /api/tv/position", s.auth(s.tvPosition))
 	mux.HandleFunc("GET /api/tv/stream/{itemId}", s.auth(s.tvStream))
