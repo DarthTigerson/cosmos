@@ -26,7 +26,7 @@ export interface Root { x: number; z: number; yaw: number }
 export type Step =
   | { k: 'loop'; clip: ClipName; secs?: number; speed?: number; ry?: number; yaw?: number; fade?: number }
   | { k: 'once'; clip: ClipName; secs?: number; speed?: number; ry?: number; yaw?: number; fade?: number }
-  | { k: 'walk'; to: Pt; yaw?: number; ry?: number }
+  | { k: 'walk'; to: Pt; yaw?: number; ry?: number; through?: boolean }
   | { k: 'trans'; clip: ClipName; from: Root | (() => Root); to: Root | (() => Root); follow?: boolean; reverse?: boolean; swivel?: [number, number]; ry: [number, number]; posture: Posture; fade?: number }
   | { k: 'call'; fn: () => void }
 
@@ -61,6 +61,8 @@ export class Body {
   z = 0
   y = 0
   yaw = 0
+  // Her pace as she came through a doorway, for the walk on from it.
+  private carried: { v: number; at: number } | null = null
   posture: Posture = 'stand'
   clip: ClipName | '' = ''
   // The turn the body is asked to hold at her object while looking at another.
@@ -194,6 +196,9 @@ export class Body {
     this.waited = 0
     if (step.k === 'loop') this.rest = { ...step, secs: undefined }
     if (step.k === 'walk') {
+      // Straight on from a doorway: at the pace she came through it.
+      if (this.carried && performance.now() - this.carried.at < 400) this.v = this.carried.v
+      this.carried = null
       this.walkGoal = step.to
       this.pathVersion = -1
       this.replan()
@@ -434,7 +439,9 @@ export class Body {
     const walk = this.bank.get('walk')
     const native = walk ? tuning.walkNativeCm * walk.scale : 1.02
     const act = this.actions.get('walk')
-    const arrived = remaining < 0.03 && this.v < 0.25
+    // Walking through (a doorway): she does not slow down at the end, and
+    // what comes next starts at her pace.
+    const arrived = remaining < 0.03 && (step.through || this.v < 0.25)
     // The heading she wants: along the path ahead, and at the end the one asked.
     let want = this.yaw
     if (remaining > 0.05) {
@@ -449,7 +456,8 @@ export class Body {
         this.stepTurn(wrap(step.yaw - this.yaw), dt, act)
         return
       }
-      this.v = 0
+      if (step.through) this.carried = { v: this.v, at: performance.now() }
+      else this.v = 0
       this.advance('arrived')
       return
     }
@@ -459,10 +467,10 @@ export class Body {
       this.stepTurn(err, dt, act)
       return
     }
-    const top = Math.min(WALK_SPEED, Math.sqrt(2 * ACCEL * Math.max(0, remaining - 0.02)) + 0.08)
+    const top = step.through ? WALK_SPEED : Math.min(WALK_SPEED, Math.sqrt(2 * ACCEL * Math.max(0, remaining - 0.02)) + 0.08)
     // Slower round a bend.
     const bend = 1 - 0.45 * clamp(Math.abs(err) / 1.2, 0, 1)
-    const target = remaining > 0.03 ? Math.max(0.12, top * bend) : 0
+    const target = remaining > 0.03 || step.through ? Math.max(0.12, top * bend) : 0
     this.v += clamp(target - this.v, -ACCEL * 1.4 * dt, ACCEL * dt)
     this.s = Math.min(len, this.s + this.v * dt)
     const p = this.pointAt(this.s)

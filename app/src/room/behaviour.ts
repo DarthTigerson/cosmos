@@ -77,6 +77,9 @@ export interface World {
   door: (next: RoomName) => { pos: Pt; face: number }
   dim: (on: boolean) => void
   enter: (next: RoomName) => { pos: Pt; face: number }
+  // Walking on into the next room from where she is in the doorway: the same
+  // spot and heading in its frame, and a point a little way in.
+  through: (next: RoomName, at: Pt, yaw: number) => { pos: Pt; face: number; inside: Pt }
   // Into the entrance hall, just inside the front door.
   arrive: () => { pos: Pt; face: number }
 }
@@ -193,10 +196,11 @@ export class Behaviour {
     const d = this.world.door(next)
     b.run([
       ...this.getUp(),
-      { k: 'walk', to: d.pos, yaw: d.face, ry: 0 },
+      { k: 'walk', to: d.pos, ry: 0, through: true },
       {
         k: 'call', fn: () => {
-          const at = this.world.enter(next)
+          // She walks straight on: nothing moves, only the room she is in.
+          const at = this.world.through(next, b.pos, b.yaw)
           b.place(at.pos.x, at.pos.z, at.face, 'stand')
           this.crossing = false
           this.goalKey = ''

@@ -865,7 +865,7 @@ export class RoomStage {
       door: (next) => {
         const def = ROOMS[this.built.current]
         // In the doorway, facing out through it.
-        const p = insideDoor(def, doorTo(this.built.current, next)!, 0.15)
+        const p = insideDoor(def, doorTo(this.built.current, next)!, 0.02)
         return { pos: { x: p.x, z: p.z }, face: wrap(p.yaw + Math.PI) }
       },
       dim: (on) => this.smart.dim(on),
@@ -879,6 +879,15 @@ export class RoomStage {
         // The same doorway seen from this side: she carries on walking in.
         const p = insideDoor(ROOMS[next], back, 0.15)
         return { pos: { x: p.x, z: p.z }, face: p.yaw }
+      },
+      through: (next, at, yaw) => {
+        const from = this.built.current
+        const m = frameShift(from, next)
+        this.setRoom(next)
+        const p = new THREE.Vector3(at.x, 0, at.z).applyMatrix4(m)
+        const back = doorTo(next, from)!
+        const inside = insideDoor(ROOMS[next], back, 0.7)
+        return { pos: { x: p.x, z: p.z }, face: wrap(yaw + Math.atan2(m.elements[8], m.elements[0])), inside: { x: inside.x, z: inside.z } }
       },
       arrive: () => {
         this.setRoom('hall')
@@ -1693,8 +1702,12 @@ export class RoomStage {
     this.occRay.far = far
     for (const [id, g] of Object.entries(this.built.groups)) {
       if (id === 'bed' || id === 'computer' || id === 'door' || id === 'window') continue
+      // Hidden on a narrower box than it comes back on, so it does not
+      // flicker while the camera skims its edge.
+      const was = g.visible
       g.visible = true
-      this.occBox.setFromObject(g).expandByScalar(-0.03)
+      this.occBox.setFromObject(g).expandByScalar(was ? -0.03 : 0.12)
+      g.visible = was
       const hit = this.occRay.ray.intersectBox(this.occBox, this.occHit)
       g.visible = !(hit && hit.distanceTo(eye) < far - 0.25)
     }

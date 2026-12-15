@@ -207,7 +207,6 @@ export class SmartCamera {
   // The room she is in is w by d.
   setRoom(w: number, d: number) {
     this.MAX.set(w - 0.3, 2.25, d - 0.3)
-    this.snapNext = true
   }
 
   // Keeps a hand-placed camera off the back and left walls and the floor.

@@ -4,7 +4,7 @@ import { rugTexture, screenTexture, seeded, wallTexture, woodTexture } from './t
 import { skyTexture } from './weather'
 import { ARMCHAIR, type Place, sideOf } from './places'
 import { Shelf } from './shelf'
-import { BUILT, PLAN, ROOMS, ROOM_H, type Opening, type RoomDef, type RoomName } from './house'
+import { BUILT, HOUSE, PLAN, ROOMS, ROOM_H, toPlan, type Opening, type RoomDef, type RoomName } from './house'
 
 // Everything in her home, built once (house.ts says what is where). Each room
 // is a group of its own in its own frame: metres, x to the right, z toward
@@ -365,6 +365,14 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
       ['back', 'z', 0, 1, W, paint], ['left', 'x', 0, 1, D, shade],
       ['front', 'z', D, -1, W, shade], ['right', 'x', W, -1, D, paint],
     ] as const
+    // A wall on the outside of the house is a solid 10 cm thick; one shared
+    // with the next room is only its face, so the two rooms' walls do not
+    // stand in each other (and flicker where they meet).
+    const outer = (x: number, z: number) => {
+      const p = toPlan(room.def.name, x, z)
+      return p.x < 0.01 || p.z < 0.01 || p.x > HOUSE.w - 0.01 || p.z > HOUSE.d - 0.01
+    }
+    const ext = { back: outer(W / 2, 0), front: outer(W / 2, D), left: outer(0, D / 2), right: outer(W, D / 2) }
     for (const [side, axis, at, inner, len, base] of sides) {
       const wall: Wall = { axis, at, inner, meshes: [], mats: [], show: 1, extras: [] }
       const solid = base.clone()
@@ -373,18 +381,30 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
       room.walls.push(wall)
       // A piece of this wall from a to b along it, y0 to y1 up, `t` thick,
       // `off` in from its inner face.
+      const thin = !ext[side]
       const piece = (a: number, b: number, y0: number, y1: number, t: number, off: number, m: THREE.Material) => {
         if (b - a < 0.005 || y1 - y0 < 0.005) return
         const mid = (a + b) / 2, out = at + inner * (off - t / 2)
+        if (thin && off === 0) {
+          // Only the face, turned into the room.
+          const face = new THREE.Mesh(new THREE.PlaneGeometry(b - a, y1 - y0), m)
+          if (axis === 'z') face.position.set(mid, (y0 + y1) / 2, at)
+          else face.position.set(at, (y0 + y1) / 2, mid)
+          face.rotation.y = axis === 'z' ? (inner > 0 ? 0 : Math.PI) : inner > 0 ? Math.PI / 2 : -Math.PI / 2
+          face.castShadow = face.receiveShadow = true
+          room.group.add(face)
+          wall.meshes.push(face)
+          return
+        }
         const mesh = axis === 'z' ? box(b - a, y1 - y0, t, m, mid, (y0 + y1) / 2, out, room.group) : box(t, y1 - y0, b - a, m, out, (y0 + y1) / 2, mid, room.group)
         wall.meshes.push(mesh)
       }
-      // The back and front walls run over the corners.
-      const from = axis === 'z' ? -0.1 : 0, to = axis === 'z' ? len + 0.1 : len
+      // The back and front walls run over the corners of solid side walls.
+      const from = axis === 'z' && ext.left ? -0.1 : 0, to = axis === 'z' && ext.right ? len + 0.1 : len
       const hs = [...holes[side]].sort((p, q) => p[0] - q[0])
       let cur = from
       for (const [a, b, y0, y1] of hs) {
-        piece(cur, a, 0, H, 0.1, -0.0, solid)
+        piece(cur, a, 0, H, 0.1, 0, solid)
         piece(a, b, 0, y0, 0.1, 0, solid)
         piece(a, b, y1, H, 0.1, 0, solid)
         cur = b
