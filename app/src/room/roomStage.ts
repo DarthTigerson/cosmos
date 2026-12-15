@@ -6,7 +6,8 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { type VRM, VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm'
 import { ease, type Face, FaceLayer, type Mouth } from '../avatar/stage'
 import type { Seen } from '../avatar/sight'
-import { type Built, buildRoom, frameShift } from './furniture'
+import { type Built, buildRoom, frameShift, houseFrame } from './furniture'
+import { type Island, buildIsland } from './island'
 import { BUILT, DEFAULT_PLACE, ROOMS, doorTo, homeOf, insideDoor, roomOf, route, type RoomName } from './house'
 import { Life, Saccades } from './life'
 import { Behaviour, type Inputs, type World } from './behaviour'
@@ -21,7 +22,7 @@ import { ClipBank, type ClipName, SPECS } from './clips'
 import { Navigator, type Pt, type Rect } from './paths'
 import type { RoomActivity, ShelfBook, TVNow } from '../types'
 import { ARMCHAIR, type Place, frameOf, sideOf, spotOf } from './places'
-import { type Falling, type Outside, type SkyKind, coverOf, makeRain, makeSnow, paintSky, phaseAt } from './weather'
+import { type Outside, type SkyKind, coverOf, paintSky, phaseAt } from './weather'
 
 // The room is a small home of her abilities: every object is something she
 // can really do. Thomas can orbit it and click things; her figure stands at
@@ -73,7 +74,7 @@ export class RoomStage {
   private renderer: THREE.WebGLRenderer
   private labels = new CSS2DRenderer()
   private scene = new THREE.Scene()
-  private camera = new THREE.PerspectiveCamera(46, 1, 0.05, 60)
+  private camera = new THREE.PerspectiveCamera(46, 1, 0.05, 400)
   private controls: OrbitControls
   private smart: SmartCamera
   private deskScreenMat: THREE.Material
@@ -184,7 +185,8 @@ export class RoomStage {
   private feedBase = 0.9
   private skyKey = ''
   private fallKey = ''
-  private falling: Falling | null = null
+  // The island her house stands on, the sea round it and what falls on it.
+  private island: Island = buildIsland()
   private flashT = 0
   private nextFlash = 8 + Math.random() * 12
   onPick: (id: RoomId) => void = () => {}
@@ -208,13 +210,18 @@ export class RoomStage {
     over.style.pointerEvents = 'none'
     host.appendChild(over)
 
-    this.scene.background = new THREE.Color(0x0b0e17)
     this.pmrem = new THREE.PMREMGenerator(this.renderer)
     this.envTarget = this.pmrem.fromScene(this.envRoom, 0.04)
     this.scene.environment = this.envTarget.texture
     this.scene.environmentIntensity = 0.25
 
     this.built = buildRoom(this.scene)
+    // The sky behind everything is the one her windows used to show; the
+    // haze over the sea takes its colour (applyWeather).
+    this.scene.background = this.built.skyTex
+    this.scene.fog = new THREE.Fog(0x0b0e17, 40, 170)
+    this.scene.add(this.island.group)
+    this.placeIsland()
     this.mug = new MugProp(this.scene, this.built.surfaces, this.reduced)
     this.ornament = new OrnamentProp(this.built.surfaces.claude, this.reduced)
     for (const item of items) this.addLabel(item)
@@ -907,6 +914,7 @@ export class RoomStage {
     if (name === this.built.current) return
     const from = this.built.current
     this.built.enter(name)
+    this.placeIsland()
     this.smart.shift(frameShift(from, name), this.camera, this.controls.target)
     this.rebuildNav()
     this.smart.setRoom(ROOMS[name].w, ROOMS[name].d)
@@ -914,6 +922,13 @@ export class RoomStage {
     this.fallKey = '-'
     this.applyWeather(0, true)
     this.onRoom(name)
+  }
+
+  // The island stands round the house as the rooms do: in the frame of the
+  // room she is in.
+  private placeIsland() {
+    this.island.group.matrix.copy(houseFrame(this.built.current)).invert()
+    this.island.group.matrixWorldNeedsUpdate = true
   }
 
   // Told when she goes into another room.
@@ -1379,7 +1394,7 @@ export class RoomStage {
     if (fwd.lengthSq() < 1e-6) fwd.set(Math.sin(this.yaw), 0, Math.cos(this.yaw))
     fwd.normalize()
     head.addScaledVector(fwd, 0.12)
-    const cam = new THREE.PerspectiveCamera(65, W / H, 0.05, 60)
+    const cam = new THREE.PerspectiveCamera(65, W / H, 0.05, 400)
     cam.position.copy(head)
     cam.lookAt(target)
     cam.updateMatrixWorld(true)
@@ -1484,7 +1499,16 @@ export class RoomStage {
     L.hemi.color.set(0x9fb4e8).lerp(new THREE.Color(0xcfe0ff), day)
     L.hemi.intensity = lerp(0.35, 1.0, day) * (1 - 0.2 * c) + flash * 1.2
     this.renderer.toneMappingExposure = lerp(1.05, 0.95, day)
-    ;(this.scene.background as THREE.Color).set(0x0b0e17).lerp(new THREE.Color(0x141a2a), day)
+    // The haze and the sea: night blue to a pale day, greyed by cloud, warm at
+    // the ends of the day; a flash of lightning lights them.
+    const grey = new THREE.Color(0x161b2c).lerp(new THREE.Color(0x8f98a6), day)
+    const haze = new THREE.Color(0x2a3260).lerp(new THREE.Color(0xcfe3f2), day).lerp(new THREE.Color(0xf0a070), warm * 0.6).lerp(grey, c * 0.7)
+    if (kind === 'fog') haze.lerp(new THREE.Color(0x262b3b).lerp(new THREE.Color(0xc9ced6), day), 0.9)
+    haze.lerp(new THREE.Color(0xffffff), flash * 0.5)
+    ;(this.scene.fog as THREE.Fog).color.copy(haze)
+    ;(this.scene.fog as THREE.Fog).near = kind === 'fog' ? 8 : 40
+    ;(this.scene.fog as THREE.Fog).far = kind === 'fog' ? 60 : 170
+    this.island.sea.color.set(0x07121c).lerp(new THREE.Color(0x1d5a6d), day).lerp(grey.clone().multiplyScalar(0.6), c * 0.5)
     // Lamps are on in the evening and night, low by day, and come up on a
     // dark grey afternoon.
     const lamp = Math.min(1, Math.max(0, 1 - day + 0.35 * c * day))
@@ -1516,7 +1540,7 @@ export class RoomStage {
     this.renderer.toneMappingExposure += 0.35 * (1 - lit) * (1 - day)
   }
 
-  // Rain or snow, in a small box just outside the glass.
+  // Rain or snow, over the island round the house.
   private fallFor(kind: SkyKind) {
     const o = this.outside
     const rainy = kind === 'drizzle' || kind === 'rain' || kind === 'storm'
@@ -1528,18 +1552,8 @@ export class RoomStage {
     const key = rainy ? `rain|${count}|${Math.round(wind / 8)}` : snowy ? `snow|${this.reduced ? 1 : 0}` : ''
     if (key === this.fallKey) return
     this.fallKey = key
-    if (this.falling) {
-      this.scene.remove(this.falling.object)
-      this.falling.dispose()
-      this.falling = null
-    }
-    const w = this.built.rooms[this.built.current].def.window
-    if (!w) return
-    const box = { x0: w.x0 - 0.25, x1: w.x1 + 0.25, y0: w.y0 - 0.15, y1: w.y1 + 0.15, z0: -0.6, z1: -0.15 }
     const slow = this.reduced ? 0.4 : 1
-    if (rainy) this.falling = makeRain(box, count, wind, slow)
-    else if (snowy) this.falling = makeSnow(box, this.reduced ? 40 : 90, slow)
-    if (this.falling) this.scene.add(this.falling.object)
+    this.island.fall(rainy ? 'rain' : snowy ? 'snow' : '', (rainy ? count : this.reduced ? 40 : 90) * 12, wind, slow)
   }
 
   // ---------- the loop ----------
@@ -1555,7 +1569,7 @@ export class RoomStage {
     const t = this.t
     const b = this.built
     this.applyWeather(dt)
-    this.falling?.update(this.reduced ? dt * 0.5 : dt, t)
+    this.island.update(this.reduced ? dt * 0.5 : dt, t)
     if (!this.reduced) {
       // Curtains lean in the wind a little.
       const wind = Math.min(1, (this.outside?.wind_kph ?? 0) / 50)
@@ -1843,7 +1857,7 @@ export class RoomStage {
     this.ornament.dispose()
     this.body?.dispose()
     if (this.vrm) VRMUtils.deepDispose(this.vrm.scene)
-    if (this.falling) this.falling.dispose()
+    this.island.dispose()
     const b = this.built
     b.reflector.dispose()
     b.bulbs.dispose()

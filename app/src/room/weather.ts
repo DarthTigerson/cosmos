@@ -173,7 +173,7 @@ export interface Box {
   z1: number
 }
 
-export function makeRain(box: Box, count: number, wind: number, slow: number): Falling {
+export function makeRain(box: Box, count: number, wind: number, slow: number, len = 0.07): Falling {
   const pos = new Float32Array(count * 6)
   const drops: { x: number; y: number; z: number; v: number }[] = []
   const rnd = seeded(31)
@@ -195,7 +195,6 @@ export function makeRain(box: Box, count: number, wind: number, slow: number): F
         d.x = box.x0 + rnd() * (box.x1 - box.x0)
       }
       if (d.x > box.x1) d.x = box.x0
-      const len = 0.07
       pos.set([d.x, d.y, d.z, d.x - lean * len * 0.5, d.y + len, d.z], i * 6)
     }
     geo.attributes.position.needsUpdate = true
@@ -204,7 +203,7 @@ export function makeRain(box: Box, count: number, wind: number, slow: number): F
   return { object: lines, update, dispose: () => { geo.dispose(); mat.dispose() } }
 }
 
-export function makeSnow(box: Box, count: number, slow: number): Falling {
+export function makeSnow(box: Box, count: number, slow: number, size = 0.022): Falling {
   const pos = new Float32Array(count * 3)
   const rnd = seeded(43)
   const seedX: number[] = []
@@ -216,7 +215,7 @@ export function makeSnow(box: Box, count: number, slow: number): Falling {
   }
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-  const mat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.022, transparent: true, opacity: 0.9, sizeAttenuation: true })
+  const mat = new THREE.PointsMaterial({ color: 0xffffff, size, transparent: true, opacity: 0.9, sizeAttenuation: true })
   const points = new THREE.Points(geo, mat)
   points.frustumCulled = false
   const update = (dt: number, t: number) => {

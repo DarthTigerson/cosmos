@@ -225,43 +225,7 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     g.userData = { id: 'window' }
     room.group.add(g)
     const w = win.x1 - win.x0, h = win.y1 - win.y0, cy = (win.y0 + win.y1) / 2
-    // The sky is set well back so rain and snow can fall between it and the
-    // glass. It is far larger than the opening (the texture is clamped at its
-    // edges, so only the middle shows the picture) so no view through the
-    // window, however oblique, ever sees past its edge.
-    const SKY_W = 40, SKY_H = 16
-    const skyGeo = new THREE.PlaneGeometry(SKY_W, SKY_H)
-    const uv = skyGeo.attributes.uv as THREE.BufferAttribute
-    const pos = skyGeo.attributes.position as THREE.BufferAttribute
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, (pos.getX(i) + (w + 1.2) / 2) / (w + 1.2), (pos.getY(i) + (h + 0.9) / 2) / (h + 0.9))
-    const sky = new THREE.Mesh(skyGeo, mat.sky)
-    sky.position.set(0, cy, -0.7)
-    sky.name = 'sky'
-    // Only the part that was always there can be clicked, not the whole backdrop.
-    const base = THREE.Mesh.prototype.raycast
-    sky.raycast = function (rc, hits) {
-      const n = hits.length
-      base.call(this, rc, hits)
-      for (let i = hits.length - 1; i >= n; i--) {
-        const l = this.worldToLocal(hits[i].point.clone())
-        if (Math.abs(l.x) > (w + 1.2) / 2 || Math.abs(l.y) > (h + 0.9) / 2) hits.splice(i, 1)
-      }
-    }
-    // The backdrop shows only through the opening: a mask in the hole writes
-    // the stencil (and nothing else), the sky and the flash draw only where
-    // it did. Seen from outside the room it is therefore never there.
-    const mask = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp }))
-    mask.position.set(0, cy, -0.05)
-    mask.renderOrder = 1
-    mask.raycast = () => {}
-    g.add(mask)
-    sky.renderOrder = 2
-    g.add(sky)
-    const lightning = new THREE.Mesh(new THREE.PlaneGeometry(SKY_W, SKY_H), flash)
-    lightning.position.set(0, cy, -0.69)
-    lightning.raycast = () => {}
-    lightning.renderOrder = 3
-    g.add(lightning)
+    // No backdrop: through the glass she sees the island and the sea.
     // The frame pieces sit 2 mm into the opening, so their faces never lie in
     // the same plane as the wall's reveal (that flickered as dark stripes).
     if (!win.glassDoor) box(w + 0.12, 0.064, 0.16, mat.trim, 0, win.y0 - 0.028, 0.02, g)
