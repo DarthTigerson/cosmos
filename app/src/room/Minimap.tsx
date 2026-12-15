@@ -9,7 +9,7 @@ import './minimap.css'
 // is dashed. It is drawn from the same rooms as the 3D room (house.ts).
 
 const PX = 12 // pixels per metre
-const R = 75 // radius of the disc, in pixels
+const R = 115 // radius of the disc, in pixels
 
 const TITLES: Record<RoomName, string> = { study: 'Study', bedroom: 'Bedroom', living: 'Living room', hall: 'Hall', kitchen: 'Kitchen', workshop: 'Workshop' }
 

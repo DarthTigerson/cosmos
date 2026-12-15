@@ -1,6 +1,6 @@
 /* Her house in the corner, like a game's minimap (room/Minimap.tsx). */
 .room-minimap { position: absolute; right: 14px; bottom: 14px; z-index: 2; display: grid; justify-items: center; gap: 6px; pointer-events: none; }
-.room-minimap .disc { width: 150px; height: 150px; border-radius: 50%; overflow: hidden; position: relative; background: rgba(18, 23, 38, 0.92); border: 1px solid var(--line, #2a3350); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35); }
+.room-minimap .disc { width: 230px; height: 230px; border-radius: 50%; overflow: hidden; position: relative; background: rgba(18, 23, 38, 0.92); border: 1px solid var(--line, #2a3350); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35); }
 .room-minimap .disc::after { content: ""; position: absolute; inset: 0; border-radius: 50%; box-shadow: inset 0 0 18px 6px rgba(11, 16, 32, 0.95); }
 .room-minimap svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .room-minimap .room { fill: #1c2742; stroke: #33406a; stroke-width: 1; }
@@ -18,4 +18,4 @@
 @keyframes minimap-pulse { 0% { opacity: 0.6; transform: scale(1); } 100% { opacity: 0; transform: scale(2.4); } }
 @media (prefers-reduced-motion: reduce) { .room-minimap .pulse { animation: none; opacity: 0; } }
 .room-minimap .where { font: 500 10.5px/1 var(--mono, ui-monospace, Menlo, monospace); letter-spacing: 0.1em; text-transform: uppercase; color: var(--sys, #8fb3e0); background: rgba(18, 23, 38, 0.92); border: 1px solid var(--line, #2a3350); border-radius: 999px; padding: 4px 10px; }
-@media (max-width: 640px) { .room-minimap .disc { width: 112px; height: 112px; } }
+@media (max-width: 640px) { .room-minimap .disc { width: 150px; height: 150px; } }

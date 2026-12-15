@@ -315,6 +315,12 @@ func (b *Brain) lookAt(ctx context.Context, id string) map[string]any {
 		res["went_to"] = "your " + r.Name
 	}
 	b.setRoomChoice(lookingKey, id, 3*time.Minute)
+	// In the mirror she sees herself: what she has on is known for sure,
+	// whatever the still makes of it.
+	if id == "mirror" {
+		o := b.outfit()
+		res["you_are_wearing"] = o.Name + ": " + o.Words
+	}
 	if img := b.askEyes(ctx, id, false, wait); img != "" {
 		b.eyes.mu.Lock()
 		b.eyes.last.image, b.eyes.last.at = img, b.Now()
@@ -440,7 +446,7 @@ func (b *Brain) HerRoom() RoomView {
 		"bookshelf": b.shelfStatus(reading),
 		"radio":     b.radioStatus(now),
 		"window":    b.windowStatus(now),
-		"mirror":    "Not built yet. Soon she can see herself here.",
+		"mirror":    "Where she sees herself, in her " + strings.ToLower(b.outfit().Name) + ".",
 		"bed":       b.bedStatus(asleep),
 		"wardrobe":  "Wearing her " + strings.ToLower(b.outfit().Name) + ".",
 		"door":      doorStatus(cfg.UserName, lastTalk, now),
