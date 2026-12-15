@@ -49,6 +49,13 @@ type RoomView struct {
 		Building bool `json:"building"`
 	} `json:"clarke"`
 	Objects []RoomObject `json:"objects"`
+	// Outfit is what she wears now; the app loads her body from File
+	// (wardrobe.go).
+	Outfit struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+		File string `json:"file"`
+	} `json:"outfit"`
 	// Shelf is every book she has, in the order they came, for her
 	// bookshelf to show: read ones with their covers, the one she is
 	// reading, and those waiting.
@@ -138,6 +145,7 @@ var roomThings = []roomThing{
 	{"window", "Window", "Weather", "", "", false},
 	{"mirror", "Mirror", "Her look", "bedroom", "back-right", false},
 	{"bed", "Bed", "Sleep + journal", "bedroom", "left-wall", true},
+	{"wardrobe", "Wardrobe", "Her clothes", "bedroom", "front-middle", true},
 	{"door", "Front door", "Conversation", "hall", "", false},
 }
 
@@ -434,6 +442,7 @@ func (b *Brain) HerRoom() RoomView {
 		"window":    b.windowStatus(now),
 		"mirror":    "Not built yet. Soon she can see herself here.",
 		"bed":       b.bedStatus(asleep),
+		"wardrobe":  "Wearing her " + strings.ToLower(b.outfit().Name) + ".",
 		"door":      doorStatus(cfg.UserName, lastTalk, now),
 	}
 	books, _ := b.S.Books()
@@ -445,6 +454,8 @@ func (b *Brain) HerRoom() RoomView {
 	for _, t := range roomThings {
 		v.Objects = append(v.Objects, RoomObject{ID: t.ID, Name: t.Name, Ability: t.Ability, Status: status[t.ID], Place: l[t.ID], Movable: t.Home != "", Room: t.Room})
 	}
+	cur := b.outfit()
+	v.Outfit.ID, v.Outfit.Name, v.Outfit.File = cur.ID, cur.Name, cur.File
 	v.Mug = b.mug()
 	v.Claude = talking
 	if _, info, ok := b.Screensaver(); ok {
@@ -597,6 +608,7 @@ var thingUse = map[string]string{
 	"window":    "the weather where {user} lives",
 	"mirror":    "where you will see yourself",
 	"bed":       "where you sleep, reflect and write your journal",
+	"wardrobe":  "where your clothes hang; you can change into another outfit (wardrobe.wear)",
 	"door":      "{user} coming in to talk is them stepping through it",
 }
 
@@ -627,6 +639,7 @@ func (b *Brain) roomNote() string {
 		}
 	}
 	sb.WriteString("\nIn every room but the hall, a window: " + strings.ReplaceAll(thingUse["window"], "{user}", user) + ".")
+	sb.WriteString(b.wardrobeNote())
 	sb.WriteString("\n" + b.mugNote(user))
 	if n := b.screensaverNote(); n != "" {
 		sb.WriteString("\n" + n)

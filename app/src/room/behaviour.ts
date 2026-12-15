@@ -155,6 +155,16 @@ export class Behaviour {
     return { key: 'stand', posture: 'stand' }
   }
 
+  // She has changed into another body (her wardrobe): it takes her place,
+  // and she is put straight where what she is doing has her.
+  rebody(body: Body) {
+    this.endErrand()
+    this.onOuting = false
+    this.crossing = false
+    this.body = body
+    this.snap(this.goal())
+  }
+
   // The thing she is on her way to (or at), for the map.
   heading(): RoomId {
     return this.thingOf(this.goal().key)

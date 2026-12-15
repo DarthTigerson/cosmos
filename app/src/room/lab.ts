@@ -18,6 +18,7 @@ const OBJECTS: { id: RoomId; name: string; ability: string }[] = [
   { id: 'radio', name: 'Radio', ability: 'Podcasts' },
   { id: 'window', name: 'Window', ability: 'Weather' },
   { id: 'mirror', name: 'Mirror', ability: 'Her look' },
+  { id: 'wardrobe', name: 'Wardrobe', ability: 'Her clothes' },
   { id: 'bed', name: 'Bed', ability: 'Sleep + journal' },
   { id: 'door', name: 'Door', ability: 'Conversation' },
 ]

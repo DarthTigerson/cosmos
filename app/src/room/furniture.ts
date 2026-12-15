@@ -576,6 +576,21 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     for (const s of [-1, 1]) cyl(0.012, 0.012, 0.26, mat.brass, s * 0.24, 0.13, 0, g)
   }
 
+  // ---------- wardrobe: her clothes ----------
+  {
+    // Built from its back against the wall (z 0) to its doors (z 0.58).
+    const g = movable('wardrobe')
+    const W = 1.1, H = 2.02, D = 0.58
+    rounded(W, H, D, 0.02, mat.walnut, 0, 0, D / 2, g)
+    rounded(W + 0.06, 0.06, D + 0.04, 0.02, mat.walnut, 0, H, D / 2, g) // cornice
+    const door = M(0x6e4a2e, { roughness: 0.7 })
+    for (const s of [-1, 1]) {
+      box(W / 2 - 0.03, H - 0.16, 0.02, door, s * (W / 4), 0.08 + (H - 0.16) / 2, D + 0.01, g)
+      box(0.018, 0.22, 0.03, mat.brass, s * 0.05, 1.05, D + 0.035, g)
+    }
+    box(0.01, H - 0.16, 0.025, mat.walnut, 0, 0.08 + (H - 0.16) / 2, D + 0.012, g)
+  }
+
   // ---------- bed, nightstand, fairy lights ----------
   const shadesBed: THREE.MeshStandardMaterial[] = []
   let bedLamp: THREE.PointLight

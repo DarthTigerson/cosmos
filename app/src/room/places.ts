@@ -47,6 +47,7 @@ export function spotOf(id: string, side: number): Spot {
     case 'bookshelf': return { stand: [0, 0.95], look: [0, 1.3, 0.19] }
     case 'radio': return { stand: [0, 1.2], look: [0, 0.7, 0.55] }
     case 'mirror': return { stand: [-0.3, 1.2], look: [0, 1.45, 0.15] }
+    case 'wardrobe': return { stand: [0, 1.15], look: [0, 1.3, 0.6] }
     case 'bed': return { stand: [side * 1.4, 1.37], look: [0, 0.4, 1.12] }
     case 'window': return { stand: [0, 0.9], look: [0, 1.5, 0] }
     default: return { stand: [0.88, 0], look: [0, 1.3, 0] } // door

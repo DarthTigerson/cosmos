@@ -88,7 +88,7 @@ export const ROOMS: Record<RoomName, RoomDef> = {
       'back-right': { x: 3.35, z: 0, yaw: 0 },
       'front-middle': { x: 2.2, z: 3.96, yaw: Math.PI },
     },
-    objects: { bed: 'left-wall', mirror: 'back-right' },
+    objects: { bed: 'left-wall', mirror: 'back-right', wardrobe: 'front-middle' },
   },
   // Glass doors to the garden behind, the TV and armchair to one side, her
   // shelves along the left wall; the hall through the right wall.

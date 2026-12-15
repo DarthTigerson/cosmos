@@ -2519,7 +2519,7 @@ func TestUnwriteDropsOneOfHerRules(t *testing.T) {
 func TestHerRoom(t *testing.T) {
 	r := newRig(t)
 	room := r.b.HerRoom()
-	if room.Clarke.At != "computer" || len(room.Objects) != 8 {
+	if room.Clarke.At != "computer" || len(room.Objects) != 9 {
 		t.Fatalf("unexpected room: %+v", room)
 	}
 	r.say("hello")
@@ -2576,6 +2576,47 @@ func TestShePutsThingsWhereSheWants(t *testing.T) {
 	}
 	note := r.b.roomNote()
 	for _, want := range []string{"In your living room:", "Radio, at the front, in the middle", "TV, against the right wall", "In your bedroom:", "Mirror, against the back wall, on the left", "In your study:\n- Computer, against the wall across from the window"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("note lacks %q: %s", want, note)
+		}
+	}
+}
+
+func TestSheChangesHerOutfit(t *testing.T) {
+	r := newRig(t)
+	if got := r.b.outfit().ID; got != "space-suit" {
+		t.Fatalf("default outfit %q", got)
+	}
+	res, err := r.b.wearOutfit("dress")
+	if err != nil || res["now_wearing"] != "Red dress" || res["was"] != "Space suit" {
+		t.Fatalf("wear: %v %v", res, err)
+	}
+	if got := r.b.outfit().ID; got != "dress" || r.b.S.Get(outfitKey) != "dress" {
+		t.Fatalf("outfit %q", got)
+	}
+	if _, err := r.b.wearOutfit("tutu"); err == nil || r.b.outfit().ID != "dress" {
+		t.Errorf("unknown outfit accepted: %v", err)
+	}
+	if res, err := r.b.wearOutfit("dress"); err != nil || res["changed"] != false {
+		t.Errorf("same outfit: %v %v", res, err)
+	}
+	// An id no longer in the wardrobe falls back to the default.
+	r.b.S.Set(outfitKey, "gone")
+	if r.b.outfit().ID != "space-suit" {
+		t.Error("unknown stored outfit did not fall back")
+	}
+	if _, err := r.b.wearOutfit("long-hair"); err != nil {
+		t.Fatal(err)
+	}
+	v := r.b.HerRoom()
+	if v.Outfit.ID != "long-hair" || v.Outfit.Name != "White and gold gown" || v.Outfit.File != "./bodies/long-hair.vrm" || r.b.OutfitFile() != v.Outfit.File {
+		t.Errorf("view outfit: %+v", v.Outfit)
+	}
+	if v.Clarke.At != "wardrobe" {
+		t.Errorf("she is at %q", v.Clarke.At)
+	}
+	note := r.b.roomNote()
+	for _, want := range []string{"In your bedroom:", "Wardrobe, at the front, in the middle", "You are wearing: White and gold gown", "Red dress:", "wardrobe.wear"} {
 		if !strings.Contains(note, want) {
 			t.Errorf("note lacks %q: %s", want, note)
 		}

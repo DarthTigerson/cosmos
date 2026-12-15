@@ -17,6 +17,7 @@ import (
 type StepCall struct {
 	Tool        string `json:"tool"`
 	Place       string `json:"place,omitempty"`
+	Outfit      string `json:"outfit,omitempty"`
 	Query       string `json:"query,omitempty"`
 	Brief       string `json:"brief,omitempty"`
 	Name        string `json:"name,omitempty"`
@@ -38,7 +39,7 @@ type StepCall struct {
 	Items []string        `json:"items,omitempty"`
 }
 
-var toolNames = []string{"weather.now", "memory.search", "people.find", "calendar.list", "calendar.find", "calendar.add", "calendar.remove", "web.search", "web.read", "web.picture", "people.picture", "lists.add", "lists.show", "lists.done", "lists.remove", "podcasts.heard", "podcasts.listen", "podcasts.find", "books.read", "self.check", "room.go", "room.look", "room.move", "room.rest", "room.mug", "room.coffee", "tv.play", "tv.stop", "tv.find", "sleep.now", "workshop.build", "workshop.ask_claude", "workshop.screensaver", "workshop.show", "workshop.stop", "workshop.improve"}
+var toolNames = []string{"weather.now", "memory.search", "people.find", "calendar.list", "calendar.find", "calendar.add", "calendar.remove", "web.search", "web.read", "web.picture", "people.picture", "lists.add", "lists.show", "lists.done", "lists.remove", "podcasts.heard", "podcasts.listen", "podcasts.find", "books.read", "self.check", "room.go", "room.look", "room.move", "wardrobe.wear", "room.rest", "room.mug", "room.coffee", "tv.play", "tv.stop", "tv.find", "sleep.now", "workshop.build", "workshop.ask_claude", "workshop.screensaver", "workshop.show", "workshop.stop", "workshop.improve"}
 
 const toolHelp = `- weather.now: the weather now, today and tomorrow for a place, compared with her own log of recent days. Args: place (leave empty for the home location).
 - memory.search: look up what she remembers. Args: query.
@@ -56,7 +57,7 @@ const toolHelp = `- weather.now: the weather now, today and tomorrow for a place
 - books.read: what she took from the books she has read, which the user gave her, with the book's own words where they match. Args: query (the topic or words to find; leave empty to see what she read lately).
 - podcasts.listen: queue an older episode of a show she follows, when they ask her to listen to it. Args: query (words from the episode's title, or its date).
 - self.check: how she herself has been running today: which of her models are up, which of her tools failed and why, how often her replies needed fixing, how slow her voice is, and what moved her mood. Use it when they ask whether she is okay, what went wrong, why something did not work, or about her logs or how she is running. Not for small talk about her feelings. No args.
-- room.go: walk over to something in her home, through the hall if it is in another room. Args: name (computer, tv, bookshelf, radio, window, mirror, bed or door).
+- room.go: walk over to something in her home, through the hall if it is in another room. Args: name (computer, tv, bookshelf, radio, window, mirror, bed, wardrobe or door).
 - room.look: look at something in her home through her own eyes, and see it; she walks to its room first if she is not in it. Use it when they ask her to look at, or what she sees in, her home or something in it. Args: name (as for room.go).
 - room.rest: lie down on her bed for a while, awake, and keep talking from there. Use it when they ask her to lie down or rest without sleeping. No args.
 - tv.play: put something on her TV from the Jellyfin library of films and shows, and watch it. Use it when they ask her to put something on, play or watch a film, show or episode. Args: query (the title, or a few words of it; leave empty for "put something on" to pick any).
@@ -69,7 +70,8 @@ const toolHelp = `- weather.now: the weather now, today and tomorrow for a place
 - workshop.stop: stop the build she has going, when they ask her to stop or leave it. What is made so far is kept. No args.
 - workshop.show: show them the 3D models in her newest build (shapes JSON, OBJ or STL files): each is drawn from outside her universe and the picture goes under her reply, where they can click it to turn the model round in 3D. She sees the pictures as she writes. Use it when they ask to see, or for screenshots or pictures of, something 3D she built. No args.
 - workshop.screensaver: put the page from her newest build on her desk monitor as her screensaver, shown whenever nobody is using it. Only a page drawn on a canvas works. Use it when they ask her to use what she built as her screensaver, or when she wants to herself. No args.
-- room.move: move a piece of furniture to another place in the room of her home it is in. It is her home: she may rearrange it when she wants or when asked. Args: name (computer, tv, bookshelf, radio, mirror or bed), place: in the study (computer) back-left, under-window, back-right, right-side or front-middle; in the bedroom (bed, mirror) left-wall, back-left, back-right or front-middle; in the living room (tv, bookshelf, radio) back-left, back-right, left-wall, front-left, right-side or front-middle.
+- wardrobe.wear: change into another outfit from her wardrobe in her bedroom. Use it when they ask her to change clothes or try something on, or when she wants to. Args: outfit (space-suit = Space suit, outfit-1105 = White coat, outfit-25 = Black jacket, long-hair = White and gold gown, dress = Red dress).
+- room.move: move a piece of furniture to another place in the room of her home it is in. It is her home: she may rearrange it when she wants or when asked. Args: name (computer, tv, bookshelf, radio, mirror, bed or wardrobe), place: in the study (computer) back-left, under-window, back-right, right-side or front-middle; in the bedroom (bed, mirror, wardrobe) left-wall, back-left, back-right or front-middle (the bed and wardrobe only fit left-wall and front-middle); in the living room (tv, bookshelf, radio) back-left, back-right, left-wall, front-left, right-side or front-middle.
 - room.mug: carry her mug (amber, "World's Best Daughter", a present from the user) somewhere else in her room, or pick it up and hold it. Only she moves it. Args: place (desk, nightstand, windowsill, bookshelf, tv, radio or hand).
 - room.coffee: make herself a coffee in her mug and hold it, when they ask her to have one or join them for a coffee, or when she fancies one. No args.
 - lists.add: put things on one of their lists. Args: list ("shopping", "to-do", or any name they use), items (each thing as its own short entry, in their words).
@@ -244,6 +246,9 @@ func (b *Brain) runTool(ctx context.Context, c StepCall) (any, error) {
 
 	case "room.move":
 		return b.moveThing(c.Name, c.Place)
+
+	case "wardrobe.wear":
+		return b.wearOutfit(c.Outfit)
 
 	case "room.mug":
 		return b.moveMug(c.Place)

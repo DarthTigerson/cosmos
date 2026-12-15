@@ -60,7 +60,7 @@ export interface Report {
   lowest: Record<string, { n: number; mean: number; min: number; max: number }>
 }
 
-const OBJECTS: RoomId[] = ['computer', 'tv', 'bookshelf', 'radio', 'window', 'mirror', 'bed', 'door']
+const OBJECTS: RoomId[] = ['computer', 'tv', 'bookshelf', 'radio', 'window', 'mirror', 'bed', 'door', 'wardrobe']
 const STEP_MS = 1000 / 30 + 0.05
 // Clips in which her arms may be out to the sides.
 const ARMS_OUT = new Set<string>(['stretch', 'wave', 'neck-stretch', 'yawn', 'look-around'])

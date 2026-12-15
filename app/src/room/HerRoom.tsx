@@ -24,6 +24,7 @@ const OBJECTS: { id: RoomId; name: string; ability: string; about: string }[] = 
   { id: 'window', name: 'Window', ability: 'Weather', about: 'A glance at the weather where you live.' },
   { id: 'mirror', name: 'Mirror', ability: 'Her look', about: 'Soon: she can see herself and ask for changes to her look.' },
   { id: 'bed', name: 'Bed', ability: 'Sleep + journal', about: 'Where she sleeps, reflects and writes her journal.' },
+  { id: 'wardrobe', name: 'Wardrobe', ability: 'Her clothes', about: 'Her outfits. She changes into another when she likes, or when you ask.' },
   { id: 'door', name: 'Door', ability: 'Conversation', about: 'A conversation is you stepping into her room.' },
 ]
 
@@ -94,8 +95,11 @@ export function HerRoom({ attending, typing = false, thinking = false, replying 
     s.onTvEnded = (id) => {
       api('/api/tv/ended', { method: 'POST', body: { item_id: id } }).catch((e) => console.warn(`Her room: could not report the end of the video: ${(e as Error).message}`))
     }
-    void s.load('./nova.vrm')
+    // Her body comes with the outfit she wears (below); if the core does
+    // not answer, she comes in her usual one.
+    const fallback = window.setTimeout(() => s.dressed || void s.wear('./nova.vrm'), 6000)
     return () => {
+      window.clearTimeout(fallback)
       off()
       setRoomStage(null)
       s.dispose()
@@ -124,6 +128,12 @@ export function HerRoom({ attending, typing = false, thinking = false, replying 
     return onHerSpeaking((on) => stage.current?.setSpeaking(on))
   }, [])
   useEffect(() => stage.current?.setActivity(live?.clarke.activity), [live?.clarke.activity])
+  // What she wears: the first answer brings her in it; a change later has
+  // her change at her wardrobe.
+  const outfit = live ? live.outfit?.file || './nova.vrm' : null
+  useEffect(() => {
+    if (outfit) void stage.current?.wear(outfit)
+  }, [outfit, host])
   // Something from Jellyfin plays on her TV: the stream comes through the
   // core, so the app never holds the Jellyfin key.
   const tv = live?.tv

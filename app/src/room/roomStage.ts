@@ -30,7 +30,7 @@ import { type Falling, type Outside, type SkyKind, coverOf, makeRain, makeSnow, 
 // The look is the approved three.js mockup; the objects are in furniture.ts,
 // the surfaces in textures.ts, the weather in weather.ts, her life in life.ts.
 
-export type RoomId = 'computer' | 'tv' | 'bookshelf' | 'radio' | 'window' | 'mirror' | 'bed' | 'door'
+export type RoomId = 'computer' | 'tv' | 'bookshelf' | 'radio' | 'window' | 'mirror' | 'bed' | 'door' | 'wardrobe'
 
 export interface RoomLabel {
   id: RoomId
@@ -906,54 +906,128 @@ export class RoomStage {
   // Told when she goes into another room.
   onRoom: (room: RoomName) => void = () => {}
 
+  // Her body (an outfit's model, see her wardrobe): loaded with the clips
+  // for what she is doing now first, the rest following; null if it would
+  // not load.
+  private async loadBody(url: string): Promise<{ vrm: VRM; bank: ClipBank } | null> {
+    const loader = new GLTFLoader()
+    loader.register((parser) => new VRMLoaderPlugin(parser))
+    const gltf = await loader.loadAsync(url)
+    if (this.disposed) return null
+    const vrm = gltf.userData.vrm as VRM | undefined
+    if (!vrm) throw new Error(`${url} has no VRM in it`)
+    VRMUtils.rotateVRM0(vrm)
+    vrm.scene.traverse((o) => {
+      o.frustumCulled = false
+      const mesh = o as THREE.Mesh
+      if (mesh.isMesh) mesh.castShadow = mesh.receiveShadow = true
+    })
+    // She is not shown until the first clip is in, so she is never seen in
+    // the arms-out pose.
+    const bank = new ClipBank(vrm)
+    bank.onFail = (name, why) => console.warn(`Her room: clip ${name} failed to load: ${why}`)
+    const first = this.clipsFor(this.inputs.activity)
+    await Promise.all([bank.want(first[0]), bank.want('walk'), bank.want('idle-female')])
+    if (this.disposed) {
+      VRMUtils.deepDispose(vrm.scene)
+      return null
+    }
+    void bank.warm([...first, ...this.clipsFor('idle'), ...this.clipsFor('talking'), ...this.clipsFor('resting'), ...this.clipsFor('asleep'), ...(Object.keys(SPECS) as ClipName[])])
+    return { vrm, bank }
+  }
+
+  // What she wears: the first call brings her in; a later one has her change
+  // at her wardrobe. The new body loads while she walks there; once she
+  // stands at it (or lies in bed, or after a while) the picture dims for a
+  // moment and she is in the other outfit.
+  private wearing = ''
+  private wearTurn = 0
+  // Whether she has been given a body to come in yet.
+  get dressed() {
+    return this.wearing !== ''
+  }
+  async wear(url: string) {
+    if (url === this.wearing) return
+    this.wearing = url
+    if (!this.vrm) return this.load(url)
+    const turn = ++this.wearTurn
+    let next: { vrm: VRM; bank: ClipBank } | null = null
+    try {
+      next = await this.loadBody(url)
+    } catch (e) {
+      console.warn(`Her room: the outfit ${url} could not be loaded; she keeps what she has on. ${(e as Error).message}`)
+    }
+    if (!next) return
+    if (turn !== this.wearTurn) {
+      VRMUtils.deepDispose(next.vrm.scene)
+      return
+    }
+    const began = performance.now()
+    const ready = () => {
+      const b = this.body
+      if (!b || b.posture !== 'stand') return true
+      const s = this.spot('wardrobe').pos
+      return roomOf('wardrobe', this.built.current) === this.built.current && b.clip !== 'walk' && Math.hypot(b.x - s.x, b.z - s.z) < 0.5
+    }
+    while (!this.disposed && turn === this.wearTurn && !ready() && performance.now() - began < 45000) await new Promise((r) => setTimeout(r, 200))
+    if (this.disposed || turn !== this.wearTurn) {
+      VRMUtils.deepDispose(next.vrm.scene)
+      return
+    }
+    this.smart.dim(true)
+    await new Promise((r) => setTimeout(r, 450))
+    this.install(next.vrm, next.bank)
+    this.smart.dim(false)
+  }
+
   async load(url: string) {
     try {
-      const loader = new GLTFLoader()
-      loader.register((parser) => new VRMLoaderPlugin(parser))
-      const gltf = await loader.loadAsync(url)
-      if (this.disposed) return
-      const vrm = gltf.userData.vrm as VRM | undefined
-      if (!vrm) throw new Error(`${url} has no VRM in it`)
-      VRMUtils.rotateVRM0(vrm)
-      vrm.scene.traverse((o) => {
-        o.frustumCulled = false
-        const mesh = o as THREE.Mesh
-        if (mesh.isMesh) mesh.castShadow = mesh.receiveShadow = true
-      })
-      this.modelYaw = vrm.meta?.metaVersion === '0' ? Math.PI : 0
-      // The clips for what she is doing now come first, the rest follow; she
-      // is not shown until the first of them is in, so she is never seen in
-      // the arms-out pose.
-      const bank = new ClipBank(vrm)
-      bank.onFail = (name, why) => console.warn(`Her room: clip ${name} failed to load: ${why}`)
-      const first = this.clipsFor(this.inputs.activity)
-      await Promise.all([bank.want(first[0]), bank.want('walk')])
-      if (this.disposed) {
-        VRMUtils.deepDispose(vrm.scene)
-        return
-      }
-      void bank.warm([...first, ...this.clipsFor('idle'), ...this.clipsFor('talking'), ...this.clipsFor('resting'), ...this.clipsFor('asleep'), ...(Object.keys(SPECS) as ClipName[])])
-      const body = new Body(vrm, bank, this.nav, this.modelYaw)
-      body.onChange = (clip, why) => this.onClip(clip, why)
-      this.body = body
-      this.behaviour = new Behaviour(body, this.world())
-      this.behaviour.set(this.inputs)
-      this.book = new BookProp(vrm)
-      this.behaviour.onBook = (on) => this.book?.show(on)
-      this.mugArm = new MugArm(vrm, this.reduced)
-      this.mugDrawn = ''
-      this.scene.add(vrm.scene)
-      this.scene.remove(this.stand)
-      if (vrm.lookAt) vrm.lookAt.target = this.gaze
-      this.life = new Life(vrm, this.reduced)
-      this.fl.addParts(vrm)
-      this.vrm = vrm
-      this.dressBook()
+      this.wearing = url
+      const loaded = await this.loadBody(url)
+      if (!loaded) return
+      this.install(loaded.vrm, loaded.bank)
       this.onReady()
     } catch (e) {
       // The capsule stays; the room still works without her model.
       console.warn(`Her room: her model or idle clip could not be loaded, a capsule stands in. ${(e as Error).message}`)
     }
+  }
+
+  // Puts a body in the room as her: the first, or in place of the one she had.
+  private install(vrm: VRM, bank: ClipBank) {
+    const old = this.body
+    const oldVrm = this.vrm
+    this.modelYaw = vrm.meta?.metaVersion === '0' ? Math.PI : 0
+    const body = new Body(vrm, bank, this.nav, this.modelYaw)
+    body.onChange = (clip, why) => this.onClip(clip, why)
+    this.body = body
+    if (old && this.behaviour) {
+      // Changed clothes: the new body stands where the old one was, and
+      // what she was doing carries on.
+      body.place(old.x, old.z, old.yaw, old.posture)
+      this.behaviour.rebody(body)
+    } else {
+      this.behaviour = new Behaviour(body, this.world())
+      this.behaviour.set(this.inputs)
+    }
+    const wasReading = this.book?.visible ?? false
+    this.book?.dispose()
+    this.book = new BookProp(vrm)
+    this.book.show(wasReading)
+    this.behaviour.onBook = (on) => this.book?.show(on)
+    this.mugArm = new MugArm(vrm, this.reduced)
+    this.mugDrawn = ''
+    this.scene.add(vrm.scene)
+    this.scene.remove(this.stand)
+    if (oldVrm) {
+      this.scene.remove(oldVrm.scene)
+      VRMUtils.deepDispose(oldVrm.scene)
+    }
+    if (vrm.lookAt) vrm.lookAt.target = this.gaze
+    this.life = new Life(vrm, this.reduced)
+    this.fl.addParts(vrm)
+    this.vrm = vrm
+    this.dressBook()
   }
 
   // The clips to have ready for an activity, the first of them at once.

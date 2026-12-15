@@ -181,13 +181,22 @@ func (s *Server) herModelPath() string {
 		exe = real
 	}
 	dir := filepath.Dir(exe)
-	for _, p := range []string{
-		filepath.Join(dir, "..", "..", "app", "dist", "nova.vrm"),
-		filepath.Join(dir, "..", "..", "app", "public", "nova.vrm"),
-		filepath.Join(dir, "nova.vrm"),
-	} {
-		if st, err := os.Stat(p); err == nil && !st.IsDir() {
-			return p
+	// The outfit she wears now, then the one she has always worn.
+	files := []string{"nova.vrm"}
+	if s.B != nil {
+		if f := strings.TrimPrefix(s.B.OutfitFile(), "./"); f != "" && f != "nova.vrm" {
+			files = []string{f, "nova.vrm"}
+		}
+	}
+	for _, f := range files {
+		for _, p := range []string{
+			filepath.Join(dir, "..", "..", "app", "dist", f),
+			filepath.Join(dir, "..", "..", "app", "public", f),
+			filepath.Join(dir, f),
+		} {
+			if st, err := os.Stat(p); err == nil && !st.IsDir() {
+				return p
+			}
 		}
 	}
 	return ""

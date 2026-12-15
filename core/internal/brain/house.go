@@ -28,7 +28,7 @@ var homeRooms = []homeRoom{
 		{"left-wall", "against the left wall", true},
 		{"back-left", "against the back wall, on the left", false},
 		{"back-right", "in the back right corner", false},
-		{"front-middle", "at the front, in the middle", false},
+		{"front-middle", "at the front, in the middle", true},
 	}},
 	{"living", "living room", []homePlace{
 		{"back-left", "against the back wall, on the left", true},
