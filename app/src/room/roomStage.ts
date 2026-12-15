@@ -1720,24 +1720,38 @@ export class RoomStage {
     this.occRay.far = far
     for (const [id, g] of Object.entries(this.built.groups)) {
       if (id === 'bed' || id === 'computer' || id === 'door' || id === 'window') continue
-      // Hidden on a narrower box than it comes back on, so it does not
-      // flicker while the camera skims its edge.
-      const was = g.visible
-      g.visible = true
-      this.occBox.setFromObject(g).expandByScalar(was ? -0.03 : 0.12)
-      g.visible = was
-      // What she sits or stands in (the armchair is the TV's) always stays.
-      if (this.occBox.containsPoint(chest) || this.occBox.containsPoint(fig.position)) {
-        g.visible = true
-        continue
-      }
-      const hit = this.occRay.ray.intersectBox(this.occBox, this.occHit)
-      g.visible = !(hit && hit.distanceTo(eye) < far - 0.25)
+      // The armchair is a child of the TV but steps aside on its own: the
+      // chair's back can be in the way while the TV across the room is not.
+      const arm = this.built.armchair
+      const pieces: THREE.Object3D[][] = arm.parent === g ? [[arm], g.children.filter((c) => c !== arm)] : [[g]]
+      pieces.forEach((objs, k) => this.occlude(`${id}.${k}`, objs, chest, fig.position, far, dt))
     }
   }
+
+  // Hides a piece of furniture only while its real shape, not its bounding
+  // box, lies between the camera and her; it comes back once the view has
+  // been clear for a moment, so it does not flicker at an edge. What she sits
+  // or stands in always stays.
+  private occlude(key: string, objs: THREE.Object3D[], chest: THREE.Vector3, feet: THREE.Vector3, far: number, dt: number) {
+    const show = (v: boolean) => objs.forEach((o) => (o.visible = v))
+    this.occBox.makeEmpty()
+    for (const o of objs) this.occBox.expandByObject(o)
+    if (this.occBox.containsPoint(chest) || this.occBox.containsPoint(feet)) {
+      this.occClear.set(key, 1)
+      return show(true)
+    }
+    const hit = this.occRay.intersectObjects(objs, true)[0]
+    if (hit && hit.distance < far - 0.25) {
+      this.occClear.set(key, 0)
+      return show(false)
+    }
+    const clear = (this.occClear.get(key) ?? 1) + dt
+    this.occClear.set(key, clear)
+    if (clear > 0.4) show(true)
+  }
+  private occClear = new Map<string, number>()
   private occRay = new THREE.Raycaster()
   private occBox = new THREE.Box3()
-  private occHit = new THREE.Vector3()
 
 
   private updateCamera(dt: number) {
