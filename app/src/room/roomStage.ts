@@ -1587,6 +1587,9 @@ export class RoomStage {
     const b = this.built
     this.applyWeather(dt)
     this.island.update(this.reduced ? dt * 0.5 : dt, t)
+    // The model on the workshop's printer turns slowly in its light.
+    b.holo.rotation.y += dt * (this.reduced ? 0.15 : 0.5)
+    b.holo.position.y = 1.3 + (this.reduced ? 0 : Math.sin(t * 1.3) * 0.03)
     if (!this.reduced) {
       // Curtains lean in the wind a little.
       const wind = Math.min(1, (this.outside?.wind_kph ?? 0) / 50)

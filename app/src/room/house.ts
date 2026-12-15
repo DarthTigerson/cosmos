@@ -25,6 +25,8 @@ export interface Opening {
 
 export interface Doorway extends Opening {
   to: RoomName
+  // An open archway: no door in it.
+  arch?: boolean
   // A door that stays shut: the room behind it is not built yet.
   shut?: boolean
 }
@@ -101,19 +103,20 @@ export const ROOMS: Record<RoomName, RoomDef> = {
     w: 6,
     d: 5,
     window: { x0: 2.0, x1: 3.6, y0: 0.06, y1: 2.15, glassDoor: true },
-    doors: [{ side: 'right', at: 4.5, width: 0.92, to: 'hall' }],
+    doors: [
+      { side: 'right', at: 4.5, width: 0.92, to: 'hall' },
+      { side: 'right', at: 2.25, width: 1.5, to: 'kitchen', arch: true },
+    ],
     places: {
       'back-left': { x: 1.1, z: 0, yaw: 0 },
       'back-right': { x: 4.8, z: 0, yaw: 0 },
       'left-wall': { x: 0, z: 2.1, yaw: Math.PI / 2 },
       'front-left': { x: 0, z: 4.0, yaw: Math.PI / 2 },
-      'right-side': { x: 6, z: 2.3, yaw: -Math.PI / 2 },
       'front-middle': { x: 3.0, z: 4.96, yaw: Math.PI },
     },
     objects: { tv: 'back-right', bookshelf: 'left-wall', radio: 'front-left' },
   },
-  // The front door in the back wall, every room's door along the sides. The
-  // kitchen and the workshop are shut until they are built.
+  // The front door in the back wall, every room's door along the sides.
   hall: {
     name: 'hall',
     title: 'Entrance hall',
@@ -125,19 +128,56 @@ export const ROOMS: Record<RoomName, RoomDef> = {
       { side: 'right', at: 2.55, width: 0.92, to: 'study' },
       { side: 'right', at: 5.5, width: 0.92, to: 'living', slide: -1 },
       { side: 'left', at: 2.0, width: 0.92, to: 'bedroom', slide: -1 },
-      { side: 'left', at: 5.0, width: 0.92, to: 'workshop', shut: true, slide: -1 },
-      { side: 'front', at: 2.0, width: 0.92, to: 'kitchen', shut: true },
+      { side: 'left', at: 5.0, width: 0.92, to: 'workshop', slide: -1 },
+      { side: 'front', at: 2.0, width: 0.92, to: 'kitchen' },
     ],
     places: {},
     objects: {},
   },
-  // Not built yet: only their doors from the hall exist.
-  kitchen: { name: 'kitchen', title: 'Kitchen', w: 4, d: 4, window: null, doors: [], places: {}, objects: {} },
-  workshop: { name: 'workshop', title: 'Workshop', w: 4, d: 6, window: null, doors: [], places: {}, objects: {} },
+  // The counter with her coffee machine under the garden window, the fridge
+  // in the corner, a little table with two chairs; the living room through
+  // an archway in the left wall, the hall through the front.
+  kitchen: {
+    name: 'kitchen',
+    title: 'Kitchen',
+    w: 4,
+    d: 4,
+    window: { x0: 0.5, x1: 1.7, y0: 1.05, y1: 2.05 },
+    doors: [
+      { side: 'left', at: 2.25, width: 1.5, to: 'living', arch: true },
+      { side: 'front', at: 2.0, width: 0.92, to: 'hall' },
+    ],
+    places: {},
+    objects: {},
+  },
+  // Wide glass doors to the garden, the hologram printer in the middle, the
+  // workbench along the right wall, the projection wall on the left and the
+  // shelf of finished builds across the front; the hall through the left wall.
+  workshop: {
+    name: 'workshop',
+    title: 'Workshop',
+    w: 4,
+    d: 6,
+    window: { x0: 1.0, x1: 3.2, y0: 0.06, y1: 2.15, glassDoor: true },
+    doors: [{ side: 'left', at: 5.0, width: 0.92, to: 'hall' }],
+    places: {},
+    objects: {},
+  },
+}
+
+// Fixed things she goes to that are built in, not moved about: where she
+// stands (in the room's frame) and the point she looks at.
+export const FIXED: Record<string, { room: RoomName; stand: [number, number]; look: [number, number, number] }> = {
+  coffee: { room: 'kitchen', stand: [1.75, 0.95], look: [1.75, 1.05, 0.3] },
+  fridge: { room: 'kitchen', stand: [3.45, 1.45], look: [3.45, 1.3, 0.75] },
+  printer: { room: 'workshop', stand: [1.9, 3.85], look: [1.9, 1.35, 2.9] },
+  workbench: { room: 'workshop', stand: [2.85, 2.9], look: [3.6, 0.95, 2.9] },
+  builds: { room: 'workshop', stand: [2.15, 4.9], look: [2.15, 1.2, 5.75] },
+  pictures: { room: 'hall', stand: [3.1, 3.9], look: [3.98, 1.6, 3.9] },
 }
 
 // The rooms that are built and can be walked into.
-export const BUILT: RoomName[] = ['study', 'bedroom', 'living', 'hall']
+export const BUILT: RoomName[] = ['study', 'bedroom', 'living', 'hall', 'kitchen', 'workshop']
 
 // The room each movable thing lives in, and where it starts.
 export function homeOf(id: string): RoomName | undefined {
@@ -150,7 +190,7 @@ export const DEFAULT_PLACE: Record<string, string> = Object.assign({}, ...BUILT.
 export function roomOf(id: string, current: RoomName): RoomName {
   if (id === 'window') return ROOMS[current].window ? current : 'study'
   if (id === 'door') return 'hall'
-  return homeOf(id) ?? current
+  return FIXED[id]?.room ?? homeOf(id) ?? current
 }
 
 // The way from one room to another, as the rooms passed through after the
