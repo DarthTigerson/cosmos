@@ -49,6 +49,8 @@ export class Shelf {
   private books: ShelfBook[] | null = null
   private owned: { dispose(): void }[] = []
   private fallbackRnd: (() => () => number) | null = null
+  // The little stack of books on her desk, drawn into a group the desk gives.
+  private desk: THREE.Group | null = null
   private palette = [0x9c3d35, 0x2f5f7a, 0xd3b06a, 0x4f6b46, 0x6d4a7a, 0xc8bba4, 0x34394a, 0xb36b3e, 0x8c2f3a]
   // Called when a cover turns up after the shelf was built, so what shows
   // (including her book in hand) can be refreshed.
@@ -63,6 +65,13 @@ export class Shelf {
   useFallback(make: () => () => number) {
     this.fallbackRnd = make
     if (!this.books) this.build()
+  }
+
+  // Where the desk stack goes: a group on her desk top, its origin on the
+  // desk (y 0 is the surface). The newest books on the shelf lie in it.
+  setDesk(group: THREE.Group) {
+    this.desk = group
+    this.buildDesk()
   }
 
   set(books: ShelfBook[] | null) {
@@ -119,6 +128,7 @@ export class Shelf {
     for (const o of this.owned) o.dispose()
     this.owned = []
     this.root.clear()
+    this.desk?.clear()
   }
 
   private mat(color: THREE.ColorRepresentation, map: THREE.Texture | null = null) {
@@ -209,8 +219,44 @@ export class Shelf {
     return tex
   }
 
+  // A book lying face up with its spine to the left: pages on three edges,
+  // the cover on top (a real one if it is loaded), the spine's colour.
+  private lying(book: ShelfBook | null, color: number, w: number, d: number, t: number, y: number, yaw: number, x = 0) {
+    const base = book ? this.covers.get(book.id)?.hue ?? colourOf(book.id) : new THREE.Color(color)
+    const cloth = this.mat(base)
+    const pages = this.mat(0xe8dfc8)
+    const top = book ? this.mat(0xffffff, this.face(book, base)) : cloth
+    // +x, -x (the spine), +y, -y, +z, -z
+    const mesh = this.box(w, t, d, [pages, cloth, top, cloth, pages, pages], x, y + t / 2, 0)
+    mesh.rotation.y = yaw
+    this.desk!.add(mesh)
+    return mesh
+  }
+
+  // The newest books she has not got in hand, three of them, or plain
+  // ones when she has none.
+  private buildDesk() {
+    if (!this.desk) return
+    this.desk.clear()
+    const mine = (this.books ?? []).filter((b) => !b.reading).slice(-3)
+    const plain = [0x9c3d35, 0x2f5f7a, 0xd3b06a]
+    const n = mine.length ? mine.length : 2
+    // A hair above the desk and above each other: nothing shares a plane.
+    let y = 0.002
+    for (let i = 0; i < n; i++) {
+      const b = mine[i] ?? null
+      const seed = b ? b.id : i + 3
+      const t = 0.026 + hash(seed + 21) * 0.012
+      const w = 0.14 + hash(seed + 23) * 0.025
+      const d = 0.2 + hash(seed + 25) * 0.04
+      this.lying(b, plain[i], w, d, t, y, 0.2 - i * 0.17 + (hash(seed + 27) - 0.5) * 0.1, (hash(seed + 29) - 0.5) * 0.015)
+      y += t + 0.002
+    }
+  }
+
   private build() {
     this.clear()
+    this.buildDesk()
     if (!this.books) {
       if (this.fallbackRnd) this.buildFallback(this.fallbackRnd())
       return

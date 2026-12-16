@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { HOUSE } from './house'
 import { canvasTex, seeded } from './textures'
 import { makeRain, makeSnow, type Falling } from './weather'
@@ -112,22 +113,49 @@ export function buildIsland(): Island {
     group.add(r)
   }
 
-  // Bushes on the lawn, away from the walls.
-  const leafMat = keep(new THREE.MeshStandardMaterial({ color: 0x3f6e3a, roughness: 0.95, flatShading: true }))
-  const bushGeo = keep(new THREE.IcosahedronGeometry(1, 0))
-  let bushes = 0
+  // Bushes on the lawn, away from the walls. Each is a clump of lobes in
+  // several greens; the clumps of every bush are one instanced mesh.
   const bushAt: { x: number; z: number; r: number }[] = []
-  for (let tries = 0; tries < 80 && bushes < 9; tries++) {
+  const bushSizes: number[] = []
+  for (let tries = 0; tries < 80 && bushAt.length < 9; tries++) {
     const p = onRing(LAWN.rx, LAWN.rz, 0.72 + rnd() * 0.22)
     if (nearHouse(p.x, p.z, 2.6)) continue
-    const b = new THREE.Mesh(bushGeo, leafMat)
     const s = 0.45 + rnd() * 0.5
-    b.scale.set(s, s * 0.8, s)
-    b.position.set(p.x, LAWN_Y + s * 0.6, p.z)
-    b.castShadow = b.receiveShadow = true
-    group.add(b)
     bushAt.push({ x: p.x, z: p.z, r: s * 0.9 })
-    bushes++
+    bushSizes.push(s)
+  }
+  // What the rest of the garden's planting draws on, apart from the draws
+  // above so the bushes stay where they were.
+  const prnd = seeded(401)
+  const tint = (lo: number, hi: number) => new THREE.Color().setHSL(0.24 + prnd() * 0.06, 0.4 + prnd() * 0.15, lo + prnd() * (hi - lo))
+  const lobe = keep(new THREE.IcosahedronGeometry(1, 1))
+  const foliage = keep(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true }))
+  // A set of lobes drawn as one mesh: [x, y, z, radius, squash] in the group's frame.
+  const clumps = (list: [number, number, number, number, number][], lo: number, hi: number) => {
+    const mesh = new THREE.InstancedMesh(lobe, foliage, list.length)
+    const m = new THREE.Matrix4()
+    list.forEach(([x, y, z, r, sq], i) => {
+      m.compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(prnd() * 3, prnd() * 3, prnd() * 3)), new THREE.Vector3(r, r * sq, r))
+      mesh.setMatrixAt(i, m)
+      // Lower lobes are darker, as the inside of a crown is.
+      mesh.setColorAt(i, tint(lo, hi).multiplyScalar(0.75 + Math.min(1, y / 4) * 0.35))
+    })
+    mesh.castShadow = mesh.receiveShadow = true
+    group.add(mesh)
+    return mesh
+  }
+  {
+    const list: [number, number, number, number, number][] = []
+    bushAt.forEach((b, i) => {
+      const s = bushSizes[i]
+      const n = 5
+      for (let k = 0; k < n; k++) {
+        const a = (k / n) * Math.PI * 2 + prnd()
+        const off = k === 0 ? 0 : s * 0.5
+        list.push([b.x + Math.cos(a) * off, LAWN_Y + s * (k === 0 ? 0.75 : 0.5), b.z + Math.sin(a) * off, s * (k === 0 ? 0.7 : 0.5 + prnd() * 0.15), 0.85])
+      }
+    })
+    clumps(list, 0.17, 0.3)
   }
 
   // ---------- the garden ----------
@@ -150,12 +178,65 @@ export function buildIsland(): Island {
     const s = add(new THREE.Mesh(stone, stoneMat), x, LAWN_Y + 0.01, z)
     s.scale.set(0.26 + (i % 2) * 0.05, 1, 0.22)
   }
-  // The tree, a reading chair under it.
-  const bark = M(0x5a3d2a)
-  add(new THREE.Mesh(keep(new THREE.CylinderGeometry(0.16, 0.24, 2.2, 10)), bark), 4.4, LAWN_Y + 1.1, -5.4)
-  const crown = M(0x4d7f3f, { flatShading: true })
-  const ball = keep(new THREE.IcosahedronGeometry(1, 1))
-  for (const [x, y, z, r] of [[4.4, 2.9, -5.4, 1.3], [3.7, 2.5, -5.0, 0.9], [5.1, 2.6, -5.8, 0.95], [4.6, 3.5, -5.1, 0.8]]) add(new THREE.Mesh(ball, crown), x, LAWN_Y + y, z).scale.setScalar(r)
+  // The tree, a reading chair under it: a trunk that tapers and forks, and
+  // a crown of many lobes. Smaller trees (round and pine) stand about the lawn.
+  const bark = M(0x5a3d2a, { roughness: 1 })
+  const taper = (x: number, y: number, z: number, rTop: number, rBot: number, h: number, tiltX = 0, tiltZ = 0) => {
+    const m = add(new THREE.Mesh(keep(new THREE.CylinderGeometry(rTop, rBot, h, 8)), bark), x, y, z)
+    m.rotation.set(tiltX, 0, tiltZ)
+    return m
+  }
+  {
+    taper(4.4, LAWN_Y + 1.15, -5.4, 0.11, 0.26, 2.3)
+    // The root flare, and three limbs going out to the crown.
+    taper(4.4, LAWN_Y + 0.12, -5.4, 0.26, 0.34, 0.24)
+    taper(4.0, LAWN_Y + 2.45, -5.25, 0.04, 0.09, 1.1, 0.12, 0.55)
+    taper(4.8, LAWN_Y + 2.45, -5.6, 0.04, 0.09, 1.0, -0.15, -0.55)
+    taper(4.5, LAWN_Y + 2.6, -5.05, 0.04, 0.08, 0.9, 0.5, -0.1)
+    const list: [number, number, number, number, number][] = []
+    // Layers of smaller lobes, wider in the middle, so the crown has an
+    // outline and some depth rather than being a few balls.
+    for (let i = 0; i < 34; i++) {
+      const a = i * 2.4 + prnd() * 0.6
+      const layer = i % 4
+      const spread = (layer === 3 ? 0.3 : 0.7 + layer * 0.3) * (0.7 + prnd() * 0.5)
+      list.push([4.4 + Math.cos(a) * spread * 1.5, LAWN_Y + 2.5 + layer * 0.5 + prnd() * 0.35, -5.4 + Math.sin(a) * spread * 1.4, 0.38 + prnd() * 0.28, 0.8])
+    }
+    clumps(list, 0.2, 0.34)
+  }
+  // A round tree and a pine, to a place: [x, z, size].
+  const roundTree = (x: number, z: number, size: number) => {
+    taper(x, LAWN_Y + size * 0.7, z, 0.05 * size, 0.11 * size, size * 1.4)
+    const list: [number, number, number, number, number][] = []
+    for (let i = 0; i < 9; i++) {
+      const a = i * 2.4
+      const sp = i === 0 ? 0 : size * (0.35 + prnd() * 0.25)
+      list.push([x + Math.cos(a) * sp, LAWN_Y + size * (1.7 + (i % 3) * 0.35), z + Math.sin(a) * sp, size * (0.55 + prnd() * 0.2), 0.85])
+    }
+    clumps(list, 0.2, 0.34)
+    bushAt.push({ x, z, r: 0.25 * size })
+  }
+  const pine = (x: number, z: number, size: number) => {
+    taper(x, LAWN_Y + size * 0.35, z, 0.04 * size, 0.09 * size, size * 0.7)
+    const needles = M(0x2f5a3a, { roughness: 1, flatShading: true })
+    for (let i = 0; i < 4; i++) {
+      const r = size * (0.85 - i * 0.18)
+      add(new THREE.Mesh(keep(new THREE.ConeGeometry(r, size * 0.95, 9)), needles), x, LAWN_Y + size * (0.9 + i * 0.6), z)
+    }
+    bushAt.push({ x, z, r: 0.25 * size })
+  }
+  {
+    // On the lawn's edge and the back, clear of the house, path and bushes.
+    let n = 0
+    for (let tries = 0; tries < 120 && n < 6; tries++) {
+      const a = prnd() * Math.PI * 2, k = 0.62 + prnd() * 0.25
+      const x = CX + Math.cos(a) * LAWN.rx * k, z = CZ + Math.sin(a) * LAWN.rz * k
+      if (nearHouse(x, z, 3.2) || bushAt.some((b) => Math.hypot(b.x - x, b.z - z) < 2.2)) continue
+      if (n % 2) pine(x, z, 2.4 + prnd() * 1.4)
+      else roundTree(x, z, 1.6 + prnd() * 0.8)
+      n++
+    }
+  }
   {
     const c = new THREE.Group()
     c.position.set(3.2, LAWN_Y, -4.6)
@@ -182,17 +263,76 @@ export function buildIsland(): Island {
   // The flower bed at the back: earth in a low wooden edge, flowers in it.
   block(3.0, 0.16, 1.0, M(0x4a3426, { roughness: 1 }), 12.1, LAWN_Y + 0.06, -5.9)
   for (const [x, z, w, d] of [[12.1, -5.4, 3.1, 0.06], [12.1, -6.4, 3.1, 0.06], [10.57, -5.9, 0.06, 1.0], [13.63, -5.9, 0.06, 1.0]]) block(w, 0.2, d, wood, x, LAWN_Y + 0.08, z)
-  const petals = [0xe86a8a, 0xf2c14a, 0xb48ae0, 0xf5f0e6, 0xe8804a]
-  const bloom = keep(new THREE.IcosahedronGeometry(0.06, 0))
-  const stalk = keep(new THREE.CylinderGeometry(0.008, 0.008, 1, 4))
+  // Flowers: a stalk with two blades at its foot, five petals and a yellow
+  // heart, each kind one instanced mesh. The bed at the back is full of them
+  // and there are patches by the path, the tree and the house.
+  const petalGeo = (() => {
+    const parts: THREE.BufferGeometry[] = []
+    for (let i = 0; i < 5; i++) {
+      const g = new THREE.SphereGeometry(1, 5, 3)
+      g.scale(0.034, 0.008, 0.016)
+      g.translate(0.03, 0, 0)
+      g.rotateY((i / 5) * Math.PI * 2)
+      parts.push(g)
+    }
+    const merged = mergeGeometries(parts)!
+    parts.forEach((g) => g.dispose())
+    return keep(merged)
+  })()
+  const stalk = keep(new THREE.CylinderGeometry(0.006, 0.008, 1, 4))
   const stem = M(0x3f6e3a)
-  const petalMats = petals.map((c) => M(c, { roughness: 0.6 }))
-  for (let i = 0; i < 40; i++) {
-    const x = 10.75 + rnd() * 2.7, z = -6.25 + rnd() * 0.7, h = 0.2 + rnd() * 0.25
-    const st = add(new THREE.Mesh(stalk, stem), x, LAWN_Y + 0.14 + h / 2, z)
-    st.scale.y = h
-    st.castShadow = false
-    add(new THREE.Mesh(bloom, petalMats[i % petalMats.length]), x, LAWN_Y + 0.14 + h, z)
+  const heartGeo = keep(new THREE.SphereGeometry(0.014, 6, 4))
+  const bladeGeo = keep(new THREE.ConeGeometry(0.012, 0.16, 3))
+  bladeGeo.translate(0, 0.08, 0)
+  const patches: [number, number, number, number, number][] = [
+    // x, z, radius, flowers, ground height
+    [12.1, -5.9, 1.3, 70, 0.14],
+    [1.4, -1.4, 0.9, 26, 0],
+    [5.6, -1.6, 0.8, 22, 0],
+    [3.3, -3.0, 0.6, 14, 0],
+    [9.4, -2.2, 0.9, 24, 0],
+    [4.9, -6.6, 0.8, 18, 0],
+    [7.0, -4.6, 0.7, 14, 0],
+  ]
+  const total = patches.reduce((a, p) => a + p[3], 0)
+  const palette = [0xe86a8a, 0xf2c14a, 0xb48ae0, 0xf5f0e6, 0xe8804a, 0xd94a4a, 0x7aa8e8].map((c) => new THREE.Color(c))
+  const petalMesh = new THREE.InstancedMesh(petalGeo, M(0xffffff, { roughness: 0.6, side: THREE.DoubleSide }), total)
+  const heartMesh = new THREE.InstancedMesh(heartGeo, M(0xf0b429, { roughness: 0.7 }), total)
+  const stalkMesh = new THREE.InstancedMesh(stalk, stem, total)
+  const bladeMesh = new THREE.InstancedMesh(bladeGeo, stem, total * 2)
+  {
+    const m = new THREE.Matrix4()
+    const q = new THREE.Quaternion()
+    const e = new THREE.Euler()
+    let n = 0
+    for (const [px, pz, pr, count, gy] of patches) {
+      // A patch is mostly two or three colours, a few strays.
+      const main = [prnd() * palette.length | 0, prnd() * palette.length | 0]
+      for (let i = 0; i < count; i++) {
+        const a = prnd() * Math.PI * 2, r = Math.sqrt(prnd()) * pr
+        const x = px + Math.cos(a) * r * (gy ? 1.2 : 1), z = pz + Math.sin(a) * r * (gy ? 0.35 : 1)
+        const h = 0.18 + prnd() * 0.22
+        const y = LAWN_Y + gy
+        m.compose(new THREE.Vector3(x, y + h / 2, z), q.identity(), new THREE.Vector3(1, h, 1))
+        stalkMesh.setMatrixAt(n, m)
+        e.set((prnd() - 0.5) * 0.5, prnd() * 6, (prnd() - 0.5) * 0.5)
+        m.compose(new THREE.Vector3(x, y + h, z), q.setFromEuler(e), new THREE.Vector3(1, 1, 1))
+        petalMesh.setMatrixAt(n, m)
+        heartMesh.setMatrixAt(n, m)
+        petalMesh.setColorAt(n, palette[prnd() < 0.8 ? main[i % 2] : (prnd() * palette.length) | 0].clone().multiplyScalar(0.85 + prnd() * 0.3))
+        for (let k = 0; k < 2; k++) {
+          e.set((prnd() - 0.5) * 0.6, prnd() * 6, 0.35 + prnd() * 0.4)
+          m.compose(new THREE.Vector3(x, y, z), q.setFromEuler(e), new THREE.Vector3(1, 0.6 + prnd() * 0.7, 1))
+          bladeMesh.setMatrixAt(n * 2 + k, m)
+        }
+        n++
+      }
+    }
+  }
+  for (const f of [petalMesh, heartMesh, stalkMesh, bladeMesh]) {
+    f.castShadow = false
+    f.receiveShadow = true
+    group.add(f)
   }
   // A low hedge round the garden's far side, with a gap for the path.
   const hedge = M(0x3f6e3a, { flatShading: true })

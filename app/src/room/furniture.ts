@@ -1,9 +1,12 @@
 import * as THREE from 'three'
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js'
-import { canvasTex, rugTexture, screenTexture, seeded, wallTexture, woodTexture } from './textures'
+import { canvasTex, rugTexture, screenTexture, seeded, wallTexture } from './textures'
 import { skyTexture } from './weather'
 import { ARMCHAIR, type Place, sideOf } from './places'
 import { Shelf } from './shelf'
+import { floorMaterial } from './floors'
+import { makePlant, type PlantKind } from './plants'
+import { buildIMac } from './imac'
 import { BUILT, HOUSE, PLAN, ROOMS, ROOM_H, toPlan, type Opening, type RoomDef, type RoomName } from './house'
 
 // Everything in her home, built once (house.ts says what is where). Each room
@@ -102,7 +105,6 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
   const rnd = seeded(7)
   const textures: THREE.Texture[] = []
   const keep = <T extends THREE.Texture>(t: T) => (textures.push(t), t)
-  const woodTex = keep(woodTexture(rnd))
   const rugTex = keep(rugTexture(rnd))
   const wallTex = keep(wallTexture(rnd))
   const screenTex = keep(screenTexture(rnd))
@@ -122,7 +124,6 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
   }
   const M = (color: number, o: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.75, ...o })
   const mat = {
-    floor: M(0xffffff, { map: woodTex, roughness: 0.62 }),
     wall: M(0xffffff, { map: wallTex, roughness: 0.95 }),
     trim: M(0xd9d2c2, { roughness: 0.5 }),
     ceiling: M(0xeee8dc, { roughness: 0.95 }),
@@ -269,14 +270,9 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
       box(w + 0.3, 0.04, 0.24, mat.trim, 0, win.y0 - 0.06, 0.1, g) // sill
       if (room.def.name === 'study') surface('windowsill', 0.24, win.y0 - 0.04, 0.13, g)
       // A little plant on the sill.
-      cyl(0.07, 0.055, 0.12, mat.pot, 0.45, win.y0 + 0.02, 0.1, g)
-      for (let i = 0; i < 7; i++) {
-        const l = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), mat.leaf)
-        l.scale.set(1, 1.8, 0.5)
-        l.position.set(0.45 + Math.sin(i) * 0.05, win.y0 + 0.14 + (i % 3) * 0.03, 0.1 + Math.cos(i) * 0.04)
-        l.rotation.z = Math.sin(i * 2) * 0.6
-        g.add(l)
-      }
+      const sprig = makePlant('pilea', 3)
+      sprig.position.set(0.45, win.y0 - 0.037, 0.1)
+      g.add(sprig)
     }
     // Curtains, gathered at each side. Each hangs from a pivot at the rod,
     // so the wind can swing it.
@@ -348,7 +344,7 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
   const buildShell = (room: RoomBuilt) => {
     if (room.def.open) return
     const { w: W, d: D, window: win } = room.def
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), mat.floor)
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), floorMaterial(room.def.name, W, D, rnd, keep))
     floor.rotation.x = -Math.PI / 2
     floor.position.set(W / 2, 0, D / 2)
     floor.receiveShadow = true
@@ -488,6 +484,7 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
   let deskLamp: THREE.SpotLight
   let monitorLight: THREE.PointLight
   let deskScreen: THREE.Mesh
+  const deskBooks = new THREE.Group()
   {
     const g = inner(movable('computer'), 0.34)
     // Her desk is lowered to her size: she is a small figure, and the clips'
@@ -499,21 +496,18 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     for (const [x, z] of [[-0.6, -0.26], [0.6, -0.26], [-0.6, 0.26], [0.6, 0.26]]) box(0.04, 0.72, 0.04, mat.metal, x, 0.36, z, d)
     box(0.4, 0.16, 0.5, mat.oak, 0.42, 0.64, -0.02, d) // drawer
     box(0.12, 0.012, 0.012, mat.brass, 0.42, 0.64, 0.235, d)
-    // Monitor on a stand.
-    box(0.62, 0.38, 0.03, mat.black, 0, 1.08, -0.16, d)
+    // Her iMac (imac.ts) round the screen, and its keyboard and mouse.
     const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.58, 0.34), mat.screen)
     screen.position.set(0, 1.08, -0.142)
     d.add(screen)
     deskScreen = screen
-    box(0.05, 0.2, 0.04, mat.metal, 0, 0.86, -0.19, d)
-    box(0.22, 0.015, 0.14, mat.metal, 0, 0.765, -0.17, d)
-    box(0.42, 0.018, 0.13, M(0x2b2f3b), 0, 0.77, 0.16, d) // keyboard, where her typing hands land
-    box(0.07, 0.02, 0.1, M(0x2b2f3b), 0.3, 0.77, 0.17, d) // mouse
+    buildIMac(d)
     surface('desk', -0.36, 0.76, 0.19, d) // her mug's place, by the keyboard, in reach of her left hand
     surface('claude', 0.36, 0.76, -0.06, d) // Claude's light, beside the monitor
-    // Notebooks and a little desk lamp.
-    box(0.2, 0.02, 0.26, M(0x9c3d35), -0.42, 0.77, -0.15, d).rotation.y = 0.2
-    box(0.19, 0.02, 0.25, M(0x2f5f7a), -0.41, 0.79, -0.14, d).rotation.y = 0.1
+    // A stack of books and a little desk lamp.
+    // The notebooks are her newest books, put in by shelf.ts.
+    deskBooks.position.set(-0.43, 0.76, -0.14)
+    d.add(deskBooks)
     cyl(0.06, 0.07, 0.02, mat.black, 0.5, 0.77, -0.18, d)
     const arm = cyl(0.01, 0.01, 0.36, mat.black, 0.5, 0.95, -0.18, d)
     arm.rotation.z = 0.25
@@ -594,6 +588,7 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     // ones stand there.
     shelf = new Shelf(g)
     shelf.useFallback(() => seeded(11))
+    shelf.setDesk(deskBooks)
   }
 
   // ---------- radio on a side table ----------
@@ -727,18 +722,12 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     room.lamp.set(x, 1.55, z)
     room.rounds.push({ x, z, r: 0.16 })
   }
-  const plant = (room: RoomBuilt, x: number, z: number) => {
+  const plant = (room: RoomBuilt, x: number, z: number, kind: PlantKind) => {
     room.rounds.push({ x, z, r: 0.2 })
-    cyl(0.17, 0.13, 0.32, mat.pot, x, 0.16, z, room.group)
-    for (let i = 0; i < 14; i++) {
-      const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 6), mat.leaf)
-      const a = i * 2.4, r = 0.08 + (i % 4) * 0.04
-      leaf.scale.set(0.6, 1.9, 0.25)
-      leaf.position.set(x + Math.cos(a) * r, 0.5 + (i % 5) * 0.12, z + Math.sin(a) * r)
-      leaf.rotation.set(Math.sin(a) * 0.6, a, Math.cos(a) * 0.6)
-      leaf.castShadow = true
-      room.group.add(leaf)
-    }
+    const p = makePlant(kind, Math.round(x * 10 + z * 100))
+    p.position.set(x, 0, z)
+    p.rotation.y = x * 7 + z * 3
+    room.group.add(p)
   }
   const rugAt = (room: RoomBuilt, w: number, d: number, x: number, z: number) => {
     const rug = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat.rug)
@@ -750,13 +739,15 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
   // Study: a lamp in the corner, a rug, a plant, a pinboard on the right wall.
   floorLampAt(rooms.study, 0.34, 4.64)
   rugAt(rooms.study, 2.2, 1.6, 3.0, 2.5)
-  plant(rooms.study, 5.6, 4.6)
-  box(0.03, 0.8, 1.3, M(0xb08a5a, { roughness: 1 }), 5.985, 1.45, 3.2, rooms.study.group)
-  for (let i = 0; i < 6; i++) box(0.006, 0.14 + (i % 3) * 0.04, 0.18, M([0xf2e8c8, 0xd8e6f2, 0xf2d0c8][i % 3], { roughness: 1 }), 5.965, 1.3 + Math.floor(i / 3) * 0.34, 2.8 + (i % 3) * 0.4, rooms.study.group)
+  plant(rooms.study, 5.6, 4.6, 'fiddle')
+  // Things hung on a wall stand 1.5 cm off it: the wall's face is shared
+  // with the room behind, and a back flush with it shows through there.
+  box(0.03, 0.8, 1.3, M(0xb08a5a, { roughness: 1 }), 5.97, 1.45, 3.2, rooms.study.group)
+  for (let i = 0; i < 6; i++) box(0.006, 0.14 + (i % 3) * 0.04, 0.18, M([0xf2e8c8, 0xd8e6f2, 0xf2d0c8][i % 3], { roughness: 1 }), 5.949, 1.3 + Math.floor(i / 3) * 0.34, 2.8 + (i % 3) * 0.4, rooms.study.group)
   // Living room: a lamp, a big rug, a plant by the glass doors.
   floorLampAt(rooms.living, 0.34, 0.36)
   rugAt(rooms.living, 2.6, 1.9, 3.1, 2.8)
-  plant(rooms.living, 5.7, 1.0)
+  plant(rooms.living, 5.7, 1.0, 'monstera')
   // Bedroom: a lamp in the far corner and a small rug by the bed.
   floorLampAt(rooms.bedroom, 3.62, 3.62)
   rugAt(rooms.bedroom, 1.2, 1.6, 2.3, 2.2)
@@ -771,19 +762,19 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     box(0.36, 0.05, 1.1, mat.oak, 0.2, 0.82, 3.6, hall.group)
     hall.blocks.push({ x0: 0, x1: 0.38, z0: 3.05, z1: 4.15 })
     for (const z of [3.1, 4.1]) box(0.04, 0.8, 0.04, mat.walnut, 0.2, 0.4, z, hall.group)
-    plant(hall, 0.22, 3.25)
+    plant(hall, 0.22, 3.25, 'snake')
     hall.lamp.set(2.0, 2.2, 3.0)
     const pictures = new THREE.TextureLoader()
     for (const [z, file] of [[3.55, './room/cockpit.jpg'], [4.25, './room/malta.jpg']] as const) {
       const w = 0.6
       const h = 0.36
-      box(0.03, h, w, mat.walnut, 3.985, 1.6, z, hall.group)
+      box(0.03, h, w, mat.walnut, 3.97, 1.6, z, hall.group)
       const tex = pictures.load(file)
       tex.colorSpace = THREE.SRGBColorSpace
       tex.anisotropy = 8
       textures.push(tex)
       const pic = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.05, h - 0.05), M(0xffffff, { map: tex, roughness: 0.55 }))
-      pic.position.set(3.966, 1.6, z)
+      pic.position.set(3.951, 1.6, z)
       pic.rotation.y = -Math.PI / 2
       hall.group.add(pic)
     }
@@ -906,10 +897,10 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
       box(0.7, 0.05, 3.0, mat.oak, 3.6, 0.88, 2.9, d)
       for (const [x, z] of [[3.3, 1.45], [3.9, 1.45], [3.3, 4.35], [3.9, 4.35]]) box(0.05, 0.86, 0.05, steel, x, 0.43, z, d)
       box(0.62, 0.03, 2.9, mat.walnut, 3.6, 0.25, 2.9, d)
-      box(0.02, 1.0, 2.8, M(0xb08a5a, { roughness: 1 }), 3.985, 1.55, 2.9, d)
+      box(0.02, 1.0, 2.8, M(0xb08a5a, { roughness: 1 }), 3.975, 1.55, 2.9, d)
       const tools = [0x23252c, 0xc0503f, 0x3a6fb0, 0xc79a55, 0x23252c, 0x1f8f86]
       // Two rows of six; the second sits between the first's, not on them.
-      for (let i = 0; i < 12; i++) box(0.02, 0.18 + (i % 3) * 0.06, 0.04 + (i % 2) * 0.03, M(tools[i % tools.length], { roughness: 0.5 }), 3.965, 1.55 + (i % 2 ? 0.25 : -0.15), 1.7 + (i % 6) * 0.45 + (i < 6 ? 0 : 0.22), d)
+      for (let i = 0; i < 12; i++) box(0.02, 0.18 + (i % 3) * 0.06, 0.04 + (i % 2) * 0.03, M(tools[i % tools.length], { roughness: 0.5 }), 3.952, 1.55 + (i % 2 ? 0.25 : -0.15), 1.7 + (i % 6) * 0.45 + (i < 6 ? 0 : 0.22), d)
       box(0.16, 0.1, 0.12, steel, 3.45, 0.96, 1.7, d)
       box(0.12, 0.12, 0.12, M(0xe0a458, { roughness: 0.6 }), 3.55, 0.97, 3.4, d)
       cyl(0.05, 0.05, 0.1, M(0x3a6fb0, { roughness: 0.6 }), 3.6, 0.96, 3.8, d)
@@ -979,7 +970,7 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     cyl(0.05, 0.22, 0.16, M(0x1f8f86, { roughness: 0.5, side: THREE.DoubleSide }), 2.4, ROOM_H - 0.56, 2.2, pendant)
     cyl(0.05, 0.05, 0.02, shadeMat, 2.4, ROOM_H - 0.64, 2.2, pendant).castShadow = false
     w.lamp.set(2.4, ROOM_H - 0.75, 2.2)
-    plant(w, 0.35, 0.4)
+    plant(w, 0.35, 0.4, 'snake')
   }
 
   // Garden: what she walks round out there (island.ts draws it, in the
