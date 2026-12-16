@@ -30,8 +30,15 @@ const (
 	restlessDecide = 0.8
 	// restlessRest is how fast a doing she has stopped rests again.
 	restlessRest = time.Hour
+	// restlessWander is where standing about (with no build, TV or book)
+	// makes her choose: where she goes in her home is hers to decide, so
+	// nothing in the app walks her about any more.
+	restlessWander = 0.5
 	// restlessAgain is how long after one choice before the next.
 	restlessAgain = 20 * time.Minute
+	// roomGoLasts is how long she stays where she walked to, at most; she
+	// is restless long before.
+	roomGoLasts = 4 * time.Hour
 )
 
 // How fast each doing tires her, per hour at middling energy: the inverse
@@ -92,6 +99,14 @@ func (r Restless) Label() string {
 		return strings.TrimPrefix(r.What, "standing about by your ")
 	}
 	return strings.TrimPrefix(r.What, "by the ")
+}
+
+// decideAt is the level at which she chooses what to do next.
+func (r Restless) decideAt() float64 {
+	if r.Doing == "idle" || r.Doing == "restful" {
+		return restlessWander
+	}
+	return restlessDecide
 }
 
 // Level is how restless she is with what she is doing now.
@@ -190,7 +205,7 @@ func (b *Brain) restlessTick(ctx context.Context, now time.Time) {
 		r.Since = now
 	}
 	r.Doing, r.What, r.Why, r.At = kind, what, why, now
-	choose := kind != "" && r.Level() >= restlessDecide && now.Sub(r.ChoseAt) >= restlessAgain && restlessBusy.CompareAndSwap(false, true)
+	choose := kind != "" && r.Level() >= r.decideAt() && now.Sub(r.ChoseAt) >= restlessAgain && restlessBusy.CompareAndSwap(false, true)
 	if choose {
 		r.ChoseAt = now
 	}
@@ -249,8 +264,12 @@ func (b *Brain) restlessChoose(ctx context.Context) {
 	now := b.Now()
 	cfg := b.Cfg.Get()
 	r := b.restless()
-	if r.Doing == "" || r.Level() < restlessDecide {
+	if r.Doing == "" || r.Level() < r.decideAt() {
 		return
+	}
+	enough := "have had enough of it for now"
+	if r.Level() < restlessDecide {
+		enough = "feel like doing something else"
 	}
 	mood := b.Mood()
 	var tired []string
@@ -287,7 +306,7 @@ func (b *Brain) restlessChoose(ctx context.Context) {
 		why = " (" + r.Why + ")"
 	}
 	system := fmt.Sprintf("You are %s, %s's companion, at home on your island. Nobody decides for you: you choose what to do with your time. Reply only with the JSON asked for.", cfg.CompanionName, cfg.UserName)
-	prompt := fmt.Sprintf(`It is %s. You have been %s for %s%s and have had enough of it for now.
+	prompt := fmt.Sprintf(`It is %s. You have been %s for %s%s and %s.
 Your mood: %s (warmth %.1f, energy %.1f, confidence %.1f). What else tires you just now: %s.
 %s
 What you chose the last times you were restless: %s.
@@ -296,7 +315,7 @@ What do you want to do now? Choose one:
 %s
 
 thought: why, in a sentence, as yourself.`,
-		now.Format("Monday 15:04"), r.What, durationWords(now.Sub(r.Since)), why,
+		now.Format("Monday 15:04"), r.What, durationWords(now.Sub(r.Since)), why, enough,
 		mood.Describe(now), mood.Warmth, mood.Energy, mood.Confidence, orNone(strings.Join(tired, ", ")),
 		b.skyNote(now), recent, strings.Join(options, "\n"))
 	var out restlessOut

@@ -36,14 +36,12 @@ func TestStandingAboutMakesHerRestlessAndSheChoosesWhatToDo(t *testing.T) {
 		return `{"thought":"I want some air.","choice":"go","place":"sea"}`, nil
 	}
 	r.tickFor(10 * time.Minute)
-	if m := r.b.Mood(); m.Restless < 0.2 || m.Restless >= restlessOn {
-		t.Fatalf("after ten minutes at her desk restless = %.2f", m.Restless)
+	if m := r.b.Mood(); m.Restless < 0.2 || m.Restless >= restlessWander || asked != "" {
+		t.Fatalf("after ten minutes at her desk restless = %.2f, asked = %v", m.Restless, asked != "")
 	}
-	r.tickFor(10 * time.Minute)
-	if m := r.b.Mood(); m.Describe(r.now) != "restless" || !strings.Contains(r.b.restlessNote(r.now), "standing about") {
-		t.Fatalf("mood = %s (%.2f), note = %q", m.Describe(r.now), m.Restless, r.b.restlessNote(r.now))
-	}
-	r.tickFor(15 * time.Minute)
+	// Standing about, she chooses where to go herself once restless: the
+	// app no longer walks her about.
+	r.tickFor(5 * time.Minute)
 	waitRestless(t)
 	if asked == "" || !strings.Contains(asked, "What do you want to do now?") {
 		t.Fatalf("she was never asked: %q", asked)
@@ -67,7 +65,7 @@ func TestBoredomCanMakeHerWriteForHelp(t *testing.T) {
 	r.fake.Handlers["restless"] = func(llm.Request) (string, error) {
 		return `{"thought":"I am stuck.","choice":"message","message":"Could you help me with the physics in my game?"}`, nil
 	}
-	r.tickFor(40 * time.Minute)
+	r.tickFor(15 * time.Minute)
 	waitRestless(t)
 	open, _ := r.b.S.Intentions("open")
 	if len(open) != 1 || open[0].Kind != "restless" || !strings.Contains(open[0].Text, "physics") {

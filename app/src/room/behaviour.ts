@@ -26,10 +26,10 @@ import { ARMCHAIR } from './places'
 //                                     the screen; where the armchair has no room
 //                                     (see roomStage.ts) she sits on the edge of the
 //                                     bed turned to it. No outings
-//   idle        standing near her      idle variants; every 30-90 s a small
-//               object                 outing (window, mirror, stretch, yawn,
-//                                      look around, a while at the desk), never
-//                                      the same one twice in a row
+//   idle        standing near her      idle variants; every 30-90 s a gesture
+//               object                 (stretch, yawn, look around), never the
+//                                      same one twice in a row. Where she goes
+//                                      is hers: the core moves `at`
 //
 // Between them she goes through the postures (stand, chair, armchair, bedsit,
 // lie) by the transition clips: to sit she steps in beside the desk chair and
@@ -116,8 +116,6 @@ export class Behaviour {
   private wroteUntil = 0
   // Idle, she goes off now and then to something in another room (a coffee
   // in the kitchen, the printer, the pictures in the hall) and stays a while.
-  private visit: { id: RoomId; until: number } | null = null
-  private lastVisit: RoomId | '' = ''
   private glanceFor = 0
   private nextGlance = rand(8, 20)
   // Her book, told when she takes and puts it down.
@@ -167,40 +165,15 @@ export class Behaviour {
     // a while after, for the next.
     if (this.inp.replying || this.clockT < this.wroteUntil) return { key: 'chair', posture: 'chair' }
     if (this.inp.building) return { key: 'work', posture: 'stand' }
-    if (this.visit) return { key: `visit:${this.visit.id}`, posture: 'stand' }
     return { key: 'stand', posture: 'stand' }
   }
 
-  // Where she stands about: at the bench while a build runs, at what she has
-  // gone to see, or else at the thing the core puts her by.
+  // Where she stands about: at the bench while a build runs, or else at the
+  // thing the core puts her by.
   private anchor(): RoomId {
     const k = this.goal().key
     if (k === 'work') return 'workbench'
-    if (k.startsWith('visit:')) return k.slice(6) as RoomId
     return this.inp.at
-  }
-
-  // Off to something in another room, now and then. The morning and the
-  // afternoon draw her to the coffee machine.
-  private startVisit(): boolean {
-    // Gone somewhere on purpose (the core puts her by it): she stays there.
-    if (this.inp.at !== 'computer') return false
-    if (this.inp.replying || this.clockT < this.wroteUntil) return false
-    const h = this.world.hour()
-    const coffee = (h >= 7 && h < 11) || (h >= 14 && h < 17) ? 4 : 1.5
-    const out = this.world.outdoors()
-    const kinds: [RoomId, number][] = [['coffee', coffee], ['fridge', 0.7], ['printer', 2], ['workbench', 1], ['builds', 1.2], ['pictures', 1.5], ['bookshelf', 1], ['tree', 2], ['flowers', 1.5], ['sea', 1.5], ['beach', 1.5], ['east', 1], ['west', 1]]
-    const garden: RoomId[] = ['tree', 'flowers', 'sea', 'beach', 'east', 'west']
-    const pool = kinds.filter(([id]) => id !== this.lastVisit && this.world.roomOf(id) !== this.world.room() && (out || !garden.includes(id)))
-    if (!pool.length) return false
-    let r = Math.random() * pool.reduce((a, [, w]) => a + w, 0)
-    let id = pool[0][0]
-    for (const [k, w] of pool) {
-      if ((r -= w) <= 0) { id = k; break }
-    }
-    this.visit = { id, until: this.clockT + rand(50, 140) }
-    this.lastVisit = id
-    return true
   }
 
   // She has changed into another body (her wardrobe): it takes her place,
@@ -225,7 +198,6 @@ export class Behaviour {
     if (key === 'watchchair') return 'tv'
     if (key === 'shelf') return 'bookshelf'
     if (key === 'work') return 'workbench'
-    if (key.startsWith('visit:')) return key.slice(6) as RoomId
     return this.inp.at
   }
 
@@ -439,14 +411,6 @@ export class Behaviour {
     this.dwell += dt
     this.speakingFor = this.inp.speaking ? 1 : Math.max(0, this.speakingFor - dt)
     if (this.inp.replying) this.wroteUntil = this.clockT + 40
-    // A visit ends when its time is up, something else needs her, or she
-    // chose to go somewhere herself.
-    const sent = this.lastAt !== '' && this.lastAt !== this.inp.at
-    if (this.visit && (sent || this.clockT > this.visit.until || this.activity() !== 'idle' || this.inp.building || this.inp.replying)) {
-      this.visit = null
-      // Often straight on to another, so she gets about the house.
-      if (!sent && this.activity() === 'idle' && !this.inp.building && Math.random() < 0.35) this.startVisit()
-    }
     const g = this.goal()
     const b = this.body
     if (!this.started) {
@@ -510,7 +474,7 @@ export class Behaviour {
       const c = this.world.chair(0.4)
       b.place(c.seat.x, c.seat.z, c.yaw, 'chair')
       b.run([{ k: 'loop', clip: this.restFor('chair'), ry: 0, yaw: c.yaw }])
-    } else if (g.key === 'stand' || g.key === 'work' || g.key.startsWith('visit:')) {
+    } else if (g.key === 'stand' || g.key === 'work') {
       const s = this.world.spot(this.anchor())
       b.place(s.pos.x, s.pos.z, s.face, 'stand')
       b.run([{ k: 'loop', clip: this.lastIdle, secs: rand(8, 14), ry: 0, yaw: s.face }])
@@ -660,18 +624,15 @@ export class Behaviour {
     // An idle chunk is on: let it run, until time for an outing.
     if (b.busy && this.nextOuting > 0) return
     const spot = this.world.spot(this.anchor())
-    const here: Step = { k: 'walk', to: spot.pos, yaw: spot.face, ry: 0 }
     if (this.nextOuting <= 0) {
       this.nextOuting = rand(30, 90)
-      // Idle at her usual spot: as often as not, off to another room.
-      if (this.activity() === 'idle' && !this.inp.building && !this.visit && Math.random() < 0.55 && this.startVisit()) return
       const evening = this.world.hour() >= 20 || this.world.hour() < 6
+      // Only gestures where she stands: where she goes is hers to choose
+      // (the core: room.go, and what she does when restless).
       const kinds: [string, number][] = [
-        ['window', 2], ['mirror', 2], ['stretch', 1], ['yawn', evening ? 4 : 1], ['look', 1], ['desk', 1.5],
+        ['stretch', 1], ['yawn', evening ? 4 : 1], ['look', 1.5],
       ]
-      // Only to what is in this room.
-      const thing: Record<string, RoomId> = { window: 'window', mirror: 'mirror', desk: 'computer' }
-      const pool = kinds.filter(([k]) => k !== this.lastOuting && (!thing[k] || this.world.roomOf(thing[k]) === this.world.room()))
+      const pool = kinds.filter(([k]) => k !== this.lastOuting)
       let r = Math.random() * pool.reduce((a, [, w]) => a + w, 0)
       let kind = pool[0][0]
       for (const [k, w] of pool) {
@@ -679,7 +640,7 @@ export class Behaviour {
       }
       this.lastOuting = kind
       this.onOuting = true
-      b.run([...this.outing(kind, here), { k: 'call', fn: () => { this.onOuting = false } }, { k: 'loop', clip: this.lastIdle, secs: rand(6, 10), ry: 0, yaw: spot.face }])
+      b.run([...this.outing(kind), { k: 'call', fn: () => { this.onOuting = false } }, { k: 'loop', clip: this.lastIdle, secs: rand(6, 10), ry: 0, yaw: spot.face }])
       this.state = `outing ${kind}`
       return
     }
@@ -688,41 +649,9 @@ export class Behaviour {
     b.append([{ k: 'loop', clip: this.lastIdle, secs: rand(9, 18), ry: 0, yaw: spot.face, fade: 0.8 }])
   }
 
-  private outing(kind: string, here: Step): Step[] {
-    const stay = (s: { pos: Pt; face: number }): Step[] => [{ k: 'walk', to: s.pos, yaw: s.face, ry: 0 }]
-    switch (kind) {
-      case 'window': {
-        const s = this.world.spot('window')
-        return [...stay(s), { k: 'loop', clip: 'gaze', secs: rand(10, 18), ry: 0, yaw: s.face }, here, { k: 'loop', clip: this.lastIdle, ry: 0, secs: 4 }]
-      }
-      case 'mirror': {
-        const s = this.world.spot('mirror')
-        return [
-          ...stay(s),
-          { k: 'loop', clip: 'idle-female', secs: 2.2, ry: 0, yaw: s.face },
-          { k: 'once', clip: 'neck-stretch', ry: 0, yaw: s.face },
-          { k: 'loop', clip: 'happy-idle', secs: 2, ry: 0, yaw: s.face },
-          here, { k: 'loop', clip: this.lastIdle, ry: 0, secs: 4 },
-        ]
-      }
-      case 'stretch': return [{ k: 'once', clip: 'stretch', ry: 0 }, { k: 'loop', clip: this.lastIdle, ry: 0, secs: 6 }]
-      case 'yawn': return [{ k: 'once', clip: 'yawn', ry: 0 }, { k: 'loop', clip: this.lastIdle, ry: 0, secs: 6 }]
-      case 'look': return [{ k: 'once', clip: 'look-around', ry: 0 }, { k: 'loop', clip: this.lastIdle, ry: 0, secs: 6 }]
-      default: {
-        // A while at the desk, then back.
-        return [
-          ...this.sitSteps('sit-idle', rand(20, 40)),
-          { k: 'call', fn: () => { this.deskExit() } },
-        ]
-      }
-    }
-  }
-
-  // Up from the chair after a while at the desk, and back to where she was.
-  private deskExit() {
-    const b = this.body
-    if (b.posture !== 'chair' || !(this.goalKey === 'stand' || this.goalKey === 'work' || this.goalKey.startsWith('visit:'))) return
-    b.run([...this.getUp(), ...this.standSteps(), { k: 'call', fn: () => { this.onOuting = false } }])
+  private outing(kind: string): Step[] {
+    const clip = kind === 'stretch' ? 'stretch' : kind === 'yawn' ? 'yawn' : 'look-around'
+    return [{ k: 'once', clip, ry: 0 }, { k: 'loop', clip: this.lastIdle, ry: 0, secs: 6 }]
   }
 }
 

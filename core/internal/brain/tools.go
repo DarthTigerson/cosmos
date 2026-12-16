@@ -239,7 +239,9 @@ func (b *Brain) runTool(ctx context.Context, c StepCall) (any, error) {
 		if !knownThing(c.Name) {
 			return nil, fmt.Errorf("there is no %q in your room", c.Name)
 		}
-		b.setRoomChoice(herAtKey, c.Name, 30*time.Minute)
+		// She stays where she went until she chooses to go elsewhere
+		// (restless.go), not for a set time.
+		b.setRoomChoice(herAtKey, c.Name, roomGoLasts)
 		b.setRoomChoice(lookingKey, "", 0)
 		r, _ := homeRoomOf(b.HerRoom().Clarke.Room)
 		return map[string]any{"now_by": thingName(c.Name), "in": "your " + r.Name}, nil
