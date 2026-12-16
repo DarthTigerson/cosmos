@@ -29,6 +29,10 @@ type Weather struct {
 	RainChancePct int     `json:"rain_chance_pct"`
 	Hourly        []Hour  `json:"-"`
 	Tomorrow      *Day    `json:"tomorrow,omitempty"`
+	// Cloud cover, visibility and the wind's bearing, for her island's sky.
+	CloudPct float64 `json:"-"`
+	VisM     float64 `json:"-"`
+	WindDeg  float64 `json:"-"`
 	// Where the place is, for the sun in her world.
 	Lat float64 `json:"-"`
 	Lon float64 `json:"-"`
@@ -141,6 +145,8 @@ func (o *OpenMeteo) Fetch(ctx context.Context, place string) (Weather, error) {
 			Wind   float64 `json:"wind_speed_10m"`
 			Gust   float64 `json:"wind_gusts_10m"`
 			Dir    float64 `json:"wind_direction_10m"`
+			Cloud  float64 `json:"cloud_cover"`
+			Vis    float64 `json:"visibility"`
 		} `json:"current"`
 		Daily struct {
 			Max  []float64  `json:"temperature_2m_max"`
@@ -160,7 +166,7 @@ func (o *OpenMeteo) Fetch(ctx context.Context, place string) (Weather, error) {
 	fq := url.Values{
 		"latitude":       {fmt.Sprint(hit.Latitude)},
 		"longitude":      {fmt.Sprint(hit.Longitude)},
-		"current":        {"temperature_2m,weather_code,precipitation,wind_speed_10m,wind_gusts_10m,wind_direction_10m"},
+		"current":        {"temperature_2m,weather_code,precipitation,wind_speed_10m,wind_gusts_10m,wind_direction_10m,cloud_cover,visibility"},
 		"daily":          {"temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code,wind_speed_10m_max,wind_direction_10m_dominant"},
 		"hourly":         {"precipitation,precipitation_probability,weather_code"},
 		"forecast_hours": {"12"},
@@ -173,6 +179,7 @@ func (o *OpenMeteo) Fetch(ctx context.Context, place string) (Weather, error) {
 	w := Weather{
 		Place: name, TempC: f.Current.Temp, WindKph: f.Current.Wind, GustKph: f.Current.Gust, WindFrom: compass(f.Current.Dir), RainMm: f.Current.Precip,
 		Code: f.Current.Code, Sky: describeCode(f.Current.Code), Lat: hit.Latitude, Lon: hit.Longitude,
+		CloudPct: f.Current.Cloud, VisM: f.Current.Vis, WindDeg: f.Current.Dir,
 	}
 	if len(f.Daily.Max) > 0 && len(f.Daily.Min) > 0 {
 		w.TodayMaxC, w.TodayMinC = f.Daily.Max[0], f.Daily.Min[0]
@@ -285,9 +292,8 @@ func (b *Brain) lookAtWeather(ctx context.Context, place string) (Weather, *Comp
 		return Weather{}, nil, err
 	}
 	now := b.Now()
-	if strings.EqualFold(strings.TrimSpace(place), strings.TrimSpace(b.Cfg.Get().Location)) && (w.Lat != 0 || w.Lon != 0) {
-		raw, _ := json.Marshal(coords{Lat: w.Lat, Lon: w.Lon})
-		b.S.Set(homeCoordsKey, string(raw))
+	if strings.EqualFold(strings.TrimSpace(place), strings.TrimSpace(b.Cfg.Get().Location)) {
+		b.keepHomeSky(w)
 	}
 	history, _ := b.S.ReadingsBetween(w.Place, dayStart(now).AddDate(0, 0, -7), dayStart(now))
 	recent, _ := b.S.ReadingsBetween(w.Place, now.Add(-time.Hour), now.Add(time.Second))

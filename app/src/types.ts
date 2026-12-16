@@ -790,6 +790,12 @@ export interface RoomView {
     rain_mm: number
     at: string
     hour: number
+    // From the live weather at home: gusts, where the wind blows from in
+    // degrees, cloud cover in percent and how far one can see in metres.
+    gust_kph?: number
+    wind_deg?: number
+    cloud_pct?: number
+    vis_m?: number
   }
   // When the sun rises and sets where the user lives today, as local hours;
   // missing until she has looked at the weather at home once.

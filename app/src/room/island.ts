@@ -34,6 +34,8 @@ export interface Island {
   bounds: { x0: number; x1: number; z0: number; z1: number }
   // Rain or snow over the island, kept off the house.
   fall(kind: 'rain' | 'snow' | '', count: number, wind: number, slow: number): void
+  // The wind at home: the sea gets rougher and its ripples run with it.
+  wind(kph: number, gustKph: number, fromDeg: number): void
   dispose(): void
 }
 
@@ -61,6 +63,11 @@ export function buildIsland(): Island {
     g.putImageData(img, 0, 0)
   }, [160, 160]))
   ripples.colorSpace = THREE.NoColorSpace
+  let windK = 0
+  let gustK = 0
+  let dirX = 0.8
+  let dirZ = 0.6
+  let flow = 0
   const sea = keep(new THREE.MeshStandardMaterial({ color: 0x1d5a6d, roughness: 0.4, metalness: 0.1, normalMap: ripples, normalScale: new THREE.Vector2(0.12, 0.12) }))
   const water = new THREE.Mesh(keep(new THREE.PlaneGeometry(700, 700)), sea)
   water.rotation.x = -Math.PI / 2
@@ -229,8 +236,24 @@ export function buildIsland(): Island {
       return ((x - CX) / WALK.rx) ** 2 + ((z - CZ) / WALK.rz) ** 2 < 1 && !(x > -0.02 && x < HOUSE.w + 0.02 && z > -0.02 && z < HOUSE.d + 0.02)
     },
     update(dt, t) {
-      ripples.offset.set(t * 0.004, t * 0.003)
+      // Ripples drift downwind, faster and rougher as it blows, rougher
+      // still in the gusts.
+      const gust = gustK > windK ? (gustK - windK) * Math.max(0, Math.sin(t * 0.9) * Math.sin(t * 0.37)) : 0
+      const k = Math.min(1, (windK + gust) / 45)
+      flow += dt * (0.003 + k * 0.03)
+      ripples.offset.set(flow * dirX + t * 0.0015, flow * dirZ + t * 0.001)
+      sea.normalScale.setScalar(0.08 + k * 0.5)
+      sea.roughness = 0.35 + k * 0.3
       for (const f of falling) f.update(dt, t)
+    },
+    wind(kph, gustKph, fromDeg) {
+      windK = kph
+      gustK = gustKph
+      // Blowing from fromDeg, it carries the water the other way (north is
+      // -z on the plan).
+      const to = ((fromDeg + 180) * Math.PI) / 180
+      dirX = Math.sin(to)
+      dirZ = -Math.cos(to)
     },
     fall,
     dispose() {

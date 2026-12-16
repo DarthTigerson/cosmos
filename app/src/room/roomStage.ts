@@ -1526,18 +1526,19 @@ export class RoomStage {
     const b = this.built
     const kind: SkyKind = this.outside?.sky ?? 'clear'
     const p = phaseAt(this.hour(), this.sun)
-    const cover = coverOf(kind)
+    const cover = coverOf(kind, this.outside?.cloud_pct)
     const rate = first ? 1000 : 1.5
     this.shown.day = ease(this.shown.day, p.day, rate, dt || 1)
     this.shown.warm = ease(this.shown.warm, p.warm, rate, dt || 1)
     this.shown.cover = ease(this.shown.cover, cover, rate, dt || 1)
     const { day, warm, cover: c } = this.shown
 
-    const key = `${Math.round(day * 40)}|${Math.round(warm * 20)}|${kind}`
+    const key = `${Math.round(day * 40)}|${Math.round(warm * 20)}|${kind}|${Math.round(c * 10)}|${Math.round(p.hour * 4)}`
     if (key !== this.skyKey) {
       this.skyKey = key
-      paintSky(b.skyTex, { day, warm, hour: p.hour, sun: p.sun }, kind)
+      paintSky(b.skyTex, { day, warm, hour: p.hour, sun: p.sun }, kind, c)
     }
+    this.island.wind(this.outside?.wind_kph ?? 0, this.outside?.gust_kph ?? 0, this.outside?.wind_deg ?? 0)
     this.fallFor(kind)
 
     // Lightning, now and then in a storm: a brief flash of sky and light.
@@ -1571,8 +1572,11 @@ export class RoomStage {
     if (kind === 'fog') haze.lerp(new THREE.Color(0x262b3b).lerp(new THREE.Color(0xc9ced6), day), 0.9)
     haze.lerp(new THREE.Color(0xffffff), flash * 0.5)
     ;(this.scene.fog as THREE.Fog).color.copy(haze)
-    ;(this.scene.fog as THREE.Fog).near = kind === 'fog' ? 8 : 40
-    ;(this.scene.fog as THREE.Fog).far = kind === 'fog' ? 60 : 170
+    // How far one can see at home sets how thick the haze is.
+    const vis = this.outside?.vis_m
+    const far = vis ? Math.min(170, Math.max(25, vis / 60)) : kind === 'fog' ? 60 : 170
+    ;(this.scene.fog as THREE.Fog).near = Math.min(far * 0.25, kind === 'fog' ? 8 : 40)
+    ;(this.scene.fog as THREE.Fog).far = far
     this.island.sea.color.set(0x07121c).lerp(new THREE.Color(0x1d5a6d), day).lerp(grey.clone().multiplyScalar(0.6), c * 0.5)
     // Lamps are on in the evening and night, low by day, and come up on a
     // dark grey afternoon.

@@ -61,6 +61,7 @@ func (b *Brain) Tick(ctx context.Context) {
 	go b.practiceTick(context.WithoutCancel(ctx))
 	go b.embedMissing(context.WithoutCancel(ctx))
 	go b.roomSightTick(context.WithoutCancel(ctx))
+	go b.skyTick(context.WithoutCancel(ctx))
 	if !b.turn.TryLock() {
 		return
 	}

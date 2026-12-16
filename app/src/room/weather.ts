@@ -10,7 +10,10 @@ export type SkyKind = Outside['sky']
 
 // How much cloud there is, 0 to 1: it dims the sun and greys the sky.
 const COVER: Record<SkyKind, number> = { clear: 0, cloudy: 0.45, overcast: 1, fog: 0.9, drizzle: 0.85, rain: 1, snow: 0.95, storm: 1 }
-export const coverOf = (sky: SkyKind) => COVER[sky]
+// The real cloud cover, where it is known, for the skies that are only
+// cloud; rain, snow, fog and storm keep their own.
+export const coverOf = (sky: SkyKind, pct?: number) =>
+  pct !== undefined && (sky === 'clear' || sky === 'cloudy' || sky === 'overcast') ? Math.min(1, Math.max(0, pct / 100)) : COVER[sky]
 
 const smooth = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
@@ -50,9 +53,8 @@ const H = 320
 
 // Draws the sky behind the window. Night shows stars and a moon only when
 // the sky is clear or broken; clouds, fog and weather cover them.
-export function drawSky(g: CanvasRenderingContext2D, p: Phase, sky: SkyKind) {
+export function drawSky(g: CanvasRenderingContext2D, p: Phase, sky: SkyKind, cover = COVER[sky]) {
   const rnd = seeded(11)
-  const cover = COVER[sky]
   const foggy = sky === 'fog'
   let top = mix(rgb('#0a1230'), rgb('#6fa6d6'), p.day)
   let bottom = mix(rgb('#2a3260'), rgb('#cfe3f2'), p.day)
@@ -156,9 +158,9 @@ export function drawSky(g: CanvasRenderingContext2D, p: Phase, sky: SkyKind) {
 
 export const skyTexture = () => canvasTex(W, H, () => {})
 
-export function paintSky(tex: THREE.CanvasTexture, p: Phase, sky: SkyKind) {
+export function paintSky(tex: THREE.CanvasTexture, p: Phase, sky: SkyKind, cover?: number) {
   const g = (tex.image as HTMLCanvasElement).getContext('2d')!
-  drawSky(g, p, sky)
+  drawSky(g, p, sky, cover)
   tex.needsUpdate = true
 }
 

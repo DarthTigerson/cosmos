@@ -110,6 +110,11 @@ type Outside struct {
 	RainMm  float64   `json:"rain_mm"`
 	At      time.Time `json:"at"`
 	Hour    float64   `json:"hour"` // local time, 13.5 is half past one
+	// From the live weather at home; absent on an old reading.
+	GustKph  float64  `json:"gust_kph,omitempty"`
+	WindDeg  float64  `json:"wind_deg,omitempty"`
+	CloudPct *float64 `json:"cloud_pct,omitempty"`
+	VisM     float64  `json:"vis_m,omitempty"`
 }
 
 // skyOf sorts a WMO code into the few skies her window can draw.
@@ -444,7 +449,11 @@ func (b *Brain) HerRoom() RoomView {
 	if n := len(cfg.MCPServers); n > 0 {
 		computer += fmt.Sprintf(" %d connected tool servers.", n)
 	}
-	if r, ok := b.lastReading(now); ok {
+	if s, ok := b.homeSky(); ok && now.Sub(s.At) < skyStale {
+		cloud := s.CloudPct
+		v.Outside = &Outside{Sky: skyOf(s.Code), Code: s.Code, TempC: s.TempC, WindKph: s.WindKph, RainMm: s.RainMm, At: s.At,
+			Hour: float64(now.Hour()) + float64(now.Minute())/60, GustKph: s.GustKph, WindDeg: s.WindDeg, CloudPct: &cloud, VisM: s.VisM}
+	} else if r, ok := b.lastReading(now); ok {
 		v.Outside = &Outside{Sky: skyOf(r.Code), Code: r.Code, TempC: r.TempC, WindKph: r.WindKph, RainMm: r.RainMm, At: r.At,
 			Hour: float64(now.Hour()) + float64(now.Minute())/60}
 	}
@@ -582,6 +591,9 @@ func (b *Brain) lastReading(now time.Time) (store.Reading, bool) {
 }
 
 func (b *Brain) windowStatus(now time.Time) string {
+	if n := b.skyNote(now); n != "" {
+		return n
+	}
 	r, ok := b.lastReading(now)
 	if !ok {
 		return "No recent look outside."
@@ -663,6 +675,9 @@ func (b *Brain) roomNote() string {
 		}
 	}
 	sb.WriteString("\nIn every room but the hall, a window: " + strings.ReplaceAll(thingUse["window"], "{user}", user) + ".")
+	if n := b.skyNote(b.Now()); n != "" {
+		sb.WriteString("\n" + n)
+	}
 	sb.WriteString(b.wardrobeNote())
 	sb.WriteString("\n" + b.mugNote(user))
 	if n := b.screensaverNote(); n != "" {
