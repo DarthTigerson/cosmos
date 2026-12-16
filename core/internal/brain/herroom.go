@@ -706,6 +706,7 @@ func (b *Brain) roomNote() string {
 		}
 	}
 	sb.WriteString(b.buildNow())
+	sb.WriteString(b.dockerNote(b.Now()))
 	sb.WriteString(b.sightNote(v))
 	sb.WriteString(b.hisRoomNote(user))
 	room, _ := homeRoomOf(v.Clarke.Room)

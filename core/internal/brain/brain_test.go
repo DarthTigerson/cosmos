@@ -60,6 +60,7 @@ func newRig(t *testing.T) *rig {
 	r.b.Now = func() time.Time { return r.now }
 	r.b.Weather = fakeWeather{Weather{Place: "Lisbon, Portugal", TempC: 13.6, WindKph: 38.2, Sky: "clear sky", TodayMinC: 11, TodayMaxC: 16}}
 	r.b.seedClock()
+	DockerCheck = func(context.Context) bool { return true }
 	return r
 }
 

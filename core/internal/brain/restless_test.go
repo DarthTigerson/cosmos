@@ -102,3 +102,18 @@ func stepsWithExits(codes ...int) []store.PracticeStep {
 	}
 	return out
 }
+
+func TestSheKnowsWhetherDockerIsRunningNow(t *testing.T) {
+	r := newRig(t)
+	DockerCheck = func(context.Context) bool { return false }
+	r.b.dockerTick(context.Background())
+	if n := r.b.dockerNote(r.now); !strings.Contains(n, "is not running") {
+		t.Fatalf("note = %q", n)
+	}
+	DockerCheck = func(context.Context) bool { return true }
+	r.now = r.now.Add(3 * time.Minute)
+	r.b.dockerTick(context.Background())
+	if n := r.b.roomNote(); !strings.Contains(n, "Docker, which your universes run in, is running") {
+		t.Fatalf("room note has no Docker line:\n%s", n)
+	}
+}

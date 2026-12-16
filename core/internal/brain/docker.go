@@ -3,9 +3,11 @@ package brain
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
+	"sync/atomic"
 	"time"
 )
 
@@ -58,4 +60,45 @@ func StartDocker(ctx context.Context) error {
 		}
 	}
 	return errors.New("I started Docker, but it was not ready after three minutes")
+}
+
+// She knows whether Docker is running from a check the core makes now and
+// then, not from what went wrong last time.
+
+const dockerKey = "docker_state"
+
+type dockerState struct {
+	Up bool      `json:"up"`
+	At time.Time `json:"at"`
+}
+
+var dockerBusy atomic.Bool
+
+// DockerCheck says whether Docker answers; tests replace it.
+var DockerCheck = func(ctx context.Context) bool {
+	bin := dockerCmd()
+	return bin != "" && dockerAnswers(ctx, bin)
+}
+
+// dockerTick checks Docker every couple of minutes.
+func (b *Brain) dockerTick(ctx context.Context) {
+	var st dockerState
+	b.S.GetJSON(dockerKey, &st)
+	if b.Now().Sub(st.At) < 2*time.Minute || !dockerBusy.CompareAndSwap(false, true) {
+		return
+	}
+	defer dockerBusy.Store(false)
+	b.S.SetJSON(dockerKey, dockerState{Up: DockerCheck(ctx), At: b.Now()})
+}
+
+// dockerNote is what she knows of Docker, for her room note.
+func (b *Brain) dockerNote(now time.Time) string {
+	var st dockerState
+	if !b.S.GetJSON(dockerKey, &st) || now.Sub(st.At) > 15*time.Minute {
+		return ""
+	}
+	if st.Up {
+		return fmt.Sprintf("\nDocker, which your universes run in, is running (checked at %s). Any Docker trouble earlier is over.", st.At.Format("15:04"))
+	}
+	return fmt.Sprintf("\nDocker, which your universes run in, is not running (checked at %s). You start it yourself when you next build; you need not ask.", st.At.Format("15:04"))
 }
