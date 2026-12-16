@@ -276,7 +276,7 @@ function connect(c) {
   }
 }
 
-function send(c, v) {
+function callSend(c, v) {
   if (c.ws && c.ws.readyState === WebSocket.OPEN) c.ws.send(JSON.stringify(v))
 }
 
@@ -327,6 +327,11 @@ function onDown(c, data) {
       break
     case 'problem':
       setEar('listening')
+      // What the Mac could not do (hear her, say it) is shown for a moment.
+      if (m.text) callNote(m.text)
+      break
+    case 'view':
+      showView(c, m.jpeg)
       break
     case 'ended':
       if (c.ws) c.ws.close()
@@ -354,7 +359,10 @@ async function tell(c, words, heard) {
     if (seen) body.seen = seen
     try {
       await api('/api/message', { method: 'POST', body })
-    } catch { /* the thread shows what arrived */ }
+    } catch (err) {
+      // The thread shows what arrived; the call says what did not.
+      callNote(unreachable(err) ? `The Mac is not answering. ${her.name} did not get that.` : `${her.name} did not get that: ${err.message}`)
+    }
     text = c.queued.join(' ')
     from = c.queuedHeard
     c.queued = []
@@ -363,7 +371,7 @@ async function tell(c, words, heard) {
   c.busy = false
   if (call === c && !c.running) {
     setEar('listening')
-    send(c, { type: 'idle' })
+    callSend(c, { type: 'idle' })
   }
 }
 
@@ -415,7 +423,7 @@ function callSignal(s) {
     return
   }
   if (s.kind === 'interrupted') {
-    setTimeout(() => { if (call === c && !c.running && !c.busy) { setEar('listening'); send(c, { type: 'idle' }) } }, 500)
+    setTimeout(() => { if (call === c && !c.running && !c.busy) { setEar('listening'); callSend(c, { type: 'idle' }) } }, 500)
     return
   }
   if (s.kind !== 'message') return
@@ -436,7 +444,7 @@ function callSignal(s) {
     speak(c, 'Sorry, let me put that better.')
   }
   for (const line of rest) speak(c, line)
-  setTimeout(() => { if (call === c && !c.running && !c.busy) { setEar('listening'); send(c, { type: 'idle' }) } }, 500)
+  setTimeout(() => { if (call === c && !c.running && !c.busy) { setEar('listening'); callSend(c, { type: 'idle' }) } }, 500)
 }
 
 function speak(c, text) {
@@ -446,7 +454,7 @@ function speak(c, text) {
   const id = ++c.nextId
   const sound = new Promise((resolve, reject) => {
     c.waiting.set(id, { resolve, reject })
-    send(c, { type: 'speak', id, text: words, voice: '' })
+    callSend(c, { type: 'speak', id, text: words, voice: '' })
   })
   c.queue.push(sound
     .then(async (res) => {
@@ -496,7 +504,7 @@ function play(c, clip, gen) {
     }
     c.source = source
     source.start()
-    send(c, { type: 'played', id: clip.id })
+    callSend(c, { type: 'played', id: clip.id })
     setCaption(clip.text)
     tick()
   })
@@ -518,12 +526,12 @@ function stopSpeaking(c) {
 }
 
 function herSpeaking(c, on) {
-  send(c, { type: 'her', speaking: on })
+  callSend(c, { type: 'her', speaking: on })
   if (c.face) c.face.setSpeaking(on)
   if (on) setEar('speaking')
   else {
     setEar(c.busy ? 'thinking' : 'listening')
-    if (!c.busy) send(c, { type: 'idle' })
+    if (!c.busy) callSend(c, { type: 'idle' })
   }
 }
 
@@ -532,6 +540,38 @@ function duck(c, on) {
   const g = c.level.gain
   g.cancelScheduledValues(c.ctx.currentTime)
   g.setTargetAtTime(on ? 0.25 : 1, c.ctx.currentTime, 0.05)
+}
+
+// callNote says one short thing on the call screen and takes it away again.
+let noteTimer = 0
+function callNote(text) {
+  const box = $('call-note')
+  box.textContent = text
+  box.hidden = false
+  clearTimeout(noteTimer)
+  noteTimer = setTimeout(() => { box.hidden = true }, 5000)
+}
+
+// ---------- what she sees from her home ----------
+
+// While her phone shows her home, the Mac sends pictures of it. They take the
+// place of her drawn face; when none come for a while, her face is back.
+const VIEW_GAP = 3000
+let viewTimer = 0
+
+function showView(c, jpeg) {
+  if (typeof jpeg !== 'string' || !jpeg.startsWith('data:image/') || c.kind !== 'video') return
+  const box = $('call').querySelector('.her-video')
+  $('her-view').src = jpeg
+  box.classList.add('viewing')
+  clearTimeout(viewTimer)
+  viewTimer = setTimeout(endView, VIEW_GAP)
+}
+
+function endView() {
+  clearTimeout(viewTimer)
+  $('call').querySelector('.her-video').classList.remove('viewing')
+  $('her-view').removeAttribute('src')
 }
 
 // ---------- his camera and her figure ----------
@@ -562,6 +602,7 @@ async function startVideo(c) {
 }
 
 function stopVideo(c) {
+  endView()
   closeCamera(c)
   $('you-tile').hidden = true
   if (c.face) { c.face.stop(); c.face = null }
@@ -786,7 +827,7 @@ function switchKind(kind) {
   if (!c || c.kind === kind) return
   c.kind = kind
   $('call').className = 'call ' + kind + (c.offline ? ' offline' : '') + (c.muted ? ' muted' : '')
-  send(c, { type: 'call', call: c.id, kind })
+  callSend(c, { type: 'call', call: c.id, kind })
   if (kind === 'video') startVideo(c)
   else stopVideo(c)
   setEar(c.ear)
@@ -808,7 +849,7 @@ async function endCall(quiet) {
       ws.addEventListener('close', resolve)
       setTimeout(resolve, 1500)
     })
-    send(c, { type: 'end' })
+    callSend(c, { type: 'end' })
     await done
     try { ws.close() } catch { /* gone */ }
   } else if (c.ws) {
@@ -820,6 +861,8 @@ async function endCall(quiet) {
   try { if (navigator.audioSession) navigator.audioSession.type = 'auto' } catch { /* not offered */ }
   c.ctx.close().catch(() => {})
   call = null
+  endView()
+  $('call-note').hidden = true
   $('call').classList.remove('offline', 'speaking', 'muted')
   $('call-off').hidden = true
   showCall(false)

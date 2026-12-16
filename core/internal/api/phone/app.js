@@ -20,12 +20,19 @@ const store = {
 let key = store.get(KEY)
 let sessionId = 0
 let messages = [] // events of this session, oldest first
-let pending = [] // what was sent and not yet seen back
+let pending = [] // what was sent and not yet seen back: {cid, text, at, after, shots}
 let writing = '' // her reply as she writes it
 let waiting = false // sent, nothing from her yet
+let working = '' // the step she is on while a reply is made
+let sending = false // a message is on its way to the Mac
+let loaded = false // the thread has been drawn once
+let stuck = true // the thread is scrolled to its end, as the user left it
+let notices = [] // rows of news in the thread: {key, text}
+const unseen = new Set() // other conversations she spoke in while this one was open
 let shots = [] // data: addresses of pictures waiting to go
 let stream = null
-let her = { name: 'Clarke', awake: true, feeling: '', reachable: true }
+// reachable is null until the stream has said whether the Mac answers.
+let her = { name: 'Clarke', awake: true, feeling: '', reachable: null }
 
 // ---------- icons ----------
 
@@ -41,7 +48,15 @@ const MOON = 'M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z'
 const BELL = 'M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.8h-15z'
 const CAMV = 'M4 6.5h10a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 16V8A1.5 1.5 0 0 1 4 6.5z'
 const HANDSET = 'M6.8 3.5h2.4l1.4 4-2 1.4a10.5 10.5 0 0 0 6.5 6.5l1.4-2 4 1.4v2.4a2 2 0 0 1-2.2 2A16 16 0 0 1 4.8 5.7a2 2 0 0 1 2-2.2z'
+const LISTP = 'M9.5 7h10.5M9.5 12h10.5M9.5 17h10.5'
+const CALR = 'M5 5.5h14a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1z'
+const STAR = 'M12 3.5l2.4 5.1 5.6.7-4.1 3.9 1 5.5-4.9-2.7-4.9 2.7 1-5.5L4 9.3l5.6-.7z'
+const HOMEP = 'M4 11l8-6.5 8 6.5V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z'
 const icons = {
+  list: { s: LISTP, a: 'M4.5 7h.01M4.5 12h.01M4.5 17h.01' },
+  calendar: { w: CALR, s: CALR + 'M4 10h16M8.5 3.5v3M15.5 3.5v3', a: 'M8.5 14.5h.01M12 14.5h.01M15.5 14.5h.01' },
+  memory: { w: STAR, s: STAR },
+  home: { w: HOMEP, s: HOMEP, a: 'M10 20v-5h4v5' },
   menu: { s: 'M4 7h16M4 17h16', a: 'M4 12h11' },
   close: { w: C9, s: 'M9 9l6 6M15 9l-6 6' },
   camera: { w: CAM, s: CAM, a: 'M12 10.5a3 3 0 1 1 0 6 3 3 0 0 1 0-6z' },
@@ -57,7 +72,7 @@ const icons = {
   video: { w: CAMV, s: CAMV, a: 'M15.5 10.5l5-3v9l-5-3' },
   phone: { w: HANDSET, s: HANDSET, a: 'M14.5 4a5.5 5.5 0 0 1 5.5 5.5' },
 }
-const iconSize = { menu: 24, close: 22, camera: 22, send: 22, newc: 18, chat: 18, text: 16, conn: 18, bell: 18, remove: 22, awake: 15, asleep: 15, video: 24, phone: 22 }
+const iconSize = { list: 22, calendar: 22, memory: 22, home: 22, menu: 24, close: 22, camera: 22, send: 22, newc: 18, chat: 18, text: 16, conn: 18, bell: 18, remove: 22, awake: 15, asleep: 15, video: 24, phone: 22 }
 
 function icon(name, size = iconSize[name] || 20) {
   const i = icons[name]
@@ -81,9 +96,19 @@ async function api(path, opts = {}) {
     unpaired()
     throw new Error('This phone is not paired any more.')
   }
-  if (!res.ok) throw new Error((data && data.error) || `The Mac answered ${res.status}.`)
+  if (!res.ok) {
+    const err = new Error((data && data.error) || `The Mac answered ${res.status}.`)
+    // The caller can tell a refusal from a reply that failed after the Mac took the message.
+    err.status = res.status
+    throw err
+  }
   return data
 }
+
+// A fetch that never reached the Mac fails with a TypeError, whatever words
+// the browser puts in it (Chrome, Safari and Firefox each say it differently).
+const unreachable = (err) => err instanceof TypeError
+const sayErr = (err, whenDown = 'The Mac is not answering.') => (unreachable(err) ? whenDown : err.message)
 
 function unpaired() {
   key = null
@@ -91,6 +116,7 @@ function unpaired() {
   keepKeyForWorker()
   if (stream) stream.close()
   stream = null
+  clearTimeout(retryTimer)
   show('pair')
 }
 
@@ -122,7 +148,7 @@ $('pair-form').addEventListener('submit', async (e) => {
     $('pair-code').value = ''
     start()
   } catch (err) {
-    $('pair-error').textContent = err.message === 'Failed to fetch' ? 'The Mac is not answering.' : err.message
+    $('pair-error').textContent = sayErr(err)
     $('pair-error').hidden = false
   } finally {
     btn.disabled = false
@@ -140,13 +166,47 @@ $('pair-code').addEventListener('input', (e) => {
 async function load() {
   const today = await api('/api/today')
   setState(today.state)
+  const was = sessionId
   sessionId = today.session ? today.session.id : 0
   messages = today.messages || []
   // A talk between her and Claude is read, not written in.
   readOnly(!!today.session && today.session.started_by === 'claude')
-  // What was sent and is now back from the core is no longer pending.
-  pending = pending.filter((p) => !messages.some((m) => m.kind === 'user_msg' && m.text === p.text))
-  render(true)
+  settle()
+  if (sessionId) unseen.delete(sessionId)
+  badge()
+  // The end of the thread is shown the first time and in another
+  // conversation; a refresh after a reconnect leaves the reader where they were.
+  const fresh = !loaded || sessionId !== was
+  loaded = true
+  if (!fresh && threadSig() === drawnSig) return
+  render(fresh)
+}
+
+// settle drops what was sent once it is back from the core. Each message
+// that came back answers one pending bubble, and only one sent after it was
+// written, so a repeat of an earlier line is not taken for it.
+function settle() {
+  const taken = new Set()
+  pending = pending.filter((p) => {
+    const m = messages.find((x) => x.kind === 'user_msg' && x.id > p.after && x.text === p.text && !taken.has(x.id))
+    if (m) taken.add(m.id)
+    return !m
+  })
+}
+
+// notice puts a line of news in the thread; the same key replaces the last
+// line of its kind instead of piling up beside it.
+function notice(key, text) {
+  notices = notices.filter((n) => n.key !== key).concat([{ key, text }]).slice(-3)
+  render()
+}
+
+// threadSig names what the thread would show, so a refresh that brings
+// nothing new does not rebuild it.
+let drawnSig = ''
+function threadSig() {
+  return [messages.map((m) => m.id + (m.kind === 'call' ? m.text : '')).join(','), pending.map((p) => p.cid).join(','),
+    writing ? 1 : 0, waiting ? 1 : 0, notices.map((n) => n.key + n.text).join('|'), her.name].join('/')
 }
 
 function readOnly(on) {
@@ -184,7 +244,12 @@ function presence() {
   const awake = her.awake
   const feeling = her.feeling ? her.feeling[0].toUpperCase() + her.feeling.slice(1) : ''
   $('chat').classList.toggle('asleep', !awake)
-  if (!her.reachable) {
+  if (her.reachable === null) {
+    // Nothing has answered yet, so nothing is claimed.
+    $('mood').textContent = ''
+    $('status-text').textContent = 'Connecting…'
+    $('status-dot').className = 'presence'
+  } else if (!her.reachable) {
     $('mood').textContent = ''
     $('status-text').textContent = 'Not reachable'
     $('status-dot').className = 'presence off'
@@ -293,9 +358,20 @@ function herRow(box, face, live) {
   return row
 }
 
+function nearBottom(thread) {
+  return thread.scrollHeight - thread.scrollTop - thread.clientHeight < 120
+}
+
+// stepLine is the small line under the writing indicator: the step she is on.
+function stepLine() {
+  return el('div', 'step', working ? `on: ${working.replace(/[_-]/g, ' ')}` : '')
+}
+
 function render(jump) {
   const thread = $('thread')
-  const nearBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 120
+  // Where the reader is: at the end, or somewhere above it.
+  const follow = jump || nearBottom(thread)
+  const top = thread.scrollTop
   thread.replaceChildren()
   const all = messages.concat(pending)
   if (all.length === 0 && !writing && !waiting) {
@@ -320,71 +396,188 @@ function render(jump) {
     const last = !next || next.kind === 'user_msg' || next.kind === 'call' || dayLabel(next.at) !== label
     thread.append(herRow(bubble(m), last && !(writing && !next) && !(m.kind === 'claude_talk' && m.meta && m.meta.who === 'claude')))
   })
+  for (const n of notices) {
+    const row = el('button', 'notice', n.text)
+    row.type = 'button'
+    row.setAttribute('aria-label', `${n.text} (tap to dismiss)`)
+    row.addEventListener('click', () => {
+      notices = notices.filter((x) => x !== n)
+      render()
+    })
+    thread.append(row)
+  }
   if (writing) {
     const box = el('div', 'msg hers')
-    box.append(el('div', 'bubble', writing))
+    // Read out once, when it is finished, not word by word.
+    box.setAttribute('aria-live', 'off')
+    box.append(el('div', 'bubble', writing), stepLine())
     thread.append(herRow(box, true, true))
   } else if (waiting) {
     const dots = el('div', 'typing')
-    dots.append(el('i'), el('i'), el('i'), el('span', '', `${her.name} is writing`))
+    const words = el('div', 'typing-text')
+    words.append(el('span', '', `${her.name} is writing`), stepLine())
+    dots.append(el('i'), el('i'), el('i'), words)
     thread.append(dots)
   }
   presence()
-  if (jump || nearBottom) thread.scrollTop = thread.scrollHeight
+  drawnSig = threadSig()
+  thread.scrollTop = follow ? thread.scrollHeight : top
+  stuck = follow
+}
+
+// writingNow shows more of her reply by changing only its bubble: the
+// rest of the thread, photos included, stays as it is.
+function writingNow() {
+  const bubble = document.querySelector('#thread .hers-row.live .bubble')
+  if (!writing || !bubble) return render()
+  const thread = $('thread')
+  const follow = nearBottom(thread)
+  bubble.textContent = writing
+  if (follow) thread.scrollTop = thread.scrollHeight
+}
+
+// stepNow changes the status line under the indicator, again without a rebuild.
+function stepNow() {
+  const line = document.querySelector('#thread .step')
+  if (!line) return
+  line.textContent = working ? `on: ${working.replace(/[_-]/g, ' ')}` : ''
+}
+
+// The reader's place is kept as the thread scrolls, so the keyboard, which
+// changes the height without a scroll, can tell whether to keep the end in view.
+$('thread').addEventListener('scroll', () => { stuck = nearBottom($('thread')) }, { passive: true })
+
+{
+  const vv = window.visualViewport
+  const fit = () => {
+    const chat = $('chat')
+    // Where the page is not zoomed, the chat is as tall as what the keyboard leaves.
+    if (vv && vv.scale <= 1.01 && Math.abs(vv.height - innerHeight) > 1) {
+      chat.style.height = `${vv.height}px`
+      chat.style.top = `${vv.offsetTop}px`
+    } else {
+      chat.style.height = ''
+      chat.style.top = ''
+    }
+    if (stuck) $('thread').scrollTop = $('thread').scrollHeight
+  }
+  if (vv) {
+    vv.addEventListener('resize', fit)
+    vv.addEventListener('scroll', fit)
+  }
+  addEventListener('resize', fit)
 }
 
 // ---------- live from the core ----------
 
+let retryTimer = 0
+let retries = 0
+
 function listen() {
+  clearTimeout(retryTimer)
   if (stream) stream.close()
   stream = new EventSource(`/api/events?key=${encodeURIComponent(key)}`)
   stream.onopen = () => {
+    retries = 0
     connected(true)
     load().catch(() => {})
   }
-  stream.onerror = () => connected(false)
+  stream.onerror = () => {
+    connected(false)
+    // The browser keeps trying by itself until the Mac answers with an
+    // error: then it stops for good. Find out why, and carry on from here.
+    if (stream && stream.readyState === EventSource.CLOSED) lostStream()
+  }
   stream.onmessage = (e) => {
     let s
     try { s = JSON.parse(e.data) } catch { return }
     // A call in progress says her replies aloud (call.js).
     if (typeof callSignal === 'function') callSignal(s)
-    if (s.kind === 'writing') {
-      writing = (s.data && s.data.text) || ''
-      render()
-    } else if (s.kind === 'interrupted') {
-      writing = ''
-      render()
-    } else if (s.kind === 'message') {
-      const ev = s.data || {}
-      if (ev.session_id && sessionId && ev.session_id !== sessionId) {
-        // What was just sent started a new conversation: follow it there.
-        if (ev.kind === 'user_msg' && pending.some((p) => p.text === ev.text)) load().catch(() => {})
-        return
-      }
-      if (!sessionId && ev.session_id) sessionId = ev.session_id
-      if (ev.kind === 'call') {
-        // A call's mark is sent again as its time adds up.
-        messages = messages.filter((m) => m.id !== ev.id).concat([ev]).sort((a, b) => new Date(a.at) - new Date(b.at) || a.id - b.id)
-        render()
-        return
-      }
-      if (messages.some((m) => m.id === ev.id)) return
-      if (ev.kind === 'user_msg') pending = pending.filter((p) => p.text !== ev.text)
-      else { writing = ''; waiting = false }
-      messages.push(ev)
-      render()
-    } else if (s.kind === 'state') {
-      her.awake = s.data !== 'asleep'
-      presence()
-      api('/api/state').then(setState).catch(() => {})
-    } else if (s.kind === 'mood') {
-      api('/api/state').then(setState).catch(() => {})
-    } else if (s.kind === 'room' && !$('drawer').hidden) {
-      loadNow().catch(() => {})
-    } else if (s.kind === 'sessions' && !$('drawer').hidden) {
-      loadSessions().catch(() => {})
-    }
+    heard(s)
   }
+}
+
+// lostStream asks the Mac whether this phone is still known (a forgotten
+// phone gets a 401, which api() turns into the pairing screen) and opens
+// the stream again, a little later each time.
+async function lostStream() {
+  try {
+    await api('/api/state')
+  } catch (err) {
+    if (!key) return
+  }
+  clearTimeout(retryTimer)
+  retryTimer = setTimeout(() => { if (key && document.visibilityState !== 'hidden') listen() }, Math.min(30000, 1000 * 2 ** retries++))
+}
+
+// heard takes in one thing the core said.
+function heard(s) {
+  if (s.kind === 'writing') {
+    const was = writing
+    writing = (s.data && s.data.text) || ''
+    if (!!was === !!writing) writingNow()
+    else render()
+  } else if (s.kind === 'interrupted') {
+    writing = ''
+    working = ''
+    render()
+  } else if (s.kind === 'step') {
+    const step = s.data || {}
+    if (step.state === 'running') working = step.name || ''
+    else if (step.name === working) working = ''
+    stepNow()
+  } else if (s.kind === 'message') {
+    const ev = s.data || {}
+    if (ev.session_id && sessionId && ev.session_id !== sessionId) {
+      // What was just sent started a new conversation: follow it there.
+      if (ev.kind === 'user_msg' && pending.some((p) => p.text === ev.text)) load().catch(() => {})
+      else if (ev.kind !== 'user_msg' && ev.kind !== 'call') elsewhere(ev)
+      return
+    }
+    if (!sessionId && ev.session_id) sessionId = ev.session_id
+    if (ev.kind === 'call') {
+      // A call's mark is sent again as its time adds up.
+      messages = messages.filter((m) => m.id !== ev.id).concat([ev]).sort((a, b) => new Date(a.at) - new Date(b.at) || a.id - b.id)
+      render()
+      return
+    }
+    if (messages.some((m) => m.id === ev.id)) return
+    if (ev.kind !== 'user_msg') { writing = ''; waiting = false; working = '' }
+    messages.push(ev)
+    settle()
+    render()
+    sheetSignal('message')
+    mindSignal()
+  } else if (s.kind === 'state') {
+    her.awake = s.data !== 'asleep'
+    presence()
+    api('/api/state').then(setState).catch(() => {})
+    mindSignal()
+  } else if (s.kind === 'mood') {
+    api('/api/state').then(setState).catch(() => {})
+    mindSignal()
+  } else if (s.kind === 'sleep') {
+    const err = s.data && s.data.error
+    if (err) notice('sleep', `${her.name}'s sleep ran into a problem: ${err}`)
+  } else if (s.kind === 'room' && !$('drawer').hidden) {
+    loadNow().catch(() => {})
+  } else if (s.kind === 'sessions' && !$('drawer').hidden) {
+    loadSessions().catch(() => {})
+  }
+  // The sheets (lists, her home...) redraw on their own signals too.
+  if (s.kind !== 'message') sheetSignal(s.kind)
+}
+
+// elsewhere notes that she spoke in another conversation than the one open.
+function elsewhere(ev) {
+  unseen.add(ev.session_id)
+  badge()
+  if (!$('drawer').hidden) loadSessions().catch(() => {})
+}
+
+function badge() {
+  $('menu-badge').hidden = unseen.size === 0
+  $('menu-open').setAttribute('aria-label', unseen.size ? 'Menu (something new in another conversation)' : 'Menu')
 }
 
 function connected(on) {
@@ -398,11 +591,14 @@ function connected(on) {
 
 async function send() {
   const text = $('draft').value.trim()
-  if (!text && shots.length === 0) return
+  if (sending || (!text && shots.length === 0)) return
   // A photo sent without words goes as "(picture)", as from the desk.
   const body = { text: text || '(picture)' }
   if (shots.length) body.images = shots
-  const sent = { kind: 'user_msg', text: body.text, at: new Date().toISOString(), pending: true, shots }
+  // after: what the thread held when this was written, so only a message
+  // that came later can be its echo.
+  const after = Math.max(0, ...messages.map((m) => m.id || 0))
+  const sent = { cid: Math.random().toString(36).slice(2), kind: 'user_msg', text: body.text, at: new Date().toISOString(), after, pending: true, shots }
   pending.push(sent)
   shots = []
   drawShots()
@@ -410,21 +606,47 @@ async function send() {
   grow()
   $('send-error').hidden = true
   waiting = true
+  // Only a double tap is held back: the reply can take a while, and a
+  // follow-up written meanwhile still goes (the Mac answers in turn).
+  sending = true
+  $('send').disabled = true
+  setTimeout(() => { sending = false; $('send').disabled = false }, 1500)
   render(true)
+  let failed = null
   try {
     await api('/api/message', { method: 'POST', body })
-    pending = pending.filter((p) => p !== sent)
   } catch (err) {
-    pending = pending.filter((p) => p !== sent)
-    $('send-error').textContent = err.message === 'Failed to fetch' ? 'The Mac is not answering. Your message was not sent.' : err.message
-    $('send-error').hidden = false
-    $('draft').value = text
-    grow()
-  } finally {
-    waiting = false
-    // What came back over the stream is already shown; this catches anything missed.
-    load().catch(() => {})
+    failed = err
   }
+  waiting = false
+  working = ''
+  // What came back over the stream is already shown; this catches anything missed,
+  // and is also how to tell whether the Mac kept the message.
+  const seen = await load().then(() => true, () => false)
+  const kept = !pending.includes(sent)
+  // Until the Mac has been asked again, the bubble stays: it goes when the
+  // message shows up in the thread, not when the request ends.
+  if (failed || seen) pending = pending.filter((p) => p !== sent)
+  if (failed) {
+    // A 502 is the Mac saying it kept the message but could not write back;
+    // a message seen in the thread was kept as well. Either way it is not
+    // sent again, so it does not go back in the box.
+    if (failed.status === 502 || kept) {
+      notice('send', `${her.name} could not answer that: ${failed.message}`)
+    } else {
+      $('send-error').textContent = sayErr(failed, 'The Mac is not answering. Your message was not sent.')
+      $('send-error').hidden = false
+      if (!$('draft').value) $('draft').value = text
+      if (body.images && !shots.length) {
+        shots = body.images
+        drawShots()
+      }
+      grow()
+    }
+  }
+  sending = false
+  $('send').disabled = false
+  if (threadSig() !== drawnSig) render()
 }
 
 $('send').addEventListener('click', send)
@@ -515,12 +737,20 @@ function drawShots() {
 function openMenu() {
   $('drawer').hidden = false
   loadSessions().catch((err) => {
-    $('sessions').replaceChildren(el('p', 'error', err.message))
+    $('sessions').replaceChildren()
+    sessionsError(err)
   })
   loadNow().catch(() => { $('card-now').hidden = true })
   drawPush()
 }
 function closeMenu() { $('drawer').hidden = true }
+
+// sessionsError shows one line of trouble above the conversations, in place of the last.
+function sessionsError(err) {
+  const box = $('sessions-error')
+  box.textContent = err ? sayErr(err) : ''
+  box.hidden = !err
+}
 $('menu-open').addEventListener('click', openMenu)
 $('menu-close').addEventListener('click', closeMenu)
 $('scrim').addEventListener('click', closeMenu)
@@ -533,11 +763,12 @@ function whenLabel(at) {
 async function loadSessions() {
   const data = await api('/api/sessions')
   const list = $('sessions')
+  sessionsError(null)
   list.replaceChildren()
   const open = (data.open || []).slice().sort((a, b) => new Date(b.ended_at || b.started_at) - new Date(a.ended_at || a.started_at))
   for (const s of open) {
     const at = s.ended_at && !s.ended_at.startsWith('0001') ? s.ended_at : s.started_at
-    const row = el('button', 'session' + (s.id === data.current ? ' current' : ''))
+    const row = el('button', 'session' + (s.id === data.current ? ' current' : '') + (unseen.has(s.id) ? ' unseen' : ''))
     row.innerHTML = icon('chat')
     const text = el('span', 'text')
     const top = el('span', 'top')
@@ -546,11 +777,12 @@ async function loadSessions() {
     row.append(text)
     row.addEventListener('click', async () => {
       try {
+        sessionsError(null)
         if (s.id !== data.current) await api(`/api/sessions/${s.id}/open`, { method: 'POST' })
         closeMenu()
         await load()
       } catch (err) {
-        row.append(el('div', 'error', err.message))
+        sessionsError(err)
       }
     })
     list.append(row)
@@ -560,11 +792,12 @@ async function loadSessions() {
 
 $('new-session').addEventListener('click', async () => {
   try {
+    sessionsError(null)
     await api('/api/sessions', { method: 'POST' })
     closeMenu()
     await load()
   } catch (err) {
-    $('sessions').prepend(el('p', 'error', err.message))
+    sessionsError(err)
   }
 })
 
@@ -638,7 +871,7 @@ async function drawPush() {
   try {
     why = await pushState()
   } catch (err) {
-    why = err.message === 'Failed to fetch' ? 'The Mac is not answering.' : err.message
+    why = sayErr(err)
   }
   sw.setAttribute('aria-checked', String(pushOn))
   sw.disabled = !!why
@@ -674,7 +907,7 @@ $('push-switch').addEventListener('click', async () => {
     await drawPush()
   } catch (err) {
     await drawPush()
-    $('push-state').textContent = err.message === 'Failed to fetch' ? 'The Mac is not answering.' : `Could not change it: ${err.message}`
+    $('push-state').textContent = unreachable(err) ? 'The Mac is not answering.' : `Could not change it: ${err.message}`
   }
 })
 
@@ -699,7 +932,7 @@ function start() {
   if (asked) history.replaceState(null, '', '/')
   const first = asked ? api(`/api/sessions/${Number(asked)}/open`, { method: 'POST' }).catch(() => {}) : Promise.resolve()
   first.then(load).catch((err) => {
-    $('thread').replaceChildren(el('p', 'empty', err.message === 'Failed to fetch' ? 'The Mac is not answering.' : err.message))
+    $('thread').replaceChildren(el('p', 'empty', sayErr(err)))
   })
   listen()
 }
@@ -710,6 +943,7 @@ function start() {
 document.addEventListener('visibilitychange', () => {
   if (!key) return
   if (document.visibilityState === 'hidden') {
+    clearTimeout(retryTimer)
     if (stream) stream.close()
     stream = null
   } else if (!stream || stream.readyState === EventSource.CLOSED) listen()
@@ -1010,7 +1244,7 @@ async function drawFace(id) {
   const FAR = 60
   let t = null
   const blocked = (el) =>
-    !$('call').hidden || document.querySelector('.mv-phone') || !$('mind').hidden || $('chat').hidden ||
+    !$('call').hidden || document.querySelector('.mv-phone') || !$('mind').hidden || !$('sheet').hidden || $('chat').hidden ||
     (el && el.closest && el.closest('textarea, input, .mv-phone'))
   document.addEventListener('touchstart', (e) => {
     t = null
@@ -1067,7 +1301,31 @@ function listOf(items, none) {
   return ul
 }
 
-function drawMind(st, values) {
+// Which of her moments the day list shows, and what each is called. The
+// talk itself is in the chat; this is what happened inside her.
+const moodKinds = { appraisal: 'Felt', noticed: 'Noticed', journal: 'Journal', sleep: 'Sleep', system: '', initiative: 'Reached out' }
+const dayShown = 8
+let dayAll = false
+
+function strength(x = 0) {
+  return x >= 0.7 ? 'strongly' : x >= 0.4 ? 'clearly' : 'a little'
+}
+
+function momentRow(e) {
+  const li = el('li', 'moment')
+  li.append(el('span', 'when', clock(e.at)))
+  const body = el('span', 'what')
+  const label = moodKinds[e.kind]
+  const m = e.meta || {}
+  let text = e.text
+  if (e.kind === 'appraisal') text = `${m.emotion ? `felt ${m.emotion}, ${strength(m.intensity)}` : e.text}${m.about ? ` · ${m.about}` : ''}`
+  if (label && e.kind !== 'appraisal') body.append(el('em', '', label + ' '))
+  body.append(document.createTextNode(e.kind === 'appraisal' ? text[0].toUpperCase() + text.slice(1) : text))
+  li.append(body)
+  return li
+}
+
+function drawMind(st, values, day) {
   const m = (st && st.mood) || {}
   $('mind-feeling').textContent = her.awake ? (her.feeling ? her.feeling[0].toUpperCase() + her.feeling.slice(1) : 'Awake') : 'Asleep'
   const body = $('mind-body')
@@ -1080,23 +1338,480 @@ function drawMind(st, values) {
   const parts = [section('How she feels', feel), section('Restlessness', rest),
     section('Today', listOf(((st && st.influences) || []).map((text) => ({ text })), 'Nothing in particular is weighing on her or lifting her today.'))]
   if (values) parts.push(section('What she values', listOf(values.filter((v) => v.active !== false).map((v) => ({ text: v.text, hers: v.origin === 'hers' })), 'No values yet.')))
+  if (day) {
+    // What she means to bring up: waiting for its time, or asked and waiting for an answer.
+    const wants = (day.intentions || []).map((i) => ({ text: i.status === 'sent' ? `${i.text} (asked, waiting for an answer)` : `${i.text}${when(i.trigger_at) ? ' · ' + when(i.trigger_at) : ''}` }))
+    parts.push(section('On her mind', listOf(wants, 'Nothing she is waiting to bring up.')))
+    parts.push(section('Learned today', listOf((day.learned || []).map((x) => ({ text: x.content })), 'Nothing new kept yet today.')))
+    const mine = (day.stream || []).filter((e) => e.kind in moodKinds && e.text).reverse()
+    const ul = el('ul', 'mind-moments')
+    mine.slice(0, dayAll ? mine.length : dayShown).forEach((e) => ul.append(momentRow(e)))
+    const box = el('div')
+    if (mine.length === 0) box.append(el('p', 'mind-none', 'Nothing has stirred in her yet today.'))
+    else box.append(ul)
+    if (mine.length > dayShown) {
+      const more = el('button', 'more', dayAll ? 'Show fewer' : `Show ${mine.length - dayShown} more`)
+      more.type = 'button'
+      more.addEventListener('click', () => {
+        dayAll = !dayAll
+        drawMind(st, values, day)
+      })
+      box.append(more)
+    }
+    parts.push(section('Her day', box))
+  }
+  // A redraw while it is open keeps the reader's place.
+  const top = body.scrollTop
   body.replaceChildren(...parts)
+  body.scrollTop = top
 }
 
+let mindData = null
 async function openMind() {
   $('mind').hidden = false
   $('mind-close').focus()
-  drawMind(her.state, null)
+  dayAll = false
+  mindData = null
+  drawMind(her.state, null, null)
+  await refreshMind()
+}
+
+// refreshMind reads her day again and redraws it where it is.
+async function refreshMind() {
   try {
+    const mind = await api('/api/mind').catch((err) => { if (!key) throw err; return null })
+    if ($('mind').hidden) return
+    if (mind) {
+      setState(mind.state)
+      mindData = mind
+      drawMind(mind.state, mind.values, mind)
+      return
+    }
+    // A core without her day: the meters and values alone.
     const [st, vals] = await Promise.all([api('/api/state'), api('/api/values').catch(() => null)])
     if ($('mind').hidden) return
     setState(st)
-    drawMind(st, vals && vals.values ? vals.values : null)
+    drawMind(st, vals && vals.values ? vals.values : null, null)
   } catch { /* what the page has stays */ }
+}
+
+// mindSignal: her feelings or the day moved while her mind is open.
+let mindTimer = 0
+function mindSignal() {
+  if ($('mind').hidden) return
+  clearTimeout(mindTimer)
+  mindTimer = setTimeout(refreshMind, 400)
 }
 function closeMind() { $('mind').hidden = true }
 $('face-open').addEventListener('click', openMind)
 $('face-open').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openMind() } })
 $('mind-close').addEventListener('click', closeMind)
 $('mind-scrim').addEventListener('click', closeMind)
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('mind').hidden) closeMind() })
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return
+  if (!$('sheet').hidden) closeSheet()
+  else if (!$('mind').hidden) closeMind()
+})
+
+// ---------- lists, what is coming up, her memories, her home ----------
+
+// A time as a person says it: today at 14:30, tomorrow, or the date. The
+// core's empty time (year 1) is nothing.
+function when(at) {
+  const d = new Date(at)
+  if (!at || d.getFullYear() < 2000) return ''
+  const t = new Date()
+  const next = new Date()
+  next.setDate(t.getDate() + 1)
+  const hm = clock(at)
+  if (d.toDateString() === t.toDateString()) return `today ${hm}`
+  if (d.toDateString() === next.toDateString()) return `tomorrow ${hm}`
+  return `${d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })} ${hm}`
+}
+
+function agendaDay(at) {
+  const d = new Date(at)
+  const next = new Date()
+  next.setDate(next.getDate() + 1)
+  if (d.toDateString() === new Date().toDateString()) return 'Today'
+  if (d.toDateString() === next.toDateString()) return 'Tomorrow'
+  return d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })
+}
+
+const sentence = (t) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : '')
+const sheets = {
+  home: { title: 'Her home', draw: drawHome, on: ['room', 'tv', 'state'] },
+  lists: { title: 'Lists', draw: drawLists, on: ['lists'] },
+  calendar: { title: 'Coming up', draw: drawCalendar, on: ['message'] },
+  memories: { title: 'Memories', draw: drawMemories, on: ['memories'] },
+}
+let sheetName = ''
+let sheetTimer = 0
+
+function openSheet(name) {
+  closeMenu()
+  sheetName = name
+  $('sheet-title').textContent = sheets[name].title
+  $('sheet-sub').textContent = ''
+  $('sheet-error').hidden = true
+  $('sheet-body').replaceChildren(el('p', 'mind-none', 'Loading…'))
+  $('sheet').hidden = false
+  $('sheet-close').focus()
+  refreshSheet()
+}
+
+function closeSheet() {
+  $('sheet').hidden = true
+  sheetName = ''
+}
+
+function sheetError(err) {
+  $('sheet-error').textContent = err ? sayErr(err) : ''
+  $('sheet-error').hidden = !err
+}
+
+async function refreshSheet() {
+  const name = sheetName
+  if (!name) return
+  try {
+    await sheets[name].draw($('sheet-body'))
+    if (sheetName === name) sheetError(null)
+  } catch (err) {
+    if (sheetName !== name) return
+    // Nothing drawn yet: say so where the list would be.
+    const body = $('sheet-body')
+    if (body.children.length === 1 && body.firstChild.classList.contains('mind-none')) body.replaceChildren()
+    sheetError(err)
+  }
+}
+
+// sheetSignal redraws the open sheet when the core says its thing changed.
+function sheetSignal(kind) {
+  if (!sheetName || !sheets[sheetName].on.includes(kind)) return
+  clearTimeout(sheetTimer)
+  sheetTimer = setTimeout(refreshSheet, 250)
+}
+
+// sheetPut fills the sheet, keeping what was being typed and where it was scrolled to.
+function sheetPut(name, nodes) {
+  if (sheetName !== name) return
+  const body = $('sheet-body')
+  const kept = {}
+  body.querySelectorAll('input[data-keep]').forEach((i) => { kept[i.dataset.keep] = { v: i.value, focus: i === document.activeElement } })
+  const top = body.scrollTop
+  body.replaceChildren(...nodes)
+  body.querySelectorAll('input[data-keep]').forEach((i) => {
+    const k = kept[i.dataset.keep]
+    if (!k) return
+    i.value = k.v
+    if (k.focus) i.focus()
+  })
+  body.scrollTop = top
+}
+
+// doSheet runs something the person asked for and draws the sheet again,
+// or says why it did not work.
+async function doSheet(work) {
+  sheetError(null)
+  try {
+    await work()
+  } catch (err) {
+    sheetError(err)
+  }
+  await refreshSheet()
+}
+
+document.querySelectorAll('[data-sheet]').forEach((b) => b.addEventListener('click', () => openSheet(b.dataset.sheet)))
+$('sheet-close').addEventListener('click', closeSheet)
+$('sheet-scrim').addEventListener('click', closeSheet)
+
+// ---- lists ----
+
+const startedLists = []
+
+function listAdd(name) {
+  const form = el('form', 'list-add')
+  const input = el('input')
+  input.type = 'text'
+  input.placeholder = `Add to ${name}`
+  input.setAttribute('aria-label', `Add to ${name}`)
+  input.dataset.keep = `add-${name}`
+  input.enterKeyHint = 'done'
+  input.autocomplete = 'off'
+  const add = el('button', 'add', 'Add')
+  add.type = 'submit'
+  form.append(input, add)
+  form.addEventListener('submit', (e) => {
+    e.preventDefault()
+    const text = input.value.trim()
+    if (!text) return
+    input.value = ''
+    doSheet(() => api('/api/lists', { method: 'POST', body: { list: name, text } }))
+  })
+  return form
+}
+
+function listItem(it) {
+  const li = el('li', it.done ? 'ticked' : '')
+  const box = el('input')
+  box.type = 'checkbox'
+  box.checked = it.done
+  box.id = `item-${it.id}`
+  box.addEventListener('change', () => doSheet(() => api(`/api/lists/items/${it.id}`, { method: 'PUT', body: { done: box.checked } })))
+  const label = el('label', '', it.text)
+  label.htmlFor = box.id
+  const x = el('button', 'item-x')
+  x.type = 'button'
+  x.setAttribute('aria-label', `Remove ${it.text}`)
+  x.innerHTML = icon('remove', 20)
+  x.addEventListener('click', () => doSheet(() => api(`/api/lists/items/${it.id}`, { method: 'DELETE' })))
+  li.append(box, label, x)
+  return li
+}
+
+async function drawLists() {
+  const items = (await api('/api/lists')) || []
+  const groups = new Map(startedLists.map((n) => [n, []]))
+  for (const it of items) groups.set(it.list, (groups.get(it.list) || []).concat([it]))
+  const nodes = []
+  if (groups.size === 0) nodes.push(el('p', 'mind-none', `No lists yet. Tell ${her.name} "add milk to the shopping list", or start one below.`))
+  for (const [name, all] of groups) {
+    const open = all.filter((i) => !i.done)
+    const sec = el('section', 'list')
+    const head = el('div', 'list-head')
+    head.append(el('h3', '', name), el('span', 'sub', open.length === 0 ? 'all done' : `${open.length} to go`))
+    const ul = el('ul', 'list-items')
+    for (const it of open.concat(all.filter((i) => i.done))) ul.append(listItem(it))
+    sec.append(head, ul, listAdd(name))
+    nodes.push(sec)
+  }
+  const fresh = el('form', 'list-add new-list')
+  const input = el('input')
+  input.type = 'text'
+  input.placeholder = 'Start a new list, e.g. packing'
+  input.setAttribute('aria-label', 'Name of a new list')
+  input.dataset.keep = 'new-list'
+  input.autocomplete = 'off'
+  const go = el('button', 'add', 'Start')
+  go.type = 'submit'
+  fresh.append(input, go)
+  fresh.addEventListener('submit', (e) => {
+    e.preventDefault()
+    const name = input.value.trim().toLowerCase()
+    if (!name) return
+    input.value = ''
+    if (!groups.has(name)) startedLists.push(name)
+    refreshSheet()
+  })
+  nodes.push(fresh)
+  sheetPut('lists', nodes)
+}
+
+// ---- coming up ----
+
+const COMING_DAYS = 14
+
+async function drawCalendar() {
+  const items = (await api('/api/calendar')) || []
+  const from = new Date()
+  from.setHours(0, 0, 0, 0)
+  const to = new Date(from)
+  to.setDate(to.getDate() + COMING_DAYS + 1)
+  const days = new Map()
+  for (const it of items.filter((i) => new Date(i.at) >= from && new Date(i.at) < to).sort((a, b) => new Date(a.at) - new Date(b.at))) {
+    const key = agendaDay(it.at)
+    days.set(key, (days.get(key) || []).concat([it]))
+  }
+  $('sheet-sub').textContent = 'Today and the next two weeks'
+  const nodes = []
+  if (days.size === 0) nodes.push(el('p', 'mind-none', `Nothing coming up. Ask ${her.name} to add an event or to remind you of something.`))
+  for (const [day, list] of days) {
+    const ul = el('ul', 'agenda')
+    for (const it of list) {
+      const li = el('li')
+      li.append(el('span', 'when', it.duration_min === 1440 ? 'all day' : clock(it.at)))
+      const what = el('span', 'what', it.title)
+      if (it.location) what.append(el('em', '', ` · ${it.location}`))
+      const every = { daily: 'day', weekly: 'week', monthly: 'month', yearly: 'year' }[it.repeat]
+      li.append(what, el('span', 'sub', it.kind + (every ? ` · every ${every}` : '')))
+      ul.append(li)
+    }
+    nodes.push(section(day, ul))
+  }
+  sheetPut('calendar', nodes)
+}
+
+// ---- memories ----
+
+let memTab = 'fact'
+let memQuery = ''
+let memAll = []
+let memFull = false
+const memCap = 150
+
+async function drawMemories() {
+  memAll = ((await api('/api/memories')) || []).filter((m) => (m.kind === 'fact' || m.kind === 'reflection') && !m.archived)
+  if (sheetName !== 'memories') return
+  const body = $('sheet-body')
+  // The search box stays put while the results under it are redrawn.
+  let results = body.querySelector('.mem-results')
+  if (!results) {
+    const search = el('input', 'mem-search')
+    search.type = 'search'
+    search.placeholder = 'Search what she knows'
+    search.setAttribute('aria-label', 'Search memories')
+    search.value = memQuery
+    search.addEventListener('input', () => {
+      memQuery = search.value
+      memFull = false
+      memList()
+    })
+    const tabs = el('div', 'segments mem-tabs')
+    tabs.setAttribute('role', 'group')
+    tabs.setAttribute('aria-label', 'Which memories')
+    for (const [t, label] of [['fact', 'Facts'], ['reflection', 'Reflections']]) {
+      const b = el('button', '', label)
+      b.type = 'button'
+      b.dataset.tab = t
+      b.addEventListener('click', () => {
+        memTab = t
+        memFull = false
+        memList()
+      })
+      tabs.append(b)
+    }
+    results = el('div', 'mem-results')
+    body.replaceChildren(search, tabs, results)
+  }
+  memList()
+}
+
+function memList() {
+  const body = $('sheet-body')
+  const results = body.querySelector('.mem-results')
+  if (!results) return
+  body.querySelectorAll('.mem-tabs button').forEach((b) => {
+    const n = memAll.filter((m) => m.kind === b.dataset.tab).length
+    b.textContent = `${b.dataset.tab === 'fact' ? 'Facts' : 'Reflections'} ${n}`
+    b.setAttribute('aria-pressed', String(b.dataset.tab === memTab))
+  })
+  const q = memQuery.trim().toLowerCase()
+  const shown = memAll.filter((m) => m.kind === memTab && (!q || `${m.content} ${m.category}`.toLowerCase().includes(q)))
+  $('sheet-sub').textContent = `${shown.length} ${shown.length === 1 ? 'memory' : 'memories'}${q ? ' match' : ''}`
+  const nodes = []
+  if (shown.length === 0) {
+    nodes.push(el('p', 'mind-none', q ? `Nothing she knows matches “${memQuery.trim()}”.` : memTab === 'fact' ? 'Nothing yet. She picks things up as you talk.' : 'No reflections yet. They come from sleep.'))
+  } else {
+    // Facts by what they are about; reflections newest first.
+    const rows = memTab === 'fact' ? shown : shown.slice().reverse()
+    const cut = memFull ? rows : rows.slice(0, memCap)
+    const groups = new Map()
+    for (const m of cut) {
+      const g = memTab === 'fact' ? m.category || 'other' : ''
+      groups.set(g, (groups.get(g) || []).concat([m]))
+    }
+    for (const g of [...groups.keys()].sort()) {
+      const ul = el('ul', 'mem-list')
+      for (const m of groups.get(g)) {
+        const li = el('li')
+        li.append(el('span', 'mem-content', m.content), el('span', 'sub', `learned ${whenLabel(m.created_at)}`))
+        ul.append(li)
+      }
+      nodes.push(g ? section(g, ul) : ul)
+    }
+    if (cut.length < rows.length) {
+      const more = el('button', 'more', `Show all ${rows.length}`)
+      more.type = 'button'
+      more.addEventListener('click', () => {
+        memFull = true
+        memList()
+      })
+      nodes.push(more)
+    }
+  }
+  results.replaceChildren(...nodes)
+}
+
+// ---- her home ----
+
+let going = '' // the outfit she is walking to change into
+let homeNote = ''
+
+// The colours of each outfit's little figure, as on the desk's wardrobe card.
+const OUTFIT_COLOURS = {
+  'space-suit': ['#d8dbe4', '#9aa0b2'], 'outfit-1105': ['#f1f0ec', '#2b3042'], 'outfit-25': ['#2a2a2e', '#121214'],
+  'long-hair': ['#eef2f8', '#c9a95a'], dress: ['#b3202e', '#5e0f18'],
+}
+function figure(id) {
+  const [a, b] = OUTFIT_COLOURS[id] || ['#8b95b3', '#4a5372']
+  const f = el('i', 'fig')
+  f.style.background = `linear-gradient(${a}, ${b})`
+  f.setAttribute('aria-hidden', 'true')
+  return f
+}
+
+async function drawHome() {
+  const room = await api('/api/room')
+  if (sheetName !== 'home') return
+  const nodes = []
+  const c = room.clarke || {}
+  // Where she is and what she is doing.
+  const where = el('div', 'home-now')
+  where.append(el('strong', '', c.doing ? sentence(c.doing) : `${her.name} is here`))
+  const sub = [c.room ? `in the ${c.room}` : '', c.looking ? `looking at the ${c.looking}` : ''].filter(Boolean).join(' · ')
+  if (sub) where.append(el('span', 'sub', sub))
+  if (room.mug && room.mug.spot) where.append(el('span', 'sub', room.mug.spot === 'hand' ? 'Her mug is in her hand' : `Her mug is on the ${room.mug.spot}`))
+  nodes.push(section('Right now', where))
+
+  // Her TV, and a way to switch it off.
+  const tv = room.tv
+  const tvBox = el('div', 'home-tv')
+  if (tv) {
+    const t = el('div', 'tv-text')
+    t.append(el('strong', '', tv.series ? `${tv.series} · ${tv.title}` : tv.title + (tv.year ? ` (${tv.year})` : '')))
+    t.append(el('span', 'sub', `${tv.by === 'thomas' ? 'You put it on' : `${her.name} put it on`} · since ${clock(tv.started_at)}`))
+    const stop = el('button', 'stop', 'Stop')
+    stop.type = 'button'
+    stop.addEventListener('click', () => doSheet(() => api('/api/tv/stop', { method: 'POST' })))
+    tvBox.append(t, stop)
+  } else tvBox.append(el('p', 'mind-none', 'The TV is off.'))
+  nodes.push(section('On her TV', tvBox))
+
+  // Her wardrobe: tap an outfit and she walks over and puts it on.
+  const now = room.outfit
+  if (going && now && now.id === going) going = ''
+  const all = room.wardrobe || []
+  const ward = el('div', 'home-ward')
+  if (now) {
+    const row = el('div', 'ward-row now')
+    const words = (all.find((o) => o.id === now.id) || {}).words
+    const t = el('span', 'tv-text')
+    t.append(el('strong', '', now.name), el('span', 'sub', `${words ? sentence(words) + '. ' : ''}Wearing it now.`))
+    row.append(figure(now.id), t)
+    ward.append(row)
+    // The portrait follows what she wears, even before the core says so itself.
+    if (now.id !== faceOutfit) outfitSeen(now.id)
+  }
+  const goingTo = all.find((o) => o.id === going)
+  if (goingTo) ward.append(el('p', 'home-going', `Walking to her wardrobe to put on the ${goingTo.name.toLowerCase()}…`))
+  if (homeNote) ward.append(el('p', 'error', homeNote))
+  for (const o of all.filter((x) => !now || x.id !== now.id)) {
+    const row = el('button', 'ward-row pick' + (o.id === going ? ' going' : ''))
+    row.type = 'button'
+    row.disabled = !!going
+    const t = el('span', 'tv-text')
+    t.append(el('strong', '', o.name), el('span', 'sub', sentence(o.words) + '.'))
+    row.append(figure(o.id), t, el('span', 'wear', o.id === going ? 'Changing…' : 'Wear'))
+    row.addEventListener('click', () => {
+      going = o.id
+      homeNote = ''
+      api('/api/wardrobe/wear', { method: 'POST', body: { outfit: o.id } })
+        .catch((err) => { going = ''; homeNote = sayErr(err) })
+        .then(() => refreshSheet())
+      refreshSheet()
+    })
+    ward.append(row)
+  }
+  nodes.push(section('Wardrobe', ward))
+  sheetPut('home', nodes)
+}

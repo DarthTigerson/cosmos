@@ -32,7 +32,7 @@
 
 <section id="chat" class="chat" hidden>
   <header class="bar">
-    <button id="menu-open" class="icon-btn" aria-label="Menu"><span data-icon="menu"></span></button>
+    <button id="menu-open" class="icon-btn" aria-label="Menu"><span data-icon="menu"></span><span id="menu-badge" class="badge" hidden></span></button>
     <div class="face" id="face-open" role="button" tabindex="0" aria-label="How she is">
       <img class="her-face" src="/her-96.png" srcset="/her-96.png 1x, /her-192.png 2x" alt="">
       <span id="status-dot" class="presence"></span>
@@ -85,9 +85,17 @@
         <div id="card-now" class="card-now" hidden></div>
       </div>
 
+      <div class="tiles">
+        <button class="tile" data-sheet="home"><span data-icon="home"></span>Her home</button>
+        <button class="tile" data-sheet="lists"><span data-icon="list"></span>Lists</button>
+        <button class="tile" data-sheet="calendar"><span data-icon="calendar"></span>Coming up</button>
+        <button class="tile" data-sheet="memories"><span data-icon="memory"></span>Memories</button>
+      </div>
+
       <button id="new-session" class="new"><span data-icon="newc" class="on-amber"></span>New conversation</button>
 
       <div class="label">Conversations</div>
+      <p id="sessions-error" class="error" hidden></p>
       <div id="sessions" class="sessions"></div>
 
       <div class="options">
@@ -127,11 +135,25 @@
   </div>
 </div>
 
+<!-- Lists, what is coming up, her memories and her home: one sheet, filled by the menu entry that opened it. -->
+<div id="sheet" class="mind sheet" hidden role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+  <div id="sheet-scrim" class="mind-scrim"></div>
+  <div class="mind-card">
+    <div class="mind-head">
+      <div class="mind-who"><span id="sheet-title" class="mind-name"></span><span id="sheet-sub" class="mind-feeling"></span></div>
+      <button id="sheet-close" class="icon-btn" aria-label="Close"><span data-icon="close"></span></button>
+    </div>
+    <p id="sheet-error" class="error" hidden></p>
+    <div id="sheet-body" class="mind-body"></div>
+  </div>
+</div>
+
 <!-- A call with her, voice or video, over the chat. -->
 <section id="call" class="call voice" hidden aria-label="Call">
   <div class="her-video" aria-hidden="true">
     <img class="her-stand" src="/her-192.png" alt="">
     <canvas id="her-3d" class="her-3d"></canvas>
+    <img id="her-view" class="her-view" alt="">
     <div class="her-glow"></div>
     <div class="shade-top"></div>
     <div class="shade-bottom"></div>
@@ -148,16 +170,19 @@
     <div class="call-spacer"></div>
   </div>
 
-  <div class="v-face">
-    <div class="ring"></div>
-    <div class="ring two"></div>
-    <img class="v-img" src="/her-192.png" alt="">
-    <div class="muted-badge"><span data-cicon="mic-off-small"></span></div>
+  <div class="v-id">
+    <div class="v-face">
+      <div class="ring"></div>
+      <div class="ring two"></div>
+      <img class="v-img" src="/her-192.png" alt="">
+      <div class="muted-badge"><span data-cicon="mic-off-small"></span></div>
+    </div>
+    <div class="her-name v-name">Clarke</div>
+    <div class="v-time"><span class="call-time">00:00</span><span class="paused"> · paused</span></div>
   </div>
-  <div class="her-name v-name">Clarke</div>
-  <div class="v-time"><span class="call-time">00:00</span><span class="paused"> · paused</span></div>
   <div class="talk">
     <div id="call-state" class="v-state" role="status"></div>
+    <div id="call-note" class="call-note" role="status" hidden></div>
     <div class="muted-note">You're muted — <span class="she">she</span> can't hear you</div>
     <div id="call-caption" class="caption" hidden><div class="cap-old"></div><div class="cap-new"></div></div>
   </div>
