@@ -18,6 +18,12 @@ type Mood struct {
 	// Restless is how much she has had of what she is doing, 0 to 1
 	// (restless.go); it is worked out, not kept here.
 	Restless float64 `json:"restless"`
+	// What she is restless with, for the Mind screen: a short label ("TV",
+	// "build"), the words for it, since when and why.
+	RestlessLabel string    `json:"restless_label,omitempty"`
+	RestlessWhat  string    `json:"restless_what,omitempty"`
+	RestlessSince time.Time `json:"restless_since,omitempty"`
+	RestlessWhy   string    `json:"restless_why,omitempty"`
 }
 
 var baseline = Mood{Warmth: 0.6, Energy: 0.5, Confidence: 0.6}
@@ -140,7 +146,11 @@ func (b *Brain) Mood() Mood {
 		m.UpdatedAt = b.Now()
 	}
 	m = decayed(m, b.Now())
-	m.Restless = b.restless().Level()
+	r := b.restless()
+	m.Restless = r.Level()
+	if r.Doing != "" {
+		m.RestlessLabel, m.RestlessWhat, m.RestlessSince, m.RestlessWhy = r.Label(), r.What, r.Since, r.Why
+	}
 	return m
 }
 

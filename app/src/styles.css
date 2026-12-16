@@ -16,6 +16,7 @@
   --sys: #7ab8e0;
   --claude: #b9aee8;
   --danger: #f2978a;
+  --restless-high: #d9805a;
   --display: 'Space Grotesk Variable', 'Avenir Next', sans-serif;
   --body: 'Inter Variable', -apple-system, 'Segoe UI', sans-serif;
   --mono: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
@@ -217,6 +218,14 @@ input[type='checkbox'] { width: 18px; min-height: 18px; height: 18px; padding: 0
 .meter { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 12px; align-items: center; font-size: 13px; color: var(--muted); }
 .track { height: 6px; border-radius: 3px; background: var(--line); }
 .fill { height: 6px; border-radius: 3px; background: var(--nova); transition: width 0.6s ease; }
+/* Restless: blue while she is fine, orange once she has had enough; the tick
+   is where she stops and chooses what to do next. */
+.fill.rest { background: var(--sys); }
+.fill.rest.high { background: var(--restless-high); }
+.track.mark { position: relative; }
+.track.mark::after { content: ""; position: absolute; left: 80%; top: -2px; width: 1px; height: 10px; background: var(--line-strong); }
+.meter-label { display: flex; justify-content: space-between; gap: 8px; min-width: 0; }
+.meter-label em { font-style: normal; opacity: 0.8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .steps { display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
 .steps li { display: flex; justify-content: space-between; gap: 12px; }
 .steps li.failed > span:first-child { color: var(--muted); }
@@ -230,7 +239,8 @@ input[type='checkbox'] { width: 18px; min-height: 18px; height: 18px; padding: 0
 /* ---------- Mind ---------- */
 .now { display: flex; flex-wrap: wrap; align-items: center; gap: 18px 40px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px 22px; }
 .now .presence-feeling { max-width: 46ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.now .meters { flex: 1 1 320px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+.now .meters { flex: 1 1 420px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
+@media (max-width: 900px) { .now .meters { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .now .meter { grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .mind { display: flex; flex-wrap: wrap; gap: 40px; align-items: flex-start; }
 .timeline { flex: 3 1 480px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
@@ -923,7 +933,7 @@ body.her-resizing { cursor: col-resize; user-select: none; }
 .her-who b { font: 600 17px/1.2 var(--display); }
 .her-mood { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid var(--line-soft); border-radius: 12px; background: linear-gradient(160deg, rgba(224, 164, 88, 0.1), rgba(122, 184, 224, 0.06)); }
 .her-mood b { font: 600 20px/1.2 var(--display); }
-.meters.row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.meters.row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .meters.row .meter { grid-template-columns: minmax(0, 1fr); gap: 4px; font-size: 12px; }
 .rail .her-fold { flex: none; gap: 0; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--panel); }
 .her-fold-head { width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) 12px; gap: 10px; align-items: center; padding: 11px 12px; border: 0; background: none; color: var(--text); text-align: left; }
@@ -945,6 +955,8 @@ body.her-resizing { cursor: col-resize; user-select: none; }
 .her-minis > span { display: flex; align-items: center; gap: 5px; font: 400 11px/1 var(--mono); color: var(--muted); }
 .her-minis i { width: 22px; height: 4px; border-radius: 2px; background: var(--raised); overflow: hidden; }
 .her-minis b { display: block; height: 100%; background: var(--nova); }
+.her-minis b.rest { background: var(--sys); }
+.her-minis b.rest.high { background: var(--restless-high); }
 .her-details-open { position: absolute; top: 50px; right: 14px; z-index: 3; display: flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 8px; background: rgba(11, 14, 23, 0.7); backdrop-filter: blur(8px); color: var(--text); font-size: 12px; }
 .her-drawer { position: absolute; left: 0; right: 0; bottom: 0; z-index: 4; max-height: 72%; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 16px; border-top: 1px solid var(--line); border-radius: 14px 14px 0 0; background: var(--nav); box-shadow: 0 -16px 30px -10px rgba(0, 0, 0, 0.7); }
 .her-drawer-top { display: flex; justify-content: space-between; align-items: center; }

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useLoad, useSignals } from '../api'
 import { clock, longDate, when } from '../format'
-import { Empty, Meters, Orbit, Problem, Screen } from '../parts'
+import { Empty, Meters, Orbit, Problem, Screen, since } from '../parts'
 import type { Memory, Mind as MindData, StreamEvent } from '../types'
 
 // A moment is one exchange: what was said, what she answered, how it
@@ -155,7 +155,11 @@ export function Mind() {
           <div>
             <span className="presence-state">{state.state === 'asleep' ? 'Asleep' : `Feeling ${state.feeling}`}</span>
             <span className="presence-feeling">
-              {lastFelt?.feeling ? `since “${lastFelt.feeling.meta?.about ?? ''}”, ${clock(lastFelt.feeling.at)}` : 'nothing has moved her yet today'}
+              {(state.mood.restless ?? 0) >= 0.5 && state.mood.restless_what
+                ? `${state.mood.restless_what} for ${since(state.mood.restless_since)}${state.mood.restless_why ? ` · ${state.mood.restless_why}` : ''}`
+                : lastFelt?.feeling
+                  ? `since “${lastFelt.feeling.meta?.about ?? ''}”, ${clock(lastFelt.feeling.at)}`
+                  : 'nothing has moved her yet today'}
             </span>
           </div>
         </div>

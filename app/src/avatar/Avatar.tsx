@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, useSignals } from '../api'
+import { RESTLESS_DECIDE } from '../parts'
 import type { State, StepSignal, StreamEvent } from '../types'
 import { type Call, openCall } from './call'
 import { HearingMark, type HearingTone } from './HearingMark'
@@ -490,12 +491,13 @@ export function Avatar({ state, working, onSay, view, mindCount, readOut, onRead
                         ['Warmth', mood.warmth],
                         ['Energy', mood.energy],
                         ['Confidence', mood.confidence],
+                        ['Restless', mood.restless ?? 0],
                       ] as const
                     ).map(([label, v]) => (
                       <span key={label} title={`${label} ${v.toFixed(2)}`}>
                         {label[0]}
                         <i role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(v * 100)}>
-                          <b style={{ width: `${Math.round(v * 100)}%` }} />
+                          <b className={label === 'Restless' ? (v >= RESTLESS_DECIDE ? 'rest high' : 'rest') : undefined} style={{ width: `${Math.round(v * 100)}%` }} />
                         </i>
                       </span>
                     ))}

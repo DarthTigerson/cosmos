@@ -75,6 +75,25 @@ func (b *Brain) restless() Restless {
 	return r
 }
 
+// Label is a word or two for what she is doing, for a meter.
+func (r Restless) Label() string {
+	switch r.Doing {
+	case "building":
+		return "build"
+	case "watching":
+		return "TV"
+	case "resting":
+		return "bed"
+	case "claude":
+		return "Claude"
+	case "reading":
+		return "reading"
+	case "idle":
+		return strings.TrimPrefix(r.What, "standing about by your ")
+	}
+	return strings.TrimPrefix(r.What, "by the ")
+}
+
 // Level is how restless she is with what she is doing now.
 func (r Restless) Level() float64 { return r.Tired[r.Doing] }
 

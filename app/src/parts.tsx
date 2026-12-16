@@ -16,22 +16,42 @@ export function Orbit({ size, asleep }: { size: number; asleep?: boolean }) {
   )
 }
 
+// Where restlessness makes her stop and choose what to do next.
+export const RESTLESS_DECIDE = 0.8
+
+// How long since, in a few words: "20 min", "2 h".
+export function since(at?: string): string {
+  if (!at) return ''
+  const min = Math.max(0, Math.round((Date.now() - new Date(at).getTime()) / 60000))
+  if (min < 60) return `${min} min`
+  const h = min / 60
+  return h < 10 ? `${h.toFixed(1).replace(/\.0$/, '')} h` : `${Math.round(h)} h`
+}
+
 export function Meters({ mood, row }: { mood: Mood; row?: boolean }) {
-  const rows: [string, number][] = [
-    ['Warmth', mood.warmth],
-    ['Energy', mood.energy],
-    ['Confidence', mood.confidence],
+  const restless = mood.restless ?? 0
+  const rows: [string, number, string][] = [
+    ['Warmth', mood.warmth, ''],
+    ['Energy', mood.energy, ''],
+    ['Confidence', mood.confidence, ''],
+    ['Restless', restless, mood.restless_label ? `${mood.restless_label} · ${since(mood.restless_since)}` : ''],
   ]
   return (
     <div className={row ? 'meters row' : 'meters'}>
-      {rows.map(([label, value]) => (
-        <div className="meter" key={label}>
-          <span>{label}</span>
-          <div className="track" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(value * 100)}>
-            <div className="fill" style={{ width: `${Math.round(value * 100)}%` }} />
+      {rows.map(([label, value, note]) => {
+        const rest = label === 'Restless'
+        return (
+          <div className="meter" key={label}>
+            <span className="meter-label">
+              {label}
+              {note && <em>{note}</em>}
+            </span>
+            <div className={rest ? 'track mark' : 'track'} role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(value * 100)}>
+              <div className={rest ? (value >= RESTLESS_DECIDE ? 'fill rest high' : 'fill rest') : 'fill'} style={{ width: `${Math.round(value * 100)}%` }} />
+            </div>
           </div>
-        </div>
-      ))}
+        )
+      })}
     </div>
   )
 }

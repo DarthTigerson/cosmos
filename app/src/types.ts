@@ -7,6 +7,13 @@ export interface Mood {
   feeling: string
   // When the feeling came, RFC 3339.
   feeling_at?: string
+  // How much she has had of what she is doing, 0 to 1; at 0.8 she stops and
+  // chooses what to do next. With what it is, since when and why.
+  restless?: number
+  restless_label?: string
+  restless_what?: string
+  restless_since?: string
+  restless_why?: string
 }
 
 export interface State {
