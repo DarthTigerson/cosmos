@@ -33,6 +33,7 @@ const stepShapes = `{"anyOf":[
  {"type":"object","properties":{"tool":{"const":"podcasts.find"},"query":{"type":"string","maxLength":120}},"required":["tool","query"]},
  {"type":"object","properties":{"tool":{"const":"books.read"},"query":{"type":"string","maxLength":120}},"required":["tool","query"]},
  {"type":"object","properties":{"tool":{"const":"self.check"}},"required":["tool"]},
+ {"type":"object","properties":{"tool":{"const":"self.abilities"}},"required":["tool"]},
  {"type":"object","properties":{"tool":{"const":"room.go"},"name":{"type":"string","enum":["computer","tv","bookshelf","radio","window","mirror","bed","wardrobe","door","coffee","fridge","printer","workbench","builds","pictures","tree","flowers","sea","beach","east","west"]}},"required":["tool","name"]},
  {"type":"object","properties":{"tool":{"const":"room.look"},"name":{"type":"string","enum":["computer","tv","bookshelf","radio","window","mirror","bed","wardrobe","door","coffee","fridge","printer","workbench","builds","pictures","tree","flowers","sea","beach","east","west"]}},"required":["tool","name"]},
  {"type":"object","properties":{"tool":{"const":"workshop.build"},"brief":{"type":"string","maxLength":600},"hours":{"type":"number","minimum":0,"maximum":168}},"required":["tool","brief"]},

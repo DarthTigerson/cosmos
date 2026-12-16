@@ -40,7 +40,9 @@ func gate(cfg config.Config, now time.Time, kind string, lastInitiative time.Tim
 	if inQuietHours(cfg, now) {
 		return "quiet hours"
 	}
-	if kind == "brief" {
+	// Something she said she would come back with is not held to the
+	// daily budget: it was asked for.
+	if kind == "brief" || kind == "kept" {
 		return ""
 	}
 	if !lastInitiative.IsZero() && now.Sub(lastInitiative) < time.Duration(cfg.CooldownMinutes)*time.Minute {
@@ -88,6 +90,7 @@ func (b *Brain) Tick(ctx context.Context) {
 		}
 		return
 	}
+	b.keepPromises(ctx, cfg, now)
 	b.deliverOne(ctx, cfg, now)
 	b.tvOwnChoice(cfg, now)
 }
@@ -211,8 +214,9 @@ func (b *Brain) deliverOne(ctx context.Context, cfg config.Config, now time.Time
 	sort.SliceStable(due, func(i, j int) bool { return due[i].Importance > due[j].Importance })
 	last, count := b.initiativesToday(now)
 	for _, i := range due {
-		// A question waits for a conversation; it is never a reach-out.
-		if i.Kind == "curiosity" {
+		// A question waits for a conversation; it is never a reach-out. A
+		// promise is done first (keepPromises), then told.
+		if i.Kind == "curiosity" || i.Kind == "promise" {
 			continue
 		}
 		// Turned in for the night when asked, she holds everything but
@@ -251,6 +255,8 @@ func reachOutTitle(i store.Intention) string {
 		return "From her"
 	case "leak":
 		return "What went online"
+	case "kept":
+		return clip("Done: "+i.Text, 42)
 	case "found":
 		return clip("Read up on "+i.Text, 42)
 	case "followup":
@@ -331,6 +337,9 @@ func reachOutTopic(i store.Intention) string {
 	switch i.Kind {
 	case "found":
 		return i.Text
+	case "kept":
+		// Her own words, so it goes back into the talk where she said it.
+		return i.Reason
 	case "podcast":
 		show, _, _ := strings.Cut(strings.TrimPrefix(i.Reason, "heard on "), ":")
 		return show
@@ -373,6 +382,8 @@ func (b *Brain) instructionFor(cfg config.Config, i store.Intention) (string, st
 		return "You saw someone through your camera and you are not sure who they are. Your message is shown with the picture of them. Ask " + cfg.UserName + " this, in your own words and briefly, without describing the picture: \"" + i.Text + "\"", facts
 	case "restless":
 		return i.Reason + " You chose to write this to " + cfg.UserName + ": \"" + i.Text + "\". Say it in your own words, briefly; if you are asking for help, say plainly what you are stuck on.", facts
+	case "kept":
+		return "A little while ago you told " + cfg.UserName + ": \"" + i.Reason + "\" You have now done it on your own: " + i.Text + ". What your tools did and found is in the facts. Tell " + cfg.UserName + " what you did and what came of it, briefly, in your own words. If a step failed or you could not do part of it, say so plainly; never claim more than the facts show.", facts
 	case "leak":
 		return "Last night, while you slept, you read back everything you had searched for and opened online since the night before, checking that nothing private about " + cfg.UserName + " or the people they know had gone out. " + i.Reason + " This is what you found: " + i.Text + ". Tell " + cfg.UserName + " plainly and briefly what went out or was stopped and why it worries you, without repeating anything private more than you need to, and ask whether they know why it happened. A page you read may have tried to get you to do it.", facts
 	case "reflection":

@@ -41,7 +41,7 @@ type StepCall struct {
 	Items []string        `json:"items,omitempty"`
 }
 
-var toolNames = []string{"weather.now", "memory.search", "people.find", "calendar.list", "calendar.find", "calendar.add", "calendar.remove", "web.search", "web.read", "web.picture", "people.picture", "lists.add", "lists.show", "lists.done", "lists.remove", "podcasts.heard", "podcasts.listen", "podcasts.find", "books.read", "self.check", "room.go", "room.look", "room.move", "wardrobe.wear", "room.rest", "room.mug", "room.coffee", "room.book", "learn.later", "tv.play", "tv.stop", "tv.find", "sleep.now", "workshop.build", "workshop.ask_claude", "workshop.screensaver", "workshop.show", "workshop.stop", "workshop.improve", "workshop.limit"}
+var toolNames = []string{"weather.now", "memory.search", "people.find", "calendar.list", "calendar.find", "calendar.add", "calendar.remove", "web.search", "web.read", "web.picture", "people.picture", "lists.add", "lists.show", "lists.done", "lists.remove", "podcasts.heard", "podcasts.listen", "podcasts.find", "books.read", "self.check", "self.abilities", "room.go", "room.look", "room.move", "wardrobe.wear", "room.rest", "room.mug", "room.coffee", "room.book", "learn.later", "tv.play", "tv.stop", "tv.find", "sleep.now", "workshop.build", "workshop.ask_claude", "workshop.screensaver", "workshop.show", "workshop.stop", "workshop.improve", "workshop.limit"}
 
 const toolHelp = `- weather.now: the weather now, today and tomorrow for a place, compared with her own log of recent days. Args: place (leave empty for the home location).
 - memory.search: look up what she remembers. Args: query.
@@ -59,6 +59,7 @@ const toolHelp = `- weather.now: the weather now, today and tomorrow for a place
 - books.read: what she took from the books she has read, which the user gave her, with the book's own words where they match. Args: query (the topic or words to find; leave empty to see what she read lately).
 - podcasts.listen: queue an older episode of a show she follows, when they ask her to listen to it. Args: query (words from the episode's title, or its date).
 - self.check: how she herself has been running today: which of her models are up, which of her tools failed and why, how often her replies needed fixing, how slow her voice is, and what moved her mood. Use it when they ask whether she is okay, what went wrong, why something did not work, or about her logs or how she is running. Not for small talk about her feelings. No args.
+- self.abilities: what she can and cannot do: every tool she has, in plain words, and what she has no way to do yet. Use it when they ask what she can do, tell her she can do something new, or she is not sure she can. No args.
 - room.go: walk over to something in her home, through the hall if it is in another room. Args: name (computer, tv, bookshelf, radio, window, mirror, bed, wardrobe or door; or a built-in spot: coffee or fridge in the kitchen, printer, workbench or builds in the workshop, pictures in the hall, tree, flowers or sea in the garden, or beach, east or west round the island).
 - room.look: look at something in her home through her own eyes, and see it; she walks to its room first if she is not in it. Use it when they ask her to look at, or what she sees in, her home or something in it. Args: name (as for room.go).
 - room.rest: lie down on her bed for a while, awake, and keep talking from there. Use it when they ask her to lie down or rest without sleeping. No args.
@@ -215,6 +216,9 @@ func (b *Brain) runTool(ctx context.Context, c StepCall) (any, error) {
 
 	case "self.check":
 		return b.selfCheck(ctx)
+
+	case "self.abilities":
+		return b.abilities(), nil
 
 	case "workshop.build":
 		return b.startBuilding(ctx, c.Brief, c.Hours)
