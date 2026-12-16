@@ -26,13 +26,13 @@ type Brain struct {
 	// out is what she was given to open online (outbound.go).
 	out outboundState
 
-	S          *store.Store
-	L          llm.Client
-	Cfg        *config.Holder
-	Now        func() time.Time
-	Bus        *Bus
-	Weather    WeatherSource
-	Web        WebSource
+	S       *store.Store
+	L       llm.Client
+	Cfg     *config.Holder
+	Now     func() time.Time
+	Bus     *Bus
+	Weather WeatherSource
+	Web     WebSource
 	// Browser is her own sealed browser for reading pages; nil reads
 	// them plainly.
 	Browser PageBrowser
