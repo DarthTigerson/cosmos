@@ -93,6 +93,9 @@ type MCPUniverse struct {
 	// Render takes a screenshot in Cosmos itself, for a server that has no
 	// universe_screenshot tool of its own. Nil means there is no way to.
 	Render func(ctx context.Context, name string, o ShotOptions) (Shot, error)
+	// Docker makes sure Docker is running before a universe is made,
+	// starting it when it is not. Nil leaves it be.
+	Docker func(ctx context.Context) error
 }
 
 func sleepFor(ctx context.Context, d time.Duration) error {
@@ -210,6 +213,11 @@ func imageStillComing(err error) bool {
 func (u *MCPUniverse) Create(ctx context.Context, name, fromFolder, atCommit string) error {
 	// with_deps has the host prepare vendored Go modules and node_modules in
 	// the copy, so builds and tests work with no network.
+	if u.Docker != nil {
+		if err := u.Docker(ctx); err != nil {
+			return err
+		}
+	}
 	args := map[string]any{"name": name, "with_deps": true}
 	// No folder means an empty universe, to build something new in.
 	if fromFolder != "" {

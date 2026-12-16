@@ -104,7 +104,7 @@ func main() {
 	b.PracticeDir = filepath.Join(*data, "practice")
 	b.ScreensaverPath = filepath.Join(*data, "room", "screensaver.html")
 	b.MCP = mcp.NewManager()
-	univ := &brain.MCPUniverse{M: b.MCP, Server: func() string { return cfg.Get().PracticeServer }}
+	univ := &brain.MCPUniverse{M: b.MCP, Server: func() string { return cfg.Get().PracticeServer }, Docker: brain.StartDocker}
 	// The vIDE server cannot take screenshots; the app draws the page.
 	univ.Render = func(ctx context.Context, name string, o brain.ShotOptions) (brain.Shot, error) {
 		return b.RenderPage(ctx, univ, name, o)
