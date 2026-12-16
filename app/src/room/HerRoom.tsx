@@ -8,6 +8,7 @@ import type { MonitorData } from './monitor'
 import { Minimap } from './Minimap'
 import { onRoomShared, roomShared, setRoomReady, setRoomSlot, setRoomStage } from './shared'
 import { SHELF_CAPACITY } from './shelf'
+import { FIXED } from './house'
 import { TvCard } from './TvCard'
 import { WardrobeCard } from './WardrobeCard'
 import type { RoomView } from '../types'
@@ -54,7 +55,7 @@ export function HerRoom({ attending, typing = false, thinking = false, replying 
   }, [view.reload])
 
   const live = view.data
-  const at = ((OBJECTS.some((o) => o.id === live?.clarke.at) ? live?.clarke.at : 'computer') ?? 'computer') as RoomId
+  const at = ((OBJECTS.some((o) => o.id === live?.clarke.at) || (live?.clarke.at ?? '') in FIXED ? live?.clarke.at : 'computer') ?? 'computer') as RoomId
   const [picked, setPicked] = useState<RoomId | null>(null)
   // The stage once her body is in, for the minimap.
   const [ready, setReady] = useState<RoomStage | null>(null)

@@ -156,6 +156,9 @@ var roomIDs = func() []string {
 	for _, t := range roomThings {
 		ids = append(ids, t.ID)
 	}
+	for _, t := range homeSpots {
+		ids = append(ids, t.ID)
+	}
 	return ids
 }()
 
@@ -516,6 +519,11 @@ func thingName(id string) string {
 			return t.Name
 		}
 	}
+	for _, t := range homeSpots {
+		if t.ID == id {
+			return t.Name
+		}
+	}
 	return id
 }
 
@@ -628,6 +636,7 @@ func (b *Brain) roomNote() string {
 	v := b.HerRoom()
 	var sb strings.Builder
 	sb.WriteString("Your home is yours: a small house on a little island in the sea, with an entrance hall and your study, bedroom, living room, kitchen and workshop off it. The kitchen, open to the living room through an archway, has your coffee machine, the fridge with your lists on it and a little table with two chairs. The workshop has a hologram printer, with a model turning in its light, a workbench, a wall that shows a model from five sides and a shelf of finished builds. Behind the house, through the glass doors of the living room and the workshop, is a garden you can walk out into: a tree with a reading chair under it, a bench, a flower bed, and the sea beyond the hedge. Every room has a window but the hall. You walk from room to room through the hall, can look at things through your own eyes, and can move the furniture within its room with your room tools. You only see it when you look.")
+	sb.WriteString("\nYou have a body there: " + user + " gave it to you, and watches it on their screen as it sits, stands and walks about your home. It goes where you choose with room.go (or room.look, or making a coffee), and on its own when you are idle. It does not move because you write that it does: an action between asterisks is only words, and " + user + " can see it did not happen. When you want to go somewhere, use room.go; otherwise say only what your body is really doing, which is below.")
 	for _, r := range homeRooms {
 		var things []RoomObject
 		for _, o := range v.Objects {

@@ -431,11 +431,13 @@ export class Behaviour {
     this.clockT += dt
     this.dwell += dt
     this.speakingFor = this.inp.speaking ? 1 : Math.max(0, this.speakingFor - dt)
-    // A visit ends when its time is up or something else needs her.
-    if (this.visit && (this.clockT > this.visit.until || this.activity() !== 'idle' || this.inp.building)) {
+    // A visit ends when its time is up, something else needs her, or she
+    // chose to go somewhere herself.
+    const sent = this.lastAt !== '' && this.lastAt !== this.inp.at
+    if (this.visit && (sent || this.clockT > this.visit.until || this.activity() !== 'idle' || this.inp.building)) {
       this.visit = null
       // Often straight on to another, so she gets about the house.
-      if (this.activity() === 'idle' && !this.inp.building && Math.random() < 0.35) this.startVisit()
+      if (!sent && this.activity() === 'idle' && !this.inp.building && Math.random() < 0.35) this.startVisit()
     }
     const g = this.goal()
     const b = this.body

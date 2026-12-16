@@ -43,6 +43,22 @@ var homeRooms = []homeRoom{
 	{"garden", "garden", nil},
 }
 
+// The spots of her home she can go to that are built in, not furniture:
+// the app's FIXED in room/house.ts has where each is on the floor.
+type homeSpot struct{ ID, Name, Room string }
+
+var homeSpots = []homeSpot{
+	{"coffee", "Coffee machine", "kitchen"},
+	{"fridge", "Fridge", "kitchen"},
+	{"printer", "Hologram printer", "workshop"},
+	{"workbench", "Workbench", "workshop"},
+	{"builds", "Shelf of builds", "workshop"},
+	{"pictures", "Pictures in the hall", "hall"},
+	{"tree", "Reading chair under the tree", "garden"},
+	{"flowers", "Flower bed", "garden"},
+	{"sea", "Hedge above the sea", "garden"},
+}
+
 // homeRoomOf is the room by its id.
 func homeRoomOf(id string) (homeRoom, bool) {
 	for _, r := range homeRooms {
@@ -88,6 +104,11 @@ func roomOfThing(id, current string) string {
 		return current
 	}
 	for _, t := range roomThings {
+		if t.ID == id {
+			return t.Room
+		}
+	}
+	for _, t := range homeSpots {
 		if t.ID == id {
 			return t.Room
 		}

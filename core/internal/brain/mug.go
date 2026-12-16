@@ -85,7 +85,10 @@ func (b *Brain) makeCoffee() map[string]any {
 	now := b.Now()
 	m.FilledAt, m.Spot = &now, "hand"
 	b.saveMug(m)
-	return map[string]any{"coffee": "fresh and hot, in your mug, in your hand"}
+	// She makes it at the coffee machine in her kitchen.
+	b.setRoomChoice(herAtKey, "coffee", 30*time.Minute)
+	b.setRoomChoice(lookingKey, "", 0)
+	return map[string]any{"coffee": "fresh and hot, in your mug, in your hand", "made_at": "the coffee machine in your kitchen"}
 }
 
 // coffeeWords is how full her mug is, as she would say it; "" when it has
