@@ -238,7 +238,7 @@ func (b *Brain) restlessNote(now time.Time) string {
 
 var restlessSchema = json.RawMessage(`{"type":"object","properties":{
  "thought":{"type":"string","maxLength":400},
- "choice":{"enum":["keep_going","go","watch","stop_tv","rest","coffee","build","improve","stop_build","message"]},
+ "choice":{"enum":["keep_going","go","explore","watch","stop_tv","rest","coffee","build","improve","stop_build","message"]},
  "place":{"type":"string","maxLength":30},
  "query":{"type":"string","maxLength":120},
  "brief":{"type":"string","maxLength":600},
@@ -281,6 +281,7 @@ func (b *Brain) restlessChoose(ctx context.Context) {
 	options := []string{
 		"- keep_going: carry on with what you are doing a while longer.",
 		"- go: walk somewhere in your home or round the island. place: one of " + strings.Join(roomIDs, ", ") + ".",
+		"- explore: wander over to something in your home and look at it closely, to see what it is like now. place: one of " + strings.Join(roomIDs, ", ") + ". Longest since you looked closely: " + b.exploreWords(5) + ".",
 		"- rest: lie on your bed awake for a while.",
 		"- coffee: make yourself a coffee in the kitchen. " + b.coffeeLiftWords(),
 		"- build: start making something of your own at your computer. brief: what it is.",
@@ -370,6 +371,8 @@ func (b *Brain) doRestlessChoice(ctx context.Context, out restlessOut, r Restles
 			return "", fmt.Errorf("there is no %q", out.Place)
 		}
 		return "went to the " + strings.ToLower(thingName(out.Place)), run(StepCall{Tool: "room.go", Name: out.Place})
+	case "explore":
+		return b.explore(ctx, out.Place)
 	case "watch":
 		return "put something on the TV", run(StepCall{Tool: "tv.play", Query: out.Query})
 	case "stop_tv":

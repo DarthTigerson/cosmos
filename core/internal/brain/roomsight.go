@@ -64,7 +64,11 @@ func (b *Brain) roomSightTick(ctx context.Context) {
 	if !ok || err != nil {
 		return
 	}
-	line, err := b.Eyes.Describe(ctx, pic, "This is what someone sees from her own eyes in her bedroom, looking at her "+strings.ToLower(thingName(object))+". In one or two short sentences, say what is in view and anything on a screen or in the window. Only what you can see.")
+	where := "her home"
+	if r, ok := homeRoomOf(v.Clarke.Room); ok {
+		where = "her " + strings.ToLower(r.Name)
+	}
+	line, err := b.Eyes.Describe(ctx, pic, "This is what someone sees from her own eyes in "+where+", looking at her "+strings.ToLower(thingName(object))+". In one or two short sentences, say what is in view and anything on a screen or in the window. Only what you can see.")
 	if err != nil || line == "" {
 		if err != nil {
 			b.Log.Printf("room sight: %v", err)
