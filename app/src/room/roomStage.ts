@@ -8,7 +8,7 @@ import { ease, type Face, FaceLayer, type Mouth } from '../avatar/stage'
 import type { Seen } from '../avatar/sight'
 import { type Built, buildRoom, frameShift, houseFrame } from './furniture'
 import { type Island, buildIsland } from './island'
-import { BUILT, DEFAULT_PLACE, ROOMS, doorTo, homeOf, insideDoor, roomOf, route, type RoomName } from './house'
+import { BUILT, DEFAULT_PLACE, FIXED, ROOMS, doorTo, homeOf, insideDoor, roomOf, route, type RoomName } from './house'
 import { Life, Saccades } from './life'
 import { Behaviour, type Inputs, type World } from './behaviour'
 import { Body } from './body'
@@ -32,6 +32,8 @@ import { type Outside, type SkyKind, coverOf, paintSky, phaseAt } from './weathe
 // the surfaces in textures.ts, the weather in weather.ts, her life in life.ts.
 
 export type RoomId = 'computer' | 'tv' | 'bookshelf' | 'radio' | 'window' | 'mirror' | 'bed' | 'door' | 'wardrobe'
+  // Built in, not moved about (house.ts FIXED).
+  | 'coffee' | 'fridge' | 'printer' | 'workbench' | 'builds' | 'pictures'
 
 export interface RoomLabel {
   id: RoomId
@@ -507,7 +509,9 @@ export class RoomStage {
         way.push({ room: r, x: out.x, z: out.z })
         r = next
       }
-      if (this.built.groups[to] && roomOf(to, room) === r) {
+      const f = FIXED[to]
+      if (f && f.room === r) way.push({ room: r, x: f.stand[0], z: f.stand[1] })
+      else if (this.built.groups[to] && roomOf(to, room) === r) {
         const s = this.spot(to).pos
         way.push({ room: r, x: s.x, z: s.z })
       }
@@ -534,6 +538,15 @@ export class RoomStage {
   // Where she stands for an object, what she looks at there, and the heading
   // that faces it.
   private spot(id: RoomId) {
+    // Built into a room: its spot in that room's frame, carried into the
+    // frame of the room she is in.
+    const f = FIXED[id]
+    if (f) {
+      const m = frameShift(f.room, this.built.current)
+      const pos = new THREE.Vector3(f.stand[0], 0, f.stand[1]).applyMatrix4(m)
+      const look = new THREE.Vector3(...f.look).applyMatrix4(m)
+      return { pos, look, face: Math.atan2(look.x - pos.x, look.z - pos.z) }
+    }
     const s = spotOf(id, this.side(id))
     const m = this.frame(id)
     const pos = new THREE.Vector3(s.stand[0], 0, s.stand[1]).applyMatrix4(m)
@@ -543,6 +556,8 @@ export class RoomStage {
 
   // The same point on the object as it is this moment, sliding or not.
   private liveLook(id: RoomId, into = new THREE.Vector3()) {
+    const f = FIXED[id]
+    if (f && f.room === this.built.current) return into.set(...f.look)
     const g = this.built.groups[id]
     // Not in the room she is in (on her way to it, or the hall's missing
     // window): straight ahead of her at eye height.
@@ -1747,10 +1762,12 @@ export class RoomStage {
       const pieces: THREE.Object3D[][] = arm.parent === g ? [[arm], g.children.filter((c) => c !== arm)] : [[g]]
       pieces.forEach((objs, k) => this.occlude(`${id}.${k}`, objs, chest, fig.position, far, dt))
     }
+    // And the furniture built into the rooms (the kitchen's, the workshop's).
+    this.built.decor.forEach((d, i) => this.occlude(`decor.${i}`, [d], chest, fig.position, far, dt))
   }
 
   // Hides a piece of furniture only while its real shape, not its bounding
-  // box, lies between the camera and her; it comes back once the view has
+  // box, lies between the camera and her, or the camera is in it; it comes back once the view has
   // been clear for a moment, so it does not flicker at an edge. What she sits
   // or stands in always stays.
   private occlude(key: string, objs: THREE.Object3D[], chest: THREE.Vector3, feet: THREE.Vector3, far: number, dt: number) {
@@ -1762,7 +1779,9 @@ export class RoomStage {
       return show(true)
     }
     const hit = this.occRay.intersectObjects(objs, true)[0]
-    if (hit && hit.distance < far - 0.25) {
+    // In the way, or so near the camera (or round it) that it fills the view.
+    const close = this.occBox.expandByScalar(0.35).containsPoint(this.camera.position)
+    if (close || (hit && hit.distance < far - 0.25)) {
       this.occClear.set(key, 0)
       return show(false)
     }

@@ -46,7 +46,8 @@ export interface Inputs {
   thinking?: boolean
   // Her words are being written.
   replying: boolean
-  // A workshop build is running: she works at the desk.
+  // A workshop build is running: she works at the workshop's bench, or at
+  // her desk while she is talking.
   building?: boolean
   speaking: boolean
   looking: RoomId | null
@@ -110,6 +111,10 @@ export class Behaviour {
   private shelfVisited = false
   // On her way to another room.
   private crossing = false
+  // Idle, she goes off now and then to something in another room (a coffee
+  // in the kitchen, the printer, the pictures in the hall) and stays a while.
+  private visit: { id: RoomId; until: number } | null = null
+  private lastVisit: RoomId | '' = ''
   private glanceFor = 0
   private nextGlance = rand(8, 20)
   // Her book, told when she takes and puts it down.
@@ -155,7 +160,36 @@ export class Behaviour {
     if (a === 'watching') return this.world.armchair(0.4) ? { key: 'watchchair', posture: 'armchair' } : { key: 'watchbed', posture: 'bedsit' }
     if (a === 'asleep' || a === 'resting') return { key: 'bed', posture: 'lie' }
     if (a === 'reading') return { key: this.shelfVisited ? 'bed' : 'shelf', posture: this.shelfVisited ? 'lie' : 'stand' }
+    if (this.inp.building) return { key: 'work', posture: 'stand' }
+    if (this.visit) return { key: `visit:${this.visit.id}`, posture: 'stand' }
     return { key: 'stand', posture: 'stand' }
+  }
+
+  // Where she stands about: at the bench while a build runs, at what she has
+  // gone to see, or else at the thing the core puts her by.
+  private anchor(): RoomId {
+    const k = this.goal().key
+    if (k === 'work') return 'workbench'
+    if (k.startsWith('visit:')) return k.slice(6) as RoomId
+    return this.inp.at
+  }
+
+  // Off to something in another room, now and then. The morning and the
+  // afternoon draw her to the coffee machine.
+  private startVisit(): boolean {
+    const h = this.world.hour()
+    const coffee = (h >= 7 && h < 11) || (h >= 14 && h < 17) ? 4 : 1.5
+    const kinds: [RoomId, number][] = [['coffee', coffee], ['fridge', 0.7], ['printer', 2], ['workbench', 1], ['builds', 1.2], ['pictures', 1.5], ['bookshelf', 1]]
+    const pool = kinds.filter(([id]) => id !== this.lastVisit && this.world.roomOf(id) !== this.world.room())
+    if (!pool.length) return false
+    let r = Math.random() * pool.reduce((a, [, w]) => a + w, 0)
+    let id = pool[0][0]
+    for (const [k, w] of pool) {
+      if ((r -= w) <= 0) { id = k; break }
+    }
+    this.visit = { id, until: this.clockT + rand(50, 140) }
+    this.lastVisit = id
+    return true
   }
 
   // She has changed into another body (her wardrobe): it takes her place,
@@ -179,6 +213,8 @@ export class Behaviour {
     if (key === 'bed' || key === 'watchbed') return 'bed'
     if (key === 'watchchair') return 'tv'
     if (key === 'shelf') return 'bookshelf'
+    if (key === 'work') return 'workbench'
+    if (key.startsWith('visit:')) return key.slice(6) as RoomId
     return this.inp.at
   }
 
@@ -321,7 +357,7 @@ export class Behaviour {
   }
 
   private standSteps(): Step[] {
-    const s = this.world.spot(this.inp.at)
+    const s = this.world.spot(this.anchor())
     return [{ k: 'walk', to: s.pos, yaw: s.face, ry: 0 }, { k: 'loop', clip: this.lastIdle, secs: rand(8, 14), ry: 0, yaw: s.face }]
   }
 
@@ -391,6 +427,12 @@ export class Behaviour {
     this.clockT += dt
     this.dwell += dt
     this.speakingFor = this.inp.speaking ? 1 : Math.max(0, this.speakingFor - dt)
+    // A visit ends when its time is up or something else needs her.
+    if (this.visit && (this.clockT > this.visit.until || this.activity() !== 'idle' || this.inp.building)) {
+      this.visit = null
+      // Often straight on to another, so she gets about the house.
+      if (this.activity() === 'idle' && !this.inp.building && Math.random() < 0.35) this.startVisit()
+    }
     const g = this.goal()
     const b = this.body
     if (!this.started) {
@@ -458,8 +500,8 @@ export class Behaviour {
       const c = this.world.chair(0.4)
       b.place(c.seat.x, c.seat.z, c.yaw, 'chair')
       b.run([{ k: 'loop', clip: this.restFor('chair'), ry: 0, yaw: c.yaw }])
-    } else if (g.key === 'stand') {
-      const s = this.world.spot(this.inp.at)
+    } else if (g.key === 'stand' || g.key === 'work' || g.key.startsWith('visit:')) {
+      const s = this.world.spot(this.anchor())
       b.place(s.pos.x, s.pos.z, s.face, 'stand')
       b.run([{ k: 'loop', clip: this.lastIdle, secs: rand(8, 14), ry: 0, yaw: s.face }])
     } else if (g.key === 'watchchair') {
@@ -607,10 +649,12 @@ export class Behaviour {
     this.nextOuting -= dt
     // An idle chunk is on: let it run, until time for an outing.
     if (b.busy && this.nextOuting > 0) return
-    const spot = this.world.spot(this.inp.at)
+    const spot = this.world.spot(this.anchor())
     const here: Step = { k: 'walk', to: spot.pos, yaw: spot.face, ry: 0 }
     if (this.nextOuting <= 0) {
       this.nextOuting = rand(30, 90)
+      // Idle at her usual spot: as often as not, off to another room.
+      if (this.activity() === 'idle' && !this.inp.building && !this.visit && Math.random() < 0.55 && this.startVisit()) return
       const evening = this.world.hour() >= 20 || this.world.hour() < 6
       const kinds: [string, number][] = [
         ['window', 2], ['mirror', 2], ['stretch', 1], ['yawn', evening ? 4 : 1], ['look', 1], ['desk', 1.5],
@@ -667,7 +711,7 @@ export class Behaviour {
   // Up from the chair after a while at the desk, and back to where she was.
   private deskExit() {
     const b = this.body
-    if (b.posture !== 'chair' || this.goalKey !== 'stand') return
+    if (b.posture !== 'chair' || !(this.goalKey === 'stand' || this.goalKey === 'work' || this.goalKey.startsWith('visit:'))) return
     b.run([...this.getUp(), ...this.standSteps(), { k: 'call', fn: () => { this.onOuting = false } }])
   }
 }

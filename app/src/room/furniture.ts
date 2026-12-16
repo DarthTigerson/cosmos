@@ -89,6 +89,8 @@ export interface Built {
   surfaces: Record<string, THREE.Object3D>
   // The hologram over the workshop's printer, turned and bobbed each frame.
   holo: THREE.Object3D
+  // Built-in furniture that hides when it blocks the camera's view of her.
+  decor: THREE.Group[]
 }
 
 export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built {
@@ -739,65 +741,83 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     }
   }
 
+  // Furniture built into a room that steps aside when it is between the
+  // camera and her, as the movable things do (roomStage's occlusion).
+  const decorList: THREE.Group[] = []
+  const decor = (room: RoomBuilt) => {
+    const d = new THREE.Group()
+    room.group.add(d)
+    decorList.push(d)
+    return d
+  }
   // Kitchen: the counter under the garden window with the sink and her
   // coffee machine, the fridge with its note board, a round table with two
   // chairs under a pendant lamp.
   {
     const k = rooms.kitchen
-    const g = k.group
     const stone = M(0xd9d4c8, { roughness: 0.4 })
     const cupboard = M(0x46597a, { roughness: 0.6 })
-    box(1.9, 0.86, 0.58, cupboard, 1.05, 0.43, 0.3, g)
-    box(1.96, 0.04, 0.64, stone, 1.05, 0.88, 0.32, g)
-    for (const x of [0.33, 0.8, 1.28, 1.75]) {
-      box(0.44, 0.7, 0.01, cupboard, x, 0.45, 0.595, g)
-      box(0.12, 0.012, 0.015, mat.brass, x, 0.74, 0.605, g)
+    {
+      const d = decor(k)
+      box(1.9, 0.86, 0.58, cupboard, 1.05, 0.43, 0.3, d)
+      box(1.96, 0.04, 0.64, stone, 1.05, 0.88, 0.32, d)
+      for (const x of [0.33, 0.8, 1.28, 1.75]) {
+        box(0.44, 0.7, 0.01, cupboard, x, 0.45, 0.595, d)
+        box(0.12, 0.012, 0.015, mat.brass, x, 0.74, 0.605, d)
+      }
+      // The sink under the window and its tap.
+      box(0.5, 0.012, 0.36, M(0x9aa3ad, { metalness: 0.7, roughness: 0.3 }), 1.1, 0.902, 0.3, d)
+      const tap = cyl(0.012, 0.012, 0.28, mat.brass, 1.1, 1.04, 0.1, d)
+      tap.rotation.x = -0.35
+      // Her coffee machine, a little red light on its front.
+      box(0.26, 0.36, 0.3, mat.black, 1.75, 1.08, 0.24, d)
+      box(0.2, 0.05, 0.12, mat.metal, 1.75, 0.94, 0.38, d)
+      box(0.03, 0.03, 0.01, M(0x220000, { emissive: 0xff3020, emissiveIntensity: 2 }), 1.68, 1.18, 0.395, d)
+      // A shelf with jars over the counter's end.
+      box(0.5, 0.03, 0.22, mat.oak, 1.75, 1.55, 0.11, d)
+      for (let i = 0; i < 3; i++) cyl(0.045, 0.045, 0.14, M([0xc9a06a, 0x8a6b4a, 0xe8e0cf][i], { roughness: 0.4 }), 1.6 + i * 0.15, 1.64, 0.11, d)
+      k.blocks.push({ x0: 0, x1: 2.05, z0: 0, z1: 0.66 })
     }
-    // The sink under the window and its tap.
-    box(0.5, 0.012, 0.36, M(0x9aa3ad, { metalness: 0.7, roughness: 0.3 }), 1.1, 0.902, 0.3, g)
-    const tap = cyl(0.012, 0.012, 0.28, mat.brass, 1.1, 1.04, 0.1, g)
-    tap.rotation.x = -0.35
-    // Her coffee machine, a little red light on its front.
-    box(0.26, 0.36, 0.3, mat.black, 1.75, 1.08, 0.24, g)
-    box(0.2, 0.05, 0.12, mat.metal, 1.75, 0.94, 0.38, g)
-    box(0.03, 0.03, 0.01, M(0x220000, { emissive: 0xff3020, emissiveIntensity: 2 }), 1.68, 1.18, 0.395, g)
-    // A shelf with jars over the counter's end.
-    box(0.5, 0.03, 0.22, mat.oak, 1.75, 1.55, 0.11, g)
-    for (let i = 0; i < 3; i++) cyl(0.045, 0.045, 0.14, M([0xc9a06a, 0x8a6b4a, 0xe8e0cf][i], { roughness: 0.4 }), 1.6 + i * 0.15, 1.64, 0.11, g)
-    k.blocks.push({ x0: 0, x1: 2.05, z0: 0, z1: 0.66 })
-    // The fridge, and her lists pinned on its door.
-    box(0.65, 1.8, 0.62, M(0xdfe3e6, { roughness: 0.35, metalness: 0.2 }), 3.52, 0.9, 0.42, g)
-    box(0.65, 0.01, 0.6, M(0x9aa3ad), 3.52, 1.25, 0.42, g)
-    box(0.02, 0.36, 0.03, mat.metal, 3.25, 1.45, 0.745, g)
-    box(0.02, 0.36, 0.03, mat.metal, 3.25, 0.95, 0.745, g)
-    for (let i = 0; i < 4; i++) box(0.1 + (i % 2) * 0.03, 0.13, 0.004, M([0xf2e8c8, 0xd8e6f2, 0xf2d0c8, 0xe0f0d0][i], { roughness: 1 }), 3.45 + (i % 2) * 0.17, 1.6 - Math.floor(i / 2) * 0.17, 0.733, g)
-    k.blocks.push({ x0: 3.15, x1: 4, z0: 0, z1: 0.8 })
-    // The table and its chairs.
-    cyl(0.45, 0.45, 0.04, mat.oak, 2.2, 0.74, 2.4, g, 32)
-    cyl(0.04, 0.04, 0.72, mat.metal, 2.2, 0.36, 2.4, g)
-    cyl(0.22, 0.25, 0.03, mat.metal, 2.2, 0.015, 2.4, g)
-    for (let i = 0; i < 3; i++) {
-      const a = i * 2.1
-      const fruit = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 8), M([0xd9542e, 0xe8b13a, 0x7fae3e][i], { roughness: 0.5 }))
-      fruit.position.set(2.2 + Math.cos(a) * 0.05, 0.8, 2.4 + Math.sin(a) * 0.05)
-      g.add(fruit)
+    {
+      const d = decor(k)
+      // The fridge, and her lists pinned on its door.
+      box(0.65, 1.8, 0.62, M(0xdfe3e6, { roughness: 0.35, metalness: 0.2 }), 3.52, 0.9, 0.42, d)
+      box(0.65, 0.01, 0.6, M(0x9aa3ad), 3.52, 1.25, 0.42, d)
+      box(0.02, 0.36, 0.03, mat.metal, 3.25, 1.45, 0.745, d)
+      box(0.02, 0.36, 0.03, mat.metal, 3.25, 0.95, 0.745, d)
+      for (let i = 0; i < 4; i++) box(0.1 + (i % 2) * 0.03, 0.13, 0.004, M([0xf2e8c8, 0xd8e6f2, 0xf2d0c8, 0xe0f0d0][i], { roughness: 1 }), 3.45 + (i % 2) * 0.17, 1.6 - Math.floor(i / 2) * 0.17, 0.733, d)
+      k.blocks.push({ x0: 3.15, x1: 4, z0: 0, z1: 0.8 })
     }
-    k.rounds.push({ x: 2.2, z: 2.4, r: 0.47 })
-    for (const [x, yaw] of [[1.55, Math.PI / 2], [2.85, -Math.PI / 2]] as const) {
-      const c = new THREE.Group()
-      c.position.set(x, 0, 2.4)
-      c.rotation.y = yaw
-      g.add(c)
-      box(0.4, 0.04, 0.4, mat.oak, 0, 0.45, 0, c)
-      box(0.4, 0.42, 0.03, mat.oak, 0, 0.68, -0.19, c)
-      for (const [lx, lz] of [[-0.17, -0.17], [0.17, -0.17], [-0.17, 0.17], [0.17, 0.17]]) box(0.03, 0.44, 0.03, mat.walnut, lx, 0.22, lz, c)
-      k.rounds.push({ x, z: 2.4, r: 0.24 })
+    {
+      const d = decor(k)
+      // The table and its chairs.
+      cyl(0.45, 0.45, 0.04, mat.oak, 2.2, 0.74, 2.4, d, 32)
+      cyl(0.04, 0.04, 0.72, mat.metal, 2.2, 0.36, 2.4, d)
+      cyl(0.22, 0.25, 0.03, mat.metal, 2.2, 0.015, 2.4, d)
+      for (let i = 0; i < 3; i++) {
+        const a = i * 2.1
+        const fruit = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 8), M([0xd9542e, 0xe8b13a, 0x7fae3e][i], { roughness: 0.5 }))
+        fruit.position.set(2.2 + Math.cos(a) * 0.05, 0.8, 2.4 + Math.sin(a) * 0.05)
+        d.add(fruit)
+      }
+      k.rounds.push({ x: 2.2, z: 2.4, r: 0.47 })
+      for (const [x, yaw] of [[1.55, Math.PI / 2], [2.85, -Math.PI / 2]] as const) {
+        const c = new THREE.Group()
+        c.position.set(x, 0, 2.4)
+        c.rotation.y = yaw
+        d.add(c)
+        box(0.4, 0.04, 0.4, mat.oak, 0, 0.45, 0, c)
+        box(0.4, 0.42, 0.03, mat.oak, 0, 0.68, -0.19, c)
+        for (const [lx, lz] of [[-0.17, -0.17], [0.17, -0.17], [-0.17, 0.17], [0.17, 0.17]]) box(0.03, 0.44, 0.03, mat.walnut, lx, 0.22, lz, c)
+        k.rounds.push({ x, z: 2.4, r: 0.24 })
+      }
     }
     // The pendant over the table: the room's lamp light hangs in it.
-    cyl(0.005, 0.005, 0.6, mat.black, 2.2, ROOM_H - 0.3, 2.4, g)
+    const pendant = decor(k)
+    cyl(0.005, 0.005, 0.6, mat.black, 2.2, ROOM_H - 0.3, 2.4, pendant)
     const shadeMat = M(0xf2e2c4, { emissive: 0xffb86a, emissiveIntensity: 0.5, roughness: 1, side: THREE.DoubleSide })
     shades.push(shadeMat)
-    cyl(0.06, 0.2, 0.18, shadeMat, 2.2, ROOM_H - 0.68, 2.4, g).castShadow = false
+    cyl(0.06, 0.2, 0.18, shadeMat, 2.2, ROOM_H - 0.68, 2.4, pendant).castShadow = false
     k.lamp.set(2.2, ROOM_H - 0.8, 2.4)
     rugAt(k, 1.4, 1.0, 2.0, 3.4)
   }
@@ -832,17 +852,20 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     holo.add(core)
     for (const o of [beam, shape, core]) o.castShadow = false
     w.rounds.push({ x: 1.9, z: 2.9, r: 0.58 })
-    // The workbench, the pegboard over it with tools, a vice and a part.
-    box(0.7, 0.05, 3.0, mat.oak, 3.6, 0.88, 2.9, g)
-    for (const [x, z] of [[3.3, 1.45], [3.9, 1.45], [3.3, 4.35], [3.9, 4.35]]) box(0.05, 0.86, 0.05, steel, x, 0.43, z, g)
-    box(0.62, 0.03, 2.9, mat.walnut, 3.6, 0.25, 2.9, g)
-    box(0.02, 1.0, 2.8, M(0xb08a5a, { roughness: 1 }), 3.985, 1.55, 2.9, g)
-    const tools = [0x23252c, 0xc0503f, 0x3a6fb0, 0xc79a55, 0x23252c, 0x1f8f86]
-    for (let i = 0; i < 12; i++) box(0.02, 0.18 + (i % 3) * 0.06, 0.04 + (i % 2) * 0.03, M(tools[i % tools.length], { roughness: 0.5 }), 3.965, 1.55 + (i % 2 ? 0.25 : -0.15), 1.7 + (i % 6) * 0.45, g)
-    box(0.16, 0.1, 0.12, steel, 3.45, 0.96, 1.7, g)
-    box(0.12, 0.12, 0.12, M(0xe0a458, { roughness: 0.6 }), 3.55, 0.97, 3.4, g)
-    cyl(0.05, 0.05, 0.1, M(0x3a6fb0, { roughness: 0.6 }), 3.6, 0.96, 3.8, g)
-    w.blocks.push({ x0: 3.2, x1: 4, z0: 1.35, z1: 4.45 })
+    {
+      const d = decor(w)
+      // The workbench, the pegboard over it with tools, a vice and a part.
+      box(0.7, 0.05, 3.0, mat.oak, 3.6, 0.88, 2.9, d)
+      for (const [x, z] of [[3.3, 1.45], [3.9, 1.45], [3.3, 4.35], [3.9, 4.35]]) box(0.05, 0.86, 0.05, steel, x, 0.43, z, d)
+      box(0.62, 0.03, 2.9, mat.walnut, 3.6, 0.25, 2.9, d)
+      box(0.02, 1.0, 2.8, M(0xb08a5a, { roughness: 1 }), 3.985, 1.55, 2.9, d)
+      const tools = [0x23252c, 0xc0503f, 0x3a6fb0, 0xc79a55, 0x23252c, 0x1f8f86]
+      for (let i = 0; i < 12; i++) box(0.02, 0.18 + (i % 3) * 0.06, 0.04 + (i % 2) * 0.03, M(tools[i % tools.length], { roughness: 0.5 }), 3.965, 1.55 + (i % 2 ? 0.25 : -0.15), 1.7 + (i % 6) * 0.45, d)
+      box(0.16, 0.1, 0.12, steel, 3.45, 0.96, 1.7, d)
+      box(0.12, 0.12, 0.12, M(0xe0a458, { roughness: 0.6 }), 3.55, 0.97, 3.4, d)
+      cyl(0.05, 0.05, 0.1, M(0x3a6fb0, { roughness: 0.6 }), 3.6, 0.96, 3.8, d)
+      w.blocks.push({ x0: 3.2, x1: 4, z0: 1.35, z1: 4.45 })
+    }
     // A stool by the bench.
     cyl(0.17, 0.17, 0.04, mat.walnut, 2.75, 0.62, 3.6, g)
     cyl(0.025, 0.025, 0.6, steel, 2.75, 0.31, 3.6, g)
@@ -881,27 +904,31 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     wall.position.set(0.045, 1.5, 2.1)
     wall.rotation.y = Math.PI / 2
     g.add(wall)
-    // The shelf of finished builds.
-    for (const y of [0.05, 0.55, 1.05, 1.55]) box(3.3, 0.03, 0.38, mat.oak, 2.15, y, 5.79, g)
-    for (const x of [0.5, 3.8]) box(0.03, 1.6, 0.38, mat.oak, x, 0.8, 5.79, g)
-    const made = [0xe0a458, 0x3a6fb0, 0xc0503f, 0x1f8f86, 0xd9d4c8, 0x8c6bb8]
-    for (let i = 0; i < 9; i++) {
-      const m = M(made[i % made.length], { roughness: 0.5 })
-      const x = 0.8 + (i % 3) * 1.1 + (i % 2) * 0.2, y = 0.57 + Math.floor(i / 3) * 0.5
-      const kind = i % 4
-      const geo = kind === 0 ? new THREE.BoxGeometry(0.16, 0.16, 0.16) : kind === 1 ? new THREE.ConeGeometry(0.09, 0.2, 16) : kind === 2 ? new THREE.TorusGeometry(0.07, 0.025, 10, 24) : new THREE.SphereGeometry(0.08, 16, 10)
-      const o = new THREE.Mesh(geo, m)
-      o.position.set(x, y + (kind === 2 ? 0.1 : kind === 0 ? 0.08 : 0.1), 5.78)
-      o.castShadow = true
-      g.add(o)
+    {
+      const d = decor(w)
+      // The shelf of finished builds.
+      for (const y of [0.05, 0.55, 1.05, 1.55]) box(3.3, 0.03, 0.38, mat.oak, 2.15, y, 5.79, d)
+      for (const x of [0.5, 3.8]) box(0.03, 1.6, 0.38, mat.oak, x, 0.8, 5.79, d)
+      const made = [0xe0a458, 0x3a6fb0, 0xc0503f, 0x1f8f86, 0xd9d4c8, 0x8c6bb8]
+      for (let i = 0; i < 9; i++) {
+        const m = M(made[i % made.length], { roughness: 0.5 })
+        const x = 0.8 + (i % 3) * 1.1 + (i % 2) * 0.2, y = 0.57 + Math.floor(i / 3) * 0.5
+        const kind = i % 4
+        const geo = kind === 0 ? new THREE.BoxGeometry(0.16, 0.16, 0.16) : kind === 1 ? new THREE.ConeGeometry(0.09, 0.2, 16) : kind === 2 ? new THREE.TorusGeometry(0.07, 0.025, 10, 24) : new THREE.SphereGeometry(0.08, 16, 10)
+        const o = new THREE.Mesh(geo, m)
+        o.position.set(x, y + (kind === 2 ? 0.1 : kind === 0 ? 0.08 : 0.1), 5.78)
+        o.castShadow = true
+        d.add(o)
+      }
+      w.blocks.push({ x0: 0.45, x1: 3.85, z0: 5.55, z1: 6 })
     }
-    w.blocks.push({ x0: 0.45, x1: 3.85, z0: 5.55, z1: 6 })
     // An industrial lamp hanging over the printer: the room's light.
-    cyl(0.005, 0.005, 0.5, mat.black, 2.4, ROOM_H - 0.25, 2.2, g)
+    const pendant = decor(w)
+    cyl(0.005, 0.005, 0.5, mat.black, 2.4, ROOM_H - 0.25, 2.2, pendant)
     const shadeMat = M(0xf2e2c4, { emissive: 0xffb86a, emissiveIntensity: 0.5, roughness: 1, side: THREE.DoubleSide })
     shades.push(shadeMat)
-    cyl(0.05, 0.22, 0.16, M(0x1f8f86, { roughness: 0.5, side: THREE.DoubleSide }), 2.4, ROOM_H - 0.56, 2.2, g)
-    cyl(0.05, 0.05, 0.02, shadeMat, 2.4, ROOM_H - 0.64, 2.2, g).castShadow = false
+    cyl(0.05, 0.22, 0.16, M(0x1f8f86, { roughness: 0.5, side: THREE.DoubleSide }), 2.4, ROOM_H - 0.56, 2.2, pendant)
+    cyl(0.05, 0.05, 0.02, shadeMat, 2.4, ROOM_H - 0.64, 2.2, pendant).castShadow = false
     w.lamp.set(2.4, ROOM_H - 0.75, 2.2)
     plant(w, 0.35, 0.4)
   }
@@ -962,6 +989,7 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     },
     screenMats: new Set<THREE.Material>([mat.screen, mat.glow, feedMat, mat.sky, flash]),
     holo: holo!,
+    decor: decorList,
     chair: chairGroup!,
     armchair: armchair!,
     shelf,
