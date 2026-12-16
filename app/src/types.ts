@@ -712,7 +712,12 @@ export interface RoomObject {
   // Where it stands, empty for what is fixed in a wall (window, door).
   place: string
   movable: boolean
+  // How heavy it is, and how she moves it: in her arms, lifted, or dragged.
+  kg?: number
+  grip?: Grip
 }
+
+export type Grip = 'carry' | 'lift' | 'drag'
 
 export type RoomActivity = 'asleep' | 'reading' | 'talking' | 'idle' | 'resting' | 'watching'
 

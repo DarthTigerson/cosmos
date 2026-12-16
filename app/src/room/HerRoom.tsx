@@ -182,7 +182,7 @@ export function HerRoom({ attending, typing = false, thinking = false, replying 
   // Where the movable things stand, and what she has turned to look at.
   useEffect(() => {
     if (!live) return
-    stage.current?.setPlaces(Object.fromEntries(live.objects.map((o) => [o.id, o.place])))
+    stage.current?.setPlaces(Object.fromEntries(live.objects.map((o) => [o.id, o.place])), Object.fromEntries(live.objects.filter((o) => o.grip).map((o) => [o.id, o.grip])))
   }, [live])
   const looking = OBJECTS.find((o) => o.id === live?.clarke.looking)?.id ?? null
   useEffect(() => stage.current?.setLooking(looking), [looking])

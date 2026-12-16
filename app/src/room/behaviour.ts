@@ -1,4 +1,4 @@
-import type { RoomActivity } from '../types'
+import type { Grip, RoomActivity } from '../types'
 import type { RoomId } from './roomStage'
 import { type Body, FADE, type Posture, type Root, type Step, wrap } from './body'
 import type { ClipName } from './clips'
@@ -395,6 +395,32 @@ export class Behaviour {
     steps.push({ k: 'call', fn: () => { this.goalKey = '' } })
     this.rest = ''
     b.run(steps)
+    return true
+  }
+
+  // She moves a piece of furniture herself: walks to it, takes hold of it
+  // (longer the heavier it is), and walks it over to where it goes; `move`
+  // starts it moving with her, for the seconds her walk takes. False when
+  // she cannot just now, and it is moved without her.
+  shift(from: { pos: Pt; face: number }, to: { pos: Pt; face: number }, grip: Grip, move: (secs: number) => void, done: () => void): boolean {
+    const b = this.body
+    const a = this.activity()
+    if (!this.started || this.crossing || a === 'asleep' || a === 'resting' || a === 'reading' || b.endPosture === 'lie' || b.endPosture === 'bedsit') return false
+    this.endErrand()
+    this.errandEnd = done
+    const hold = grip === 'drag' ? 1.8 : grip === 'lift' ? 1.0 : 0.5
+    const walk = Math.hypot(to.pos.x - from.pos.x, to.pos.z - from.pos.z) / 0.9 + 0.8
+    this.rest = ''
+    b.run([
+      ...this.getUp(),
+      { k: 'walk', to: from.pos, yaw: from.face, ry: 0 },
+      { k: 'loop', clip: 'idle-female', secs: hold, ry: 0, yaw: from.face, fade: 0.3 },
+      { k: 'call', fn: () => move(walk) },
+      { k: 'walk', to: to.pos, yaw: to.face, ry: 0 },
+      { k: 'loop', clip: 'idle-female', secs: 0.6, ry: 0, yaw: to.face },
+      { k: 'call', fn: () => this.endErrand() },
+      { k: 'call', fn: () => { this.goalKey = '' } },
+    ])
     return true
   }
 

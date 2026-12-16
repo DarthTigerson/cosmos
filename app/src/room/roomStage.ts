@@ -20,7 +20,7 @@ import { MugArm } from './hold'
 import { OrnamentProp, type ClaudeWriting } from './ornament'
 import { ClipBank, type ClipName, SPECS } from './clips'
 import { Navigator, type Pt, type Rect } from './paths'
-import type { RoomActivity, ShelfBook, Sun, TVNow } from '../types'
+import type { Grip, RoomActivity, ShelfBook, Sun, TVNow } from '../types'
 import { ARMCHAIR, type Place, frameOf, sideOf, spotOf } from './places'
 import { type Outside, type SkyKind, coverOf, paintSky, phaseAt } from './weather'
 
@@ -141,7 +141,9 @@ export class RoomStage {
   // Where each movable object stands (a place id), and those on their way.
   private placeOf: Record<string, string> = { ...DEFAULT_PLACE }
   private placesKnown = false
-  private slides = new Map<string, { from: Place; to: Place; t: number }>()
+  private slides = new Map<string, { from: Place; to: Place; t: number; secs: number }>()
+  // How she moves each piece of furniture, by its weight (weight.go).
+  private grips: Partial<Record<string, Grip>> = {}
   private anchors = new Map<RoomId, THREE.Vector3>()
   private eyesQueue: Promise<unknown> = Promise.resolve()
   // The user's camera on her TV.
@@ -404,7 +406,8 @@ export class RoomStage {
 
   // Told where each movable object stands. The first time it simply is
   // there; after that a change slides it over.
-  setPlaces(places: Partial<Record<string, string>>) {
+  setPlaces(places: Partial<Record<string, string>>, grips: Partial<Record<string, Grip>> = {}) {
+    this.grips = { ...this.grips, ...grips }
     const first = !this.placesKnown
     this.placesKnown = true
     let atMoved = false
@@ -415,6 +418,8 @@ export class RoomStage {
       if (!to || !p || to === this.placeOf[id]) continue
       const g = this.built.groups[id]
       if (!g) continue
+      // Where she stands to take hold of it, before it moves.
+      const before = this.spot(id as RoomId)
       this.placeOf[id] = to
       this.built.arrange(id, p)
       if (id === this.at) atMoved = true
@@ -422,9 +427,21 @@ export class RoomStage {
         g.position.set(p.x, 0, p.z)
         g.rotation.y = p.yaw
         this.slides.delete(id)
-      } else {
-        this.slides.set(id, { from: { x: g.position.x, z: g.position.z, yaw: g.rotation.y }, to: p, t: 0 })
+        continue
       }
+      // She moves it herself when she is in its room: it goes with her as
+      // she walks it over. Otherwise, or when she cannot just now, it slides.
+      const slide = { from: { x: g.position.x, z: g.position.z, yaw: g.rotation.y }, to: p, t: 0, secs: SLIDE }
+      let moving = false
+      const move = (secs: number) => {
+        if (moving) return
+        moving = true
+        this.slides.set(id, { ...slide, from: { x: g.position.x, z: g.position.z, yaw: g.rotation.y }, secs })
+      }
+      const after = this.spot(id as RoomId)
+      const xz = (v: THREE.Vector3) => ({ x: v.x, z: v.z })
+      const herRoom = homeOf(id) === this.built.current
+      if (!herRoom || !this.behaviour?.shift({ pos: xz(before.pos), face: before.face }, { pos: xz(after.pos), face: after.face }, this.grips[id] ?? 'carry', move, () => move(SLIDE))) move(SLIDE)
     }
     this.rebuildNav()
     // She goes to where the thing will stand, walking if it is not the first.
@@ -452,7 +469,7 @@ export class RoomStage {
 
   private slide(dt: number) {
     for (const [id, s] of this.slides) {
-      s.t = Math.min(1, s.t + dt / SLIDE)
+      s.t = Math.min(1, s.t + dt / s.secs)
       const k = s.t * s.t * (3 - 2 * s.t)
       const g = this.built.groups[id]
       g.position.set(lerp(s.from.x, s.to.x, k), 0, lerp(s.from.z, s.to.z, k))
