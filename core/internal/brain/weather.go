@@ -29,6 +29,9 @@ type Weather struct {
 	RainChancePct int     `json:"rain_chance_pct"`
 	Hourly        []Hour  `json:"-"`
 	Tomorrow      *Day    `json:"tomorrow,omitempty"`
+	// Where the place is, for the sun in her world.
+	Lat float64 `json:"-"`
+	Lon float64 `json:"-"`
 }
 
 // Day is the forecast for one whole day.
@@ -169,7 +172,7 @@ func (o *OpenMeteo) Fetch(ctx context.Context, place string) (Weather, error) {
 	}
 	w := Weather{
 		Place: name, TempC: f.Current.Temp, WindKph: f.Current.Wind, GustKph: f.Current.Gust, WindFrom: compass(f.Current.Dir), RainMm: f.Current.Precip,
-		Code: f.Current.Code, Sky: describeCode(f.Current.Code),
+		Code: f.Current.Code, Sky: describeCode(f.Current.Code), Lat: hit.Latitude, Lon: hit.Longitude,
 	}
 	if len(f.Daily.Max) > 0 && len(f.Daily.Min) > 0 {
 		w.TodayMaxC, w.TodayMinC = f.Daily.Max[0], f.Daily.Min[0]
@@ -282,6 +285,10 @@ func (b *Brain) lookAtWeather(ctx context.Context, place string) (Weather, *Comp
 		return Weather{}, nil, err
 	}
 	now := b.Now()
+	if strings.EqualFold(strings.TrimSpace(place), strings.TrimSpace(b.Cfg.Get().Location)) && (w.Lat != 0 || w.Lon != 0) {
+		raw, _ := json.Marshal(coords{Lat: w.Lat, Lon: w.Lon})
+		b.S.Set(homeCoordsKey, string(raw))
+	}
 	history, _ := b.S.ReadingsBetween(w.Place, dayStart(now).AddDate(0, 0, -7), dayStart(now))
 	recent, _ := b.S.ReadingsBetween(w.Place, now.Add(-time.Hour), now.Add(time.Second))
 	if len(recent) == 0 {

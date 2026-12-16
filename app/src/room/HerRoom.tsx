@@ -174,6 +174,7 @@ export function HerRoom({ attending, typing = false, thinking = false, replying 
   useEffect(() => stage.current?.setBuilding(live?.clarke.building === true), [live?.clarke.building])
   useEffect(() => stage.current?.setShelf(live?.shelf ?? null), [live?.shelf])
   useEffect(() => stage.current?.setOutside(live?.outside ?? null), [live?.outside])
+  useEffect(() => stage.current?.setSun(live?.sun), [live?.sun?.rise, live?.sun?.set])
   const mugSpot = live?.mug?.spot
   const mugFilled = live?.mug?.filled_at
   useEffect(() => stage.current?.setMug(mugSpot ? { spot: mugSpot, filled_at: mugFilled } : null), [mugSpot, mugFilled])

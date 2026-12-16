@@ -20,7 +20,7 @@ import { MugArm } from './hold'
 import { OrnamentProp, type ClaudeWriting } from './ornament'
 import { ClipBank, type ClipName, SPECS } from './clips'
 import { Navigator, type Pt, type Rect } from './paths'
-import type { RoomActivity, ShelfBook, TVNow } from '../types'
+import type { RoomActivity, ShelfBook, Sun, TVNow } from '../types'
 import { ARMCHAIR, type Place, frameOf, sideOf, spotOf } from './places'
 import { type Outside, type SkyKind, coverOf, paintSky, phaseAt } from './weather'
 
@@ -177,6 +177,7 @@ export class RoomStage {
   private resize: ResizeObserver
   // Weather outside.
   private outside: Outside | null = null
+  private sun: Sun | undefined
   private outsideAt = 0
   private shown = { day: 0, warm: 0, cover: 0 }
   // How much of the room's own light is on: fades to 0 while she sleeps (ROOM-21), 1 otherwise.
@@ -916,7 +917,8 @@ export class RoomStage {
       outdoors: () => {
         const h = this.hour() % 24
         const sky = this.outside?.sky ?? 'clear'
-        return h >= 7 && h < 20 && (sky === 'clear' || sky === 'cloudy' || sky === 'overcast')
+        const sun = this.sun ?? { rise: 7, set: 19.5 }
+        return h >= sun.rise && h < sun.set + 0.5 && (sky === 'clear' || sky === 'cloudy' || sky === 'overcast')
       },
       room: () => this.built.current,
       roomOf: (id) => roomOf(id, this.built.current),
@@ -1501,6 +1503,13 @@ export class RoomStage {
 
   // ---------- the weather ----------
 
+  // When the sun rises and sets where the user lives; undefined keeps a
+  // mild day's.
+  setSun(s: Sun | undefined) {
+    this.sun = s
+    this.skyKey = ''
+  }
+
   setOutside(o: Outside | null) {
     this.outside = o
     this.outsideAt = performance.now()
@@ -1516,7 +1525,7 @@ export class RoomStage {
   private applyWeather(dt: number, first = false) {
     const b = this.built
     const kind: SkyKind = this.outside?.sky ?? 'clear'
-    const p = phaseAt(this.hour())
+    const p = phaseAt(this.hour(), this.sun)
     const cover = coverOf(kind)
     const rate = first ? 1000 : 1.5
     this.shown.day = ease(this.shown.day, p.day, rate, dt || 1)
@@ -1527,7 +1536,7 @@ export class RoomStage {
     const key = `${Math.round(day * 40)}|${Math.round(warm * 20)}|${kind}`
     if (key !== this.skyKey) {
       this.skyKey = key
-      paintSky(b.skyTex, { day, warm, hour: p.hour }, kind)
+      paintSky(b.skyTex, { day, warm, hour: p.hour, sun: p.sun }, kind)
     }
     this.fallFor(kind)
 

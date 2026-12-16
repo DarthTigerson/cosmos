@@ -66,6 +66,9 @@ type RoomView struct {
 	// the user lives, and the local hour for the light. Nil when she has
 	// not looked outside for a while.
 	Outside *Outside `json:"outside,omitempty"`
+	// Sun is when the sun rises and sets where the user lives today; nil
+	// until she has looked at the weather at home once.
+	Sun *Sun `json:"sun,omitempty"`
 	// TV is what plays on her TV; nil when nothing does.
 	TV *TVNow `json:"tv,omitempty"`
 	// Mug is where her mug is and when she last filled it (mug.go).
@@ -444,6 +447,9 @@ func (b *Brain) HerRoom() RoomView {
 	if r, ok := b.lastReading(now); ok {
 		v.Outside = &Outside{Sky: skyOf(r.Code), Code: r.Code, TempC: r.TempC, WindKph: r.WindKph, RainMm: r.RainMm, At: r.At,
 			Hour: float64(now.Hour()) + float64(now.Minute())/60}
+	}
+	if s, ok := b.sunToday(now); ok {
+		v.Sun = &s
 	}
 	status := map[string]string{
 		"computer":  computer,

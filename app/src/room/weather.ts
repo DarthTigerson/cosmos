@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import type { RoomView } from '../types'
+import type { RoomView, Sun } from '../types'
 import { canvasTex, seeded } from './textures'
 
 // What is outside her window: the hour and the weather decide the colour of
@@ -23,15 +23,22 @@ export interface Phase {
   // 0 to 1: how much of a low, warm sunrise or sunset glow there is.
   warm: number
   hour: number
+  // When the sun rises and sets that day, as local hours.
+  sun: Sun
 }
 
-// Night before 6 and from 20:30, dawn 6 to 8, day, dusk 18 to 20:30; the
-// ramps blend, nothing snaps.
-export function phaseAt(hour: number): Phase {
+// Before the real times are known: a mild day.
+const NO_SUN: Sun = { rise: 7, set: 19.25 }
+
+// Dawn is the hour round sunrise and dusk the hours round sunset, at the
+// times they really are where the user lives; the ramps blend, nothing
+// snaps.
+export function phaseAt(hour: number, sun: Sun = NO_SUN): Phase {
   const h = ((hour % 24) + 24) % 24
-  const day = Math.min(smooth(6, 8, h), 1 - smooth(18, 20.5, h))
-  const warm = h >= 6 && h <= 8 ? Math.sin((Math.PI * (h - 6)) / 2) : h >= 18 && h <= 20.5 ? Math.sin((Math.PI * (h - 18)) / 2.5) : 0
-  return { day, warm, hour: h }
+  const [d0, d1, n0, n1] = [sun.rise - 1, sun.rise + 1, sun.set - 1.25, sun.set + 1.25]
+  const day = sun.set - sun.rise >= 23.9 ? 1 : sun.set <= sun.rise ? 0 : Math.min(smooth(d0, d1, h), 1 - smooth(n0, n1, h))
+  const warm = h >= d0 && h <= d1 ? Math.sin((Math.PI * (h - d0)) / (d1 - d0)) : h >= n0 && h <= n1 ? Math.sin((Math.PI * (h - n0)) / (n1 - n0)) : 0
+  return { day, warm, hour: h, sun }
 }
 
 const rgb = (hex: string): [number, number, number] => [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)]
@@ -88,7 +95,7 @@ export function drawSky(g: CanvasRenderingContext2D, p: Phase, sky: SkyKind) {
   }
   // The sun, low and orange at the edges of the day, only when clear enough.
   if (p.day > 0.05 && cover < 0.7) {
-    const k = Math.min(1, Math.max(0, (p.hour - 6) / 14.5))
+    const k = Math.min(1, Math.max(0, (p.hour - (p.sun.rise - 1)) / (p.sun.set - p.sun.rise + 2.25)))
     const sx = W * (0.12 + k * 0.76)
     const sy = H * (0.62 - Math.sin(k * Math.PI) * 0.45)
     const glow = g.createRadialGradient(sx, sy, 2, sx, sy, 70)

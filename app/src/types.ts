@@ -765,6 +765,12 @@ export interface TvItem {
   poster?: string
 }
 
+// When the sun rises and sets, as local hours (7.5 is half past seven).
+export interface Sun {
+  rise: number
+  set: number
+}
+
 export interface RoomView {
   // looking: the object she has turned to look at, or empty.
   // activity: what she is up to, which drives how she moves about the room.
@@ -785,6 +791,9 @@ export interface RoomView {
     at: string
     hour: number
   }
+  // When the sun rises and sets where the user lives today, as local hours;
+  // missing until she has looked at the weather at home once.
+  sun?: Sun
   objects: RoomObject[]
   // What plays on her TV; missing when nothing does.
   tv?: TVNow
