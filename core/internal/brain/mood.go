@@ -15,6 +15,9 @@ type Mood struct {
 	Feeling    string    `json:"feeling"`
 	FeelingAt  time.Time `json:"feeling_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
+	// Restless is how much she has had of what she is doing, 0 to 1
+	// (restless.go); it is worked out, not kept here.
+	Restless float64 `json:"restless"`
 }
 
 var baseline = Mood{Warmth: 0.6, Energy: 0.5, Confidence: 0.6}
@@ -111,6 +114,10 @@ func (m Mood) Describe(now time.Time) string {
 		return m.Feeling
 	}
 	switch {
+	case m.Restless >= restlessDecide:
+		return "bored"
+	case m.Restless >= restlessOn:
+		return "restless"
 	case m.Energy < 0.3:
 		return "quiet"
 	case m.Warmth < 0.35:
@@ -132,7 +139,9 @@ func (b *Brain) Mood() Mood {
 	if !b.S.GetJSON("mood", &m) {
 		m.UpdatedAt = b.Now()
 	}
-	return decayed(m, b.Now())
+	m = decayed(m, b.Now())
+	m.Restless = b.restless().Level()
+	return m
 }
 
 func (b *Brain) feel(a Appraisal) Mood {

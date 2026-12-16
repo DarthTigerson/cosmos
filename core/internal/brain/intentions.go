@@ -62,6 +62,7 @@ func (b *Brain) Tick(ctx context.Context) {
 	go b.embedMissing(context.WithoutCancel(ctx))
 	go b.roomSightTick(context.WithoutCancel(ctx))
 	go b.skyTick(context.WithoutCancel(ctx))
+	b.restlessTick(ctx, b.Now())
 	if !b.turn.TryLock() {
 		return
 	}
@@ -244,6 +245,8 @@ func reachOutTitle(i store.Intention) string {
 		return "Weather"
 	case "reflection":
 		return "A thought"
+	case "restless":
+		return "From her"
 	case "found":
 		return clip("Read up on "+i.Text, 42)
 	case "followup":
@@ -364,6 +367,8 @@ func (b *Brain) instructionFor(cfg config.Config, i store.Intention) (string, st
 		return "Last night, on your own, you read up on \"" + i.Text + "\"." + why + " What you found is in the facts. Tell " + cfg.UserName + " about it the way a friend shares something they just read: what struck you most, in two to four sentences, in your own words, and say where you read it. Only what the facts say.", facts
 	case "face":
 		return "You saw someone through your camera and you are not sure who they are. Your message is shown with the picture of them. Ask " + cfg.UserName + " this, in your own words and briefly, without describing the picture: \"" + i.Text + "\"", facts
+	case "restless":
+		return i.Reason + " You chose to write this to " + cfg.UserName + ": \"" + i.Text + "\". Say it in your own words, briefly; if you are asking for help, say plainly what you are stuck on.", facts
 	case "reflection":
 		return "While you slept last night you had this thought: \"" + i.Text + "\". Share it with " + cfg.UserName + " in your own words, briefly.", facts
 	case "brief":

@@ -21,13 +21,15 @@ import (
 )
 
 type Brain struct {
-	S       *store.Store
-	L       llm.Client
-	Cfg     *config.Holder
-	Now     func() time.Time
-	Bus     *Bus
-	Weather WeatherSource
-	Web     WebSource
+	// restlessMu guards her restlessness while it is changed (restless.go).
+	restlessMu sync.Mutex
+	S          *store.Store
+	L          llm.Client
+	Cfg        *config.Holder
+	Now        func() time.Time
+	Bus        *Bus
+	Weather    WeatherSource
+	Web        WebSource
 	// Browser is her own sealed browser for reading pages; nil reads
 	// them plainly.
 	Browser PageBrowser
