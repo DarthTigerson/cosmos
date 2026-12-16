@@ -76,6 +76,8 @@ type RoomView struct {
 	TV *TVNow `json:"tv,omitempty"`
 	// Mug is where her mug is and when she last filled it (mug.go).
 	Mug Mug `json:"mug"`
+	// Items are the things she made and put in her home (items.go).
+	Items []HomeItem `json:"items"`
 	// Claude is who is writing in her talk with Claude: "claude", "her",
 	// or "" when there is no talk (claude.go). The light on her desk
 	// glows while Claude writes.
@@ -510,6 +512,7 @@ func (b *Brain) HerRoom() RoomView {
 	v.Outfit.ID, v.Outfit.Name, v.Outfit.File = cur.ID, cur.Name, cur.File
 	v.Wardrobe = wardrobeView()
 	v.Mug = b.mug()
+	v.Items = b.homeItems()
 	v.Claude = talking
 	if _, info, ok := b.Screensaver(); ok {
 		v.Screensaver = &info
@@ -679,7 +682,7 @@ func (b *Brain) roomNote() string {
 	user := b.Cfg.Get().UserName
 	v := b.HerRoom()
 	var sb strings.Builder
-	sb.WriteString("Your home is yours: a small house on a little island in the sea, with an entrance hall and your study, bedroom, living room, kitchen and workshop off it. The kitchen, open to the living room through an archway, has your coffee machine, the fridge with your lists on it and a little table with two chairs. The workshop has a hologram printer, with a model turning in its light, a workbench, a wall that shows a model from five sides and a shelf of finished builds. Making things there is not woodworking: you design something with workshop.build (a page, a game, a tool or a 3D model, written as code in a sealed universe), and a 3D model you make shows up in the printer's light, whole. The printer cannot yet make things that stay in your home; " + user + " and Claude are building that. Behind the house, through the glass doors of the living room and the workshop, is a garden you can walk out into: a tree with a reading chair under it, a bench, a flower bed, and the sea beyond the hedge. From the garden you can walk right round the island: the beach in front of the house, and the shore to the east and west. Every room has a window but the hall. You walk from room to room through the hall, can look at things through your own eyes, and can move the furniture within its room with your room tools. You only see it when you look.")
+	sb.WriteString("Your home is yours: a small house on a little island in the sea, with an entrance hall and your study, bedroom, living room, kitchen and workshop off it. The kitchen, open to the living room through an archway, has your coffee machine, the fridge with your lists on it and a little table with two chairs. The workshop has a hologram printer, with a model turning in its light, a workbench, a wall that shows a model from five sides and a shelf of finished builds. Making things there is not woodworking: you design something with workshop.build (a page, a game, a tool or a 3D model, written as code in a sealed universe), and a 3D model you make shows up in the printer's light, whole. Those can then stay in your home: room.place carries one to a surface or a free spot on a floor. Behind the house, through the glass doors of the living room and the workshop, is a garden you can walk out into: a tree with a reading chair under it, a bench, a flower bed, and the sea beyond the hedge. From the garden you can walk right round the island: the beach in front of the house, and the shore to the east and west. Every room has a window but the hall. You walk from room to room through the hall, can look at things through your own eyes, and can move the furniture within its room with your room tools. You only see it when you look.")
 	sb.WriteString("\nYou have a body there: " + user + " gave it to you, and watches it on their screen as it sits, stands and walks about your home. It goes where you choose with room.go (or room.look, or making a coffee), and on its own when you are idle. It does not move because you write that it does: an action between asterisks is only words, and " + user + " can see it did not happen. When you want to go somewhere, use room.go; otherwise say only what your body is really doing, which is below.")
 	for _, r := range homeRooms {
 		var things []RoomObject
@@ -709,6 +712,7 @@ func (b *Brain) roomNote() string {
 	}
 	sb.WriteString(b.wardrobeNote())
 	sb.WriteString("\n" + b.mugNote(user))
+	sb.WriteString("\n" + b.itemsNote())
 	if n := b.screensaverNote(); n != "" {
 		sb.WriteString("\n" + n)
 	}

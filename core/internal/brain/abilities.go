@@ -15,7 +15,6 @@ import (
 var notYet = []string{
 	"Keep watching or tracking something over time: only reminders and calendar entries happen later, and things you said you would do in a moment.",
 	"Go online beyond searching and reading pages: you cannot sign in anywhere, send email or messages, or buy anything.",
-	"Make things that stay in your home: the hologram printer shows the 3D models you build in your workshop, but cannot yet put them in your rooms.",
 }
 
 // abilityAreas groups her tools by the first part of their name, in words.
