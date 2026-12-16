@@ -40,6 +40,7 @@ var homeRooms = []homeRoom{
 	{"hall", "entrance hall", nil},
 	{"kitchen", "kitchen", nil},
 	{"workshop", "workshop", nil},
+	{"garden", "garden", nil},
 }
 
 // homeRoomOf is the room by its id.
@@ -81,7 +82,7 @@ func allPlaceIDs() []string {
 // roomOfThing is the room a thing is in; the window is in the room she is in.
 func roomOfThing(id, current string) string {
 	if id == "window" {
-		if current == "hall" || current == "" {
+		if current == "hall" || current == "garden" || current == "" {
 			return "study"
 		}
 		return current

@@ -33,7 +33,7 @@ import { type Outside, type SkyKind, coverOf, paintSky, phaseAt } from './weathe
 
 export type RoomId = 'computer' | 'tv' | 'bookshelf' | 'radio' | 'window' | 'mirror' | 'bed' | 'door' | 'wardrobe'
   // Built in, not moved about (house.ts FIXED).
-  | 'coffee' | 'fridge' | 'printer' | 'workbench' | 'builds' | 'pictures'
+  | 'coffee' | 'fridge' | 'printer' | 'workbench' | 'builds' | 'pictures' | 'tree' | 'flowers' | 'sea'
 
 export interface RoomLabel {
   id: RoomId
@@ -436,14 +436,15 @@ export class RoomStage {
   private doors(dt: number) {
     const fig = this.figure()
     const at = new THREE.Vector3()
-    for (const leaf of Object.values(this.built.rooms.hall.doors)) {
+    for (const leaf of [...Object.values(this.built.rooms.hall.doors), ...this.built.glassLeaves]) {
       const u = leaf?.userData
       if (!leaf || u?.shut === undefined) continue
       leaf.parent!.getWorldPosition(at)
       const near = Math.hypot(at.x - fig.position.x, at.z - fig.position.z) < 1.9
       u.open = this.reduced ? (near ? 1 : 0) : move(u.open, near ? 1 : 0, dt / 0.55)
       const k = u.open * u.open * (3 - 2 * u.open)
-      leaf.position.z = u.shut + u.slide * k
+      if (u.axis === 'x') leaf.position.x = u.shut + u.slide * k
+      else leaf.position.z = u.shut + u.slide * k
     }
   }
 
@@ -902,6 +903,11 @@ export class RoomStage {
         return { pos: { x: s.pos.x, z: s.pos.z }, face: s.face }
       },
       hour: () => this.hour(),
+      outdoors: () => {
+        const h = this.hour() % 24
+        const sky = this.outside?.sky ?? 'clear'
+        return h >= 7 && h < 20 && (sky === 'clear' || sky === 'cloudy' || sky === 'overcast')
+      },
       room: () => this.built.current,
       roomOf: (id) => roomOf(id, this.built.current),
       nextRoom: (to) => route(this.built.current, to)[0] ?? null,

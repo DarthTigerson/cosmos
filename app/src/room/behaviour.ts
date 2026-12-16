@@ -62,6 +62,8 @@ export interface World {
   bed: (sitTravel: number) => { stand: Pt; sit: Pt; lie: Pt; out: number; yaw: number; readYaw: number }
   spot: (id: RoomId) => { pos: Pt; face: number }
   hour: () => number
+  // Whether it is a time and weather to be out in the garden.
+  outdoors: () => boolean
   // Where the seat and the mattress are this moment (they slide when moved).
   seatNow: () => Pt
   // The armchair in front of the TV: where it will stand (null when it has no
@@ -179,8 +181,10 @@ export class Behaviour {
   private startVisit(): boolean {
     const h = this.world.hour()
     const coffee = (h >= 7 && h < 11) || (h >= 14 && h < 17) ? 4 : 1.5
-    const kinds: [RoomId, number][] = [['coffee', coffee], ['fridge', 0.7], ['printer', 2], ['workbench', 1], ['builds', 1.2], ['pictures', 1.5], ['bookshelf', 1]]
-    const pool = kinds.filter(([id]) => id !== this.lastVisit && this.world.roomOf(id) !== this.world.room())
+    const out = this.world.outdoors()
+    const kinds: [RoomId, number][] = [['coffee', coffee], ['fridge', 0.7], ['printer', 2], ['workbench', 1], ['builds', 1.2], ['pictures', 1.5], ['bookshelf', 1], ['tree', 2], ['flowers', 1.5], ['sea', 1.5]]
+    const garden: RoomId[] = ['tree', 'flowers', 'sea']
+    const pool = kinds.filter(([id]) => id !== this.lastVisit && this.world.roomOf(id) !== this.world.room() && (out || !garden.includes(id)))
     if (!pool.length) return false
     let r = Math.random() * pool.reduce((a, [, w]) => a + w, 0)
     let id = pool[0][0]

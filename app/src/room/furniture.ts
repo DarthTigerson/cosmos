@@ -91,6 +91,8 @@ export interface Built {
   holo: THREE.Object3D
   // Built-in furniture that hides when it blocks the camera's view of her.
   decor: THREE.Group[]
+  // The leaves of the glass doors to the garden, sliding like the hall's doors.
+  glassLeaves: THREE.Group[]
 }
 
 export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built {
@@ -222,6 +224,7 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
   }
 
   // ---------- a window in the back wall, with the sky behind it ----------
+  const glassLeaves: THREE.Group[] = []
   const buildWindow = (room: RoomBuilt) => {
     const win = room.def.window!
     const g = new THREE.Group()
@@ -236,12 +239,28 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     box(w + 0.12, 0.064, 0.12, mat.trim, 0, win.y1 + 0.028, 0, g)
     box(0.064, h + 0.12, 0.12, mat.trim, -w / 2 - 0.028, cy, 0, g)
     box(0.064, h + 0.12, 0.12, mat.trim, w / 2 + 0.028, cy, 0, g)
-    box(0.035, h, 0.05, mat.trim, 0, cy, -0.02, g)
     if (win.glassDoor) {
-      // Two glass doors: a rail across each at handle height.
-      box(w, 0.035, 0.05, mat.trim, 0, 1.0, -0.02, g)
-      for (const s of [-1, 1]) box(0.02, 0.18, 0.03, mat.brass, s * 0.08, 1.05, 0.02, g)
+      // Two glass doors that slide apart as she comes to go out (roomStage
+      // doors): each a frame round a pane, a rail across at handle height.
+      const pane = new THREE.MeshStandardMaterial({ color: 0xcfe6f2, transparent: true, opacity: 0.12, roughness: 0.05, metalness: 0, depthWrite: false })
+      for (const s of [-1, 1]) {
+        const leaf = new THREE.Group()
+        leaf.userData = { shut: 0, open: 0, slide: s * w * 0.42, axis: 'x' }
+        g.add(leaf)
+        glassLeaves.push(leaf)
+        const lw = w / 2, mid = (s * w) / 4
+        box(0.035, h, 0.05, mat.trim, s * 0.0175, cy, -0.02, leaf)
+        box(0.035, h, 0.05, mat.trim, s * (lw - 0.0175), cy, -0.02, leaf)
+        box(lw, 0.035, 0.05, mat.trim, mid, 1.0, -0.02, leaf)
+        box(lw, 0.04, 0.05, mat.trim, mid, win.y0 + 0.02, -0.02, leaf)
+        box(0.02, 0.18, 0.03, mat.brass, s * 0.08, 1.05, 0.02, leaf)
+        const glass = new THREE.Mesh(new THREE.PlaneGeometry(lw - 0.07, h - 0.06), pane)
+        glass.position.set(mid, cy, -0.02)
+        glass.raycast = () => {}
+        leaf.add(glass)
+      }
     } else {
+      box(0.035, h, 0.05, mat.trim, 0, cy, -0.02, g)
       box(w, 0.035, 0.05, mat.trim, 0, cy + 0.12, -0.02, g)
       box(w + 0.3, 0.04, 0.24, mat.trim, 0, win.y0 - 0.06, 0.1, g) // sill
       if (room.def.name === 'study') surface('windowsill', 0.24, win.y0 - 0.04, 0.13, g)
@@ -323,6 +342,7 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
 
   // ---------- a room's shell: floor, four walls with their openings, trim ----------
   const buildShell = (room: RoomBuilt) => {
+    if (room.def.open) return
     const { w: W, d: D, window: win } = room.def
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), mat.floor)
     floor.rotation.x = -Math.PI / 2
@@ -333,7 +353,7 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     // The holes in each wall, as [from, to, bottom, top] along it.
     const holes: Record<'back' | 'front' | 'left' | 'right', [number, number, number, number][]> = { back: [], front: [], left: [], right: [] }
     if (win) holes.back.push([win.x0, win.x1, win.y0, win.y1])
-    const openings: Opening[] = [...room.def.doors, ...(room.def.frontDoor ? [room.def.frontDoor] : [])]
+    const openings: Opening[] = [...room.def.doors.filter((d) => !d.glass), ...(room.def.frontDoor ? [room.def.frontDoor] : [])]
     for (const o of openings) holes[o.side].push([o.at - o.width / 2, o.at + o.width / 2, 0, DOOR_H])
     // Every room has its own wallpaper colour; the side walls a touch darker.
     const paint = mat.wall.clone()
@@ -403,6 +423,7 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     }
     if (win) buildWindow(room)
     for (const d of room.def.doors) {
+      if (d.glass) continue
       if (d.arch) buildArch(room, d)
       else room.doors[d.to] = buildDoor(room, d)
     }
@@ -933,6 +954,23 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     plant(w, 0.35, 0.4)
   }
 
+  // Garden: what she walks round out there (island.ts draws it, in the
+  // plan's frame; the garden's own frame is the plan's moved 7 m), and a
+  // lantern by the bench, where its light hangs.
+  {
+    const gd = rooms.garden
+    gd.rounds.push({ x: 4.4, z: 1.6, r: 0.3 }, { x: 3.2, z: 2.4, r: 0.45 })
+    gd.blocks.push({ x0: 7.0, x1: 8.6, z0: 5.35, z1: 5.85 }, { x0: 10.5, x1: 13.7, z0: 0.55, z1: 1.65 }, { x0: 0, x1: 14, z0: 0, z1: 0.1 })
+    const lantern = decor(gd)
+    cyl(0.04, 0.05, 1.5, mat.black, 6.7, 0.75, 5.6, lantern)
+    const shadeMat = M(0xf2e2c4, { emissive: 0xffb86a, emissiveIntensity: 0.5, roughness: 1 })
+    shades.push(shadeMat)
+    box(0.16, 0.22, 0.16, shadeMat, 6.7, 1.6, 5.6, lantern).castShadow = false
+    box(0.2, 0.03, 0.2, mat.black, 6.7, 1.725, 5.6, lantern)
+    gd.rounds.push({ x: 6.7, z: 5.6, r: 0.12 })
+    gd.lamp.set(6.7, 1.6, 5.6)
+  }
+
   // ---------- light ----------
   const hemi = new THREE.HemisphereLight(0x9fb4e8, 0x2a1d14, 0.35)
   scene.add(hemi)
@@ -990,6 +1028,7 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     screenMats: new Set<THREE.Material>([mat.screen, mat.glow, feedMat, mat.sky, flash]),
     holo: holo!,
     decor: decorList,
+    glassLeaves,
     chair: chairGroup!,
     armchair: armchair!,
     shelf,

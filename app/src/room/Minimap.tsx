@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { BUILT, HOUSE, PLAN, ROOMS, toPlan, yawOnPlan, type RoomName } from './house'
+import { BUILT, PLAN, ROOMS, toPlan, yawOnPlan, type RoomName } from './house'
 import type { RoomStage } from './roomStage'
 import './minimap.css'
 
@@ -11,7 +11,7 @@ import './minimap.css'
 const PX = 12 // pixels per metre
 const R = 115 // radius of the disc, in pixels
 
-const TITLES: Record<RoomName, string> = { study: 'Study', bedroom: 'Bedroom', living: 'Living room', hall: 'Hall', kitchen: 'Kitchen', workshop: 'Workshop' }
+const TITLES: Record<RoomName, string> = { study: 'Study', bedroom: 'Bedroom', living: 'Living room', hall: 'Hall', kitchen: 'Kitchen', workshop: 'Workshop', garden: 'Garden' }
 
 // A stretch of a room's wall (from a to b along it) on the plan.
 function wallBit(room: RoomName, side: 'back' | 'front' | 'left' | 'right', a: number, b: number) {
@@ -71,17 +71,17 @@ export function Minimap({ stage }: { stage: RoomStage | null }) {
       <div className="disc">
         <svg viewBox={`${-R} ${-R} ${2 * R} ${2 * R}`} aria-hidden="true">
           <g ref={world}>
-            <rect className="garden" x={0} y={-3 * PX} width={HOUSE.w * PX} height={3 * PX - 1} />
             {rooms.map((r) => {
               const p = PLAN[r]
               const built = BUILT.includes(r)
-              return <rect key={r} className={!built ? 'shut' : r === room ? 'here' : 'room'} x={p.x * PX} y={p.z * PX} width={p.w * PX} height={p.d * PX} />
+              const kind = !built ? 'shut' : r === 'garden' ? (r === room ? 'garden here-out' : 'garden') : r === room ? 'here' : 'room'
+              return <rect key={r} className={kind} x={p.x * PX} y={p.z * PX} width={p.w * PX} height={p.d * PX} />
             })}
             {BUILT.map((r) => {
               const w = ROOMS[r].window
               return w && <line key={`w-${r}`} className="window" {...wallBit(r, 'back', w.x0, w.x1)} />
             })}
-            {BUILT.flatMap((r) => ROOMS[r].doors.filter((d) => !d.shut).map((d) => <line key={`d-${r}-${d.to}`} className="door" {...wallBit(r, d.side, d.at - d.width / 2, d.at + d.width / 2)} />))}
+            {BUILT.flatMap((r) => ROOMS[r].doors.filter((d) => !d.shut && !d.glass && !ROOMS[r].open).map((d) => <line key={`d-${r}-${d.to}`} className="door" {...wallBit(r, d.side, d.at - d.width / 2, d.at + d.width / 2)} />))}
             {ROOMS.hall.frontDoor && (() => {
               const f = ROOMS.hall.frontDoor
               return <line className="door" {...wallBit('hall', f.side, f.at - f.width / 2, f.at + f.width / 2)} />

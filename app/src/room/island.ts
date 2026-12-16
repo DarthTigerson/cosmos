@@ -18,7 +18,7 @@ const CZ = (GARDEN.z0 + HOUSE.d) / 2
 const LAWN = { rx: 14, rz: 13.5 }
 const SAND = { rx: 17.5, rz: 16.5 }
 // The lawn is just under the floors; the sea a little below the sand.
-const LAWN_Y = -0.07
+const LAWN_Y = -0.01
 const SEA_Y = -0.45
 
 export interface Island {

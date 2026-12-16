@@ -9,7 +9,7 @@ import type { Place } from './places'
 // How the rooms join is in their doors: a door names the room it leads to,
 // and that room has the matching door back.
 
-export type RoomName = 'study' | 'bedroom' | 'living' | 'hall' | 'kitchen' | 'workshop'
+export type RoomName = 'study' | 'bedroom' | 'living' | 'hall' | 'kitchen' | 'workshop' | 'garden'
 export type Side = 'back' | 'front' | 'left' | 'right'
 
 // An opening in a wall. `at` is the middle of it along the wall: x on the back
@@ -27,6 +27,8 @@ export interface Doorway extends Opening {
   to: RoomName
   // An open archway: no door in it.
   arch?: boolean
+  // Through the room's glass doors (its window): no opening of its own.
+  glass?: boolean
   // A door that stays shut: the room behind it is not built yet.
   shut?: boolean
 }
@@ -55,6 +57,8 @@ export interface RoomDef {
   objects: Record<string, string>
   // The front door of the house: the 'door' object, where he steps in.
   frontDoor?: Opening
+  // Out of doors: no floor, walls or ceiling of its own (the garden).
+  open?: boolean
 }
 
 export const ROOM_H = 2.5
@@ -106,6 +110,7 @@ export const ROOMS: Record<RoomName, RoomDef> = {
     doors: [
       { side: 'right', at: 4.5, width: 0.92, to: 'hall' },
       { side: 'right', at: 2.25, width: 1.5, to: 'kitchen', arch: true },
+      { side: 'back', at: 2.8, width: 1.4, to: 'garden', glass: true },
     ],
     places: {
       'back-left': { x: 1.1, z: 0, yaw: 0 },
@@ -159,7 +164,26 @@ export const ROOMS: Record<RoomName, RoomDef> = {
     w: 4,
     d: 6,
     window: { x0: 1.0, x1: 3.2, y0: 0.06, y1: 2.15, glassDoor: true },
-    doors: [{ side: 'left', at: 5.0, width: 0.92, to: 'hall' }],
+    doors: [
+      { side: 'left', at: 5.0, width: 0.92, to: 'hall' },
+      { side: 'back', at: 2.1, width: 2.0, to: 'garden', glass: true },
+    ],
+    places: {},
+    objects: {},
+  },
+  // Behind the house, out through the living room's and the workshop's
+  // glass doors: its front edge is the house's back wall.
+  garden: {
+    name: 'garden',
+    title: 'Garden',
+    w: 14,
+    d: 7,
+    window: null,
+    open: true,
+    doors: [
+      { side: 'front', at: 2.8, width: 1.4, to: 'living', glass: true },
+      { side: 'front', at: 12.1, width: 2.0, to: 'workshop', glass: true },
+    ],
     places: {},
     objects: {},
   },
@@ -174,10 +198,13 @@ export const FIXED: Record<string, { room: RoomName; stand: [number, number]; lo
   workbench: { room: 'workshop', stand: [2.85, 2.9], look: [3.6, 0.95, 2.9] },
   builds: { room: 'workshop', stand: [2.15, 4.9], look: [2.15, 1.2, 5.75] },
   pictures: { room: 'hall', stand: [3.1, 3.9], look: [3.98, 1.6, 3.9] },
+  tree: { room: 'garden', stand: [5.1, 1.5], look: [6.5, 1.4, -6] },
+  flowers: { room: 'garden', stand: [12.1, 2.25], look: [12.1, 0.3, 1.1] },
+  sea: { room: 'garden', stand: [8.9, 0.9], look: [9.5, 1.2, -9] },
 }
 
 // The rooms that are built and can be walked into.
-export const BUILT: RoomName[] = ['study', 'bedroom', 'living', 'hall', 'kitchen', 'workshop']
+export const BUILT: RoomName[] = ['study', 'bedroom', 'living', 'hall', 'kitchen', 'workshop', 'garden']
 
 // The room each movable thing lives in, and where it starts.
 export function homeOf(id: string): RoomName | undefined {
@@ -246,6 +273,7 @@ export const PLAN: Record<RoomName, { x: number; z: number; w: number; d: number
   hall: { x: 6, z: 4, w: 4, d: 6, faces: 'street' },
   study: { x: 0, z: 5, w: 6, d: 5, faces: 'street' },
   bedroom: { x: 10, z: 6, w: 4, d: 4, faces: 'street' },
+  garden: { x: 0, z: -7, w: 14, d: 7, faces: 'garden' },
 }
 
 // A point of a room's own frame on the plan, and a heading on the plan

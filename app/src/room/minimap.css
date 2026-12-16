@@ -7,6 +7,7 @@
 .room-minimap .here { fill: #2a4170; stroke: #4a64a0; stroke-width: 1; transition: fill 0.4s; }
 .room-minimap .shut { fill: #141a2b; stroke: #2a3350; stroke-width: 1; }
 .room-minimap .garden { fill: #15241c; }
+.room-minimap .here-out { fill: #1f3a28; transition: fill 0.4s; }
 .room-minimap .window { stroke: #7fb3ff; stroke-width: 2; opacity: 0.75; }
 .room-minimap .door { stroke: #121829; stroke-width: 2.6; }
 .room-minimap .thing { fill: #6b5a48; }
