@@ -127,13 +127,18 @@ func (b *Brain) untidy(now time.Time) string {
 // influenceNote is what she knows of all of it, for her prompt; "" when
 // nothing is pressing.
 func (b *Brain) influenceNote(now time.Time) string {
-	var lines []string
+	return strings.Join(b.influenceLines(now), " ")
+}
+
+// influenceLines are what weighs on her or lifts her now, one line each.
+func (b *Brain) influenceLines(now time.Time) []string {
+	lines := []string{}
 	for _, s := range []string{b.daylight(now).words, b.hourOf(now).words, b.outdoorWords(), b.missing(now), b.untidy(now), b.workWords(now)} {
 		if s != "" {
 			lines = append(lines, s)
 		}
 	}
-	return strings.Join(lines, " ")
+	return lines
 }
 
 func (b *Brain) outdoorWords() string {

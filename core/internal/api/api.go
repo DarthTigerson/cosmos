@@ -102,6 +102,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/sessions/{id}/open", s.auth(s.openSession))
 	mux.HandleFunc("GET /api/runs/{id}", s.auth(s.run))
 	mux.HandleFunc("GET /api/mind", s.auth(s.mind))
+	mux.HandleFunc("GET /api/values", s.auth(s.values))
 	mux.HandleFunc("GET /api/room", s.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, s.B.HerRoom()) }))
 	// The page on her monitor, as her browser pictured it (kept in memory only).
 	mux.HandleFunc("GET /api/room/screen", s.auth(func(w http.ResponseWriter, r *http.Request) {
@@ -485,6 +486,16 @@ func (s *Server) mind(w http.ResponseWriter, r *http.Request) {
 		"state": s.B.State(), "stream": stream, "values": vals, "pending_proposals": len(pending),
 		"learned": learned, "intentions": intentions,
 	})
+}
+
+// values are her values, for the phone's view of her mind.
+func (s *Server) values(w http.ResponseWriter, r *http.Request) {
+	vals, err := s.B.S.Values()
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"values": vals})
 }
 
 func (s *Server) sleepView(w http.ResponseWriter, r *http.Request) {

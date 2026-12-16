@@ -223,6 +223,13 @@ type State struct {
 	Pending    int       `json:"pending_proposals"`
 	// PracticeWaiting is how many finished practice runs wait for review.
 	PracticeWaiting int `json:"practice_waiting"`
+	// Influences are what lifts her or weighs on her now, in words
+	// (influences.go); Outfit is what she wears, for her picture.
+	Influences []string `json:"influences"`
+	Outfit     struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"outfit"`
 }
 
 func (b *Brain) State() State {
@@ -232,11 +239,15 @@ func (b *Brain) State() State {
 	since, _ := time.Parse(time.RFC3339, b.S.Get("awake_since"))
 	pending, _ := b.S.Proposals("pending", 50)
 	_, _, waiting := b.S.PracticeRunCounts()
-	return State{
+	st := State{
 		Name: cfg.CompanionName, User: cfg.UserName,
 		State: b.S.Get("state"), AwakeSince: since,
 		Mood: m, Feeling: m.Describe(now), Pending: len(pending), PracticeWaiting: waiting,
+		Influences: b.influenceLines(now),
 	}
+	o := b.outfit()
+	st.Outfit.ID, st.Outfit.Name = o.ID, o.Name
+	return st
 }
 
 // dayStart is local midnight of t's day.

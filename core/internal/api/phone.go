@@ -135,6 +135,7 @@ func (s *Server) phoneHandler() http.Handler {
 	mux.HandleFunc("GET /api/notice", s.phoneAuth(s.notice))
 	mux.HandleFunc("GET /api/call", s.phoneAuth(s.phoneCall))
 	mux.HandleFunc("GET /api/her.vrm", s.phoneAuth(s.herModel))
+	mux.HandleFunc("GET /api/values", s.phoneAuth(s.values))
 	s.watchForPushes()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
