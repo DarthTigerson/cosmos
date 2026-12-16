@@ -458,3 +458,32 @@ textarea::placeholder { color: var(--dim); }
 .mv-phone .mv-part { display: flex; align-items: center; gap: 10px; width: 100%; border: 1px solid transparent; background: none; color: var(--text); font-size: 14px; text-align: left; padding: 9px 8px; border-radius: 8px; }
 .mv-phone .mv-part.on { background: var(--raised); border-color: var(--her); }
 .mv-phone .mv-part i { flex: none; width: 14px; height: 14px; border-radius: 4px; border: 1px solid var(--line-strong); }
+
+/* ---------- her mind ---------- */
+
+.face[role='button'] { cursor: pointer; }
+.mind { position: fixed; inset: 0; z-index: 20; display: flex; align-items: flex-end; justify-content: center; }
+.mind-scrim { position: absolute; inset: 0; background: rgba(5, 7, 12, 0.7); }
+.mind-card {
+  position: relative; width: min(480px, 100%); max-height: 86vh; display: flex; flex-direction: column;
+  background: var(--nav); border: 1px solid var(--line); border-radius: 20px 20px 0 0;
+  padding: 14px 16px calc(env(safe-area-inset-bottom) + 16px); animation: rise 0.18s ease-out;
+}
+@media (min-width: 560px) { .mind { align-items: center; } .mind-card { border-radius: 20px; } }
+@keyframes rise { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+.mind-head { display: flex; align-items: center; gap: 12px; padding-bottom: 12px; }
+.mind-head .her-face { width: 54px; height: 54px; }
+.mind-who { flex: 1; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.mind-name { font-family: var(--display); font-size: 20px; font-weight: 600; }
+.mind-feeling { font-size: 13px; color: var(--muted); }
+.mind-body { overflow-y: auto; display: flex; flex-direction: column; gap: 16px; }
+.mind-sec h3 { margin: 0 0 8px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); font-weight: 500; }
+.meter { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }
+.meter-label { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); }
+.meter-label em { font-style: normal; color: var(--dim); text-align: right; }
+.track { height: 6px; border-radius: 3px; background: var(--raised); overflow: hidden; }
+.fill { height: 100%; border-radius: 3px; background: var(--her); }
+.mind-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.mind-list li { font-size: 14px; line-height: 1.45; padding: 10px 12px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line-soft); }
+.mind-list li.hers { border-color: var(--line-strong); }
+.mind-none { font-size: 13px; color: var(--dim); }

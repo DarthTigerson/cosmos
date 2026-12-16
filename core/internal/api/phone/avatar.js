@@ -197,3 +197,77 @@ export async function openFace(canvas, bytes) {
     },
   }
 }
+
+// portrait draws her once, head and shoulders, in what she wears, and gives
+// the picture back as a small JPEG address. It is her profile picture: made
+// again only when her outfit changes, so the phone does this rarely.
+export async function portrait(bytes, size = 192) {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = size
+  const renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'low-power', preserveDrawingBuffer: true })
+  renderer.setPixelRatio(1)
+  renderer.setSize(size, size, false)
+  renderer.outputColorSpace = SRGBColorSpace
+  renderer.toneMapping = ACESFilmicToneMapping
+  renderer.toneMappingExposure = 1.05
+  const scene = new Scene()
+  const camera = new PerspectiveCamera(30, 1, 0.1, 20)
+  scene.add(new HemisphereLight(0xffe2c2, 0x1a2033, 1.0))
+  const key = new DirectionalLight(0xffc68a, 2.2)
+  key.position.set(-1.3, 1.7, 2.0)
+  const fill = new DirectionalLight(0xffe9d2, 0.6)
+  fill.position.set(1.5, 1.2, 1.8)
+  const rim = new DirectionalLight(0x8fb8e0, 1.1)
+  rim.position.set(1.2, 1.4, -2)
+  const gaze = new Object3D()
+  scene.add(key, fill, rim, gaze)
+  let vrm = null
+  try {
+    const loader = new GLTFLoader()
+    loader.register((parser) => new VRMLoaderPlugin(parser))
+    const gltf = await loader.parseAsync(bytes, '')
+    vrm = gltf.userData.vrm
+    if (!vrm) throw new Error('her model has no VRM in it')
+    if (VRMUtils.removeUnnecessaryVertices) VRMUtils.removeUnnecessaryVertices(gltf.scene)
+    if (VRMUtils.combineSkeletons) VRMUtils.combineSkeletons(gltf.scene)
+    VRMUtils.rotateVRM0(vrm)
+    vrm.scene.traverse((o) => { o.frustumCulled = false })
+    scene.add(vrm.scene)
+    const flip = vrm.meta && vrm.meta.metaVersion === '0' ? -1 : 1
+    // Arms down, as in the call.
+    const arm = (name, z) => {
+      const b = vrm.humanoid && vrm.humanoid.getNormalizedBoneNode(name)
+      if (b) b.quaternion.multiply(new Quaternion().setFromEuler(new Euler(0, 0, z * flip)))
+    }
+    arm('leftUpperArm', -1.22)
+    arm('rightUpperArm', 1.22)
+    if (vrm.expressionManager) vrm.expressionManager.setValue('happy', 0.25)
+    vrm.update(0)
+    const head = vrm.humanoid && vrm.humanoid.getNormalizedBoneNode('head')
+    const headAt = head ? head.getWorldPosition(new Vector3()) : new Vector3(0, 1.4, 0)
+    // Her face fills the circle the picture is cut to, with a little
+    // shoulder below it.
+    const half = Math.tan((camera.fov * Math.PI) / 360)
+    const dist = 0.36 / (2 * half)
+    camera.position.set(0, headAt.y - 0.01, dist + headAt.z)
+    camera.lookAt(0, headAt.y - 0.03, headAt.z)
+    camera.updateProjectionMatrix()
+    gaze.position.set(camera.position.x, headAt.y, camera.position.z)
+    if (vrm.lookAt) vrm.lookAt.target = gaze
+    vrm.update(0)
+    renderer.render(scene, camera)
+    // JPEG has no clear pixels: lay the picture on the colour of her badge.
+    const flat = document.createElement('canvas')
+    flat.width = flat.height = size
+    const ctx = flat.getContext('2d')
+    ctx.fillStyle = '#1a2033'
+    ctx.fillRect(0, 0, size, size)
+    ctx.drawImage(canvas, 0, 0)
+    return flat.toDataURL('image/jpeg', 0.85)
+  } finally {
+    if (vrm) VRMUtils.deepDispose(vrm.scene)
+    const lose = renderer.getContext().getExtension('WEBGL_lose_context')
+    renderer.dispose()
+    if (lose) lose.loseContext()
+  }
+}

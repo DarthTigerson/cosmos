@@ -33,7 +33,7 @@
 <section id="chat" class="chat" hidden>
   <header class="bar">
     <button id="menu-open" class="icon-btn" aria-label="Menu"><span data-icon="menu"></span></button>
-    <div class="face">
+    <div class="face" id="face-open" role="button" tabindex="0" aria-label="How she is">
       <img class="her-face" src="/her-96.png" srcset="/her-96.png 1x, /her-192.png 2x" alt="">
       <span id="status-dot" class="presence"></span>
     </div>
@@ -113,6 +113,19 @@
     <div id="scrim" class="scrim"></div>
   </div>
 </section>
+
+<!-- Her mind: how she is, opened by her face. -->
+<div id="mind" class="mind" hidden role="dialog" aria-modal="true" aria-labelledby="mind-title">
+  <div id="mind-scrim" class="mind-scrim"></div>
+  <div class="mind-card">
+    <div class="mind-head">
+      <img class="her-face" src="/her-96.png" alt="">
+      <div class="mind-who"><span id="mind-title" class="her-name mind-name">Clarke</span><span id="mind-feeling" class="mind-feeling"></span></div>
+      <button id="mind-close" class="icon-btn" aria-label="Close"><span data-icon="close"></span></button>
+    </div>
+    <div id="mind-body" class="mind-body"></div>
+  </div>
+</div>
 
 <!-- A call with her, voice or video, over the chat. -->
 <section id="call" class="call voice" hidden aria-label="Call">

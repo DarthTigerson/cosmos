@@ -166,6 +166,8 @@ function readOnly(on) {
 
 function setState(st) {
   if (!st) return
+  her.state = st
+  if (st.outfit && st.outfit.id) outfitSeen(st.outfit.id)
   her.name = st.name || 'Clarke'
   her.awake = st.state !== 'asleep'
   her.feeling = (st.feeling || '').trim()
@@ -281,8 +283,7 @@ function herRow(box, face, live) {
   const row = el('div', 'hers-row' + (live ? ' live' : ''))
   if (face) {
     const img = el('img', 'her-face')
-    img.src = '/her-96.png'
-    img.srcset = '/her-96.png 1x, /her-192.png 2x'
+    setFace(img)
     img.alt = ''
     row.append(img)
   } else {
@@ -947,3 +948,155 @@ function openModel(id) {
     frame()
   }
 }
+
+
+// ---------- her picture, as she is dressed ----------
+
+// Her profile picture is drawn from her own body in what she wears now, once
+// per outfit, and kept on the phone. Until it exists the old picture shows.
+const PORTRAITS = 'cosmos.phone.portraits'
+let portraits = {}
+try { portraits = JSON.parse(store.get(PORTRAITS) || '{}') || {} } catch { portraits = {} }
+let faceOutfit = null
+let drawing = false
+
+function setFace(img) {
+  const url = faceOutfit && portraits[faceOutfit]
+  if (url) { img.removeAttribute('srcset'); img.src = url } else { img.src = '/her-96.png'; img.srcset = '/her-96.png 1x, /her-192.png 2x' }
+}
+
+function showFace() {
+  document.querySelectorAll('img.her-face').forEach(setFace)
+  const url = faceOutfit && portraits[faceOutfit]
+  if (url) document.querySelectorAll('.v-img').forEach((i) => { i.src = url })
+}
+
+// outfitSeen is told which outfit she wears; a new one is drawn.
+function outfitSeen(id) {
+  if (id === faceOutfit) return
+  faceOutfit = id
+  showFace()
+  if (!portraits[id]) drawFace(id)
+}
+
+async function drawFace(id) {
+  if (drawing) return
+  drawing = true
+  try {
+    const [bytes, mod] = await Promise.all([herModel(), import('/avatar.js')])
+    // She may have changed again while this loaded.
+    const url = await mod.portrait(bytes, 192)
+    portraits[id] = url
+    // Keep the few latest only.
+    const ids = Object.keys(portraits)
+    while (ids.length > 6) delete portraits[ids.shift()]
+    store.set(PORTRAITS, JSON.stringify(portraits))
+    if (faceOutfit === id) showFace()
+  } catch (err) {
+    console.warn(`Her picture could not be drawn: ${err && err.message}`)
+  } finally {
+    drawing = false
+    // She may have changed while this was drawn.
+    if (faceOutfit && faceOutfit !== id && !portraits[faceOutfit]) drawFace(faceOutfit)
+  }
+}
+
+// ---------- swipe for the menu ----------
+
+// From the left edge, right opens the menu; left closes it. Only a mostly
+// sideways drag counts, so scrolling and selecting text are left alone.
+{
+  const EDGE = 24
+  const FAR = 60
+  let t = null
+  const blocked = (el) =>
+    !$('call').hidden || document.querySelector('.mv-phone') || !$('mind').hidden || $('chat').hidden ||
+    (el && el.closest && el.closest('textarea, input, .mv-phone'))
+  document.addEventListener('touchstart', (e) => {
+    t = null
+    if (e.touches.length !== 1 || blocked(e.target)) return
+    const p = e.touches[0]
+    const open = !$('drawer').hidden
+    if (!open && p.clientX > EDGE) return
+    const sel = window.getSelection && window.getSelection()
+    if (sel && !sel.isCollapsed) return
+    t = { x: p.clientX, y: p.clientY, open }
+  }, { passive: true })
+  document.addEventListener('touchmove', (e) => {
+    if (!t || e.touches.length !== 1) return
+    const p = e.touches[0]
+    const dx = p.clientX - t.x
+    const dy = p.clientY - t.y
+    if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { t = null; return }
+    if (Math.abs(dx) < FAR || Math.abs(dx) < 1.5 * Math.abs(dy)) return
+    if (!t.open && dx > 0) openMenu()
+    else if (t.open && dx < 0) closeMenu()
+    t = null
+  }, { passive: true })
+  document.addEventListener('touchend', () => { t = null }, { passive: true })
+  document.addEventListener('touchcancel', () => { t = null }, { passive: true })
+}
+
+// ---------- her mind ----------
+
+function meter(label, value, note) {
+  const box = el('div', 'meter')
+  const l = el('span', 'meter-label', label)
+  if (note) l.append(el('em', '', note))
+  const track = el('div', 'track')
+  track.setAttribute('role', 'meter')
+  track.setAttribute('aria-label', label)
+  track.setAttribute('aria-valuenow', String(Math.round(value * 100)))
+  const fill = el('div', 'fill')
+  fill.style.width = `${Math.round(Math.max(0, Math.min(1, value)) * 100)}%`
+  track.append(fill)
+  box.append(l, track)
+  return box
+}
+
+function section(title, node) {
+  const s = el('section', 'mind-sec')
+  s.append(el('h3', '', title), node)
+  return s
+}
+
+function listOf(items, none) {
+  if (!items.length) return el('p', 'mind-none', none)
+  const ul = el('ul', 'mind-list')
+  items.forEach((x) => { const li = el('li', x.hers ? 'hers' : '', x.text); ul.append(li) })
+  return ul
+}
+
+function drawMind(st, values) {
+  const m = (st && st.mood) || {}
+  $('mind-feeling').textContent = her.awake ? (her.feeling ? her.feeling[0].toUpperCase() + her.feeling.slice(1) : 'Awake') : 'Asleep'
+  const body = $('mind-body')
+  const feel = el('div')
+  feel.append(meter('Warmth', m.warmth || 0), meter('Energy', m.energy || 0), meter('Confidence', m.confidence || 0))
+  const rest = el('div')
+  const note = m.restless_label ? `${m.restless_label}${m.restless_what ? ' · ' + m.restless_what : ''}` : ''
+  rest.append(meter('Restless', m.restless || 0, note))
+  if (m.restless_why) rest.append(el('p', 'mind-none', m.restless_why))
+  const parts = [section('How she feels', feel), section('Restlessness', rest),
+    section('Today', listOf(((st && st.influences) || []).map((text) => ({ text })), 'Nothing in particular is weighing on her or lifting her today.'))]
+  if (values) parts.push(section('What she values', listOf(values.filter((v) => v.active !== false).map((v) => ({ text: v.text, hers: v.origin === 'hers' })), 'No values yet.')))
+  body.replaceChildren(...parts)
+}
+
+async function openMind() {
+  $('mind').hidden = false
+  $('mind-close').focus()
+  drawMind(her.state, null)
+  try {
+    const [st, vals] = await Promise.all([api('/api/state'), api('/api/values').catch(() => null)])
+    if ($('mind').hidden) return
+    setState(st)
+    drawMind(st, vals && vals.values ? vals.values : null)
+  } catch { /* what the page has stays */ }
+}
+function closeMind() { $('mind').hidden = true }
+$('face-open').addEventListener('click', openMind)
+$('face-open').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openMind() } })
+$('mind-close').addEventListener('click', closeMind)
+$('mind-scrim').addEventListener('click', closeMind)
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('mind').hidden) closeMind() })
