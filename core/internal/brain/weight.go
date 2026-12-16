@@ -80,3 +80,14 @@ func (b *Brain) shiftEffort(id string) map[string]any {
 	b.feel(Appraisal{Energy: -math.Min(0.8, kg/80), Intensity: 1})
 	return map[string]any{"how": how, "effort": words, "weight_kg": kg}
 }
+
+// movableIDs are the things she can move about her rooms.
+func movableIDs() []string {
+	var ids []string
+	for _, t := range roomThings {
+		if t.Home != "" {
+			ids = append(ids, t.ID)
+		}
+	}
+	return ids
+}

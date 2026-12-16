@@ -115,3 +115,22 @@ func TestSheKnowsWhetherDockerIsRunningNow(t *testing.T) {
 		t.Fatalf("room note has no Docker line:\n%s", n)
 	}
 }
+
+func TestWhenRestlessSheCanArrangeHerHomeAndMakeAPlanToLearn(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	if _, err := r.b.doRestlessChoice(ctx, restlessOut{Choice: "learn", Query: "how lighthouses work", Thought: "the sea at night"}, Restless{}); err != nil {
+		t.Fatal(err)
+	}
+	var list []toLearn
+	r.b.S.GetJSON(learnKey, &list)
+	if len(list) == 0 || list[0].Topic != "how lighthouses work" {
+		t.Fatalf("learn list: %+v", list)
+	}
+	if _, err := r.b.doRestlessChoice(ctx, restlessOut{Choice: "arrange", Place: "radio", Query: "back-left"}, Restless{}); err != nil {
+		t.Fatal(err)
+	}
+	if r.b.layout()["radio"] != "back-left" {
+		t.Fatalf("radio at %s", r.b.layout()["radio"])
+	}
+}

@@ -243,7 +243,7 @@ func (b *Brain) restlessNote(now time.Time) string {
 
 var restlessSchema = json.RawMessage(`{"type":"object","properties":{
  "thought":{"type":"string","maxLength":400},
- "choice":{"enum":["keep_going","go","explore","watch","stop_tv","rest","coffee","build","improve","stop_build","message"]},
+ "choice":{"enum":["keep_going","go","explore","watch","stop_tv","rest","coffee","build","improve","stop_build","message","arrange","place_item","learn"]},
  "place":{"type":"string","maxLength":30},
  "query":{"type":"string","maxLength":120},
  "brief":{"type":"string","maxLength":600},
@@ -290,6 +290,8 @@ func (b *Brain) restlessChoose(ctx context.Context) {
 		"- rest: lie on your bed awake for a while.",
 		"- coffee: make yourself a coffee in the kitchen. " + b.coffeeLiftWords(),
 		"- build: start making something of your own at your computer. brief: what it is.",
+		"- arrange: move a piece of your furniture to another place in its room, because you want it there. place: the thing (" + strings.Join(movableIDs(), ", ") + "); query: the new place in its room.",
+		"- learn: put something you are curious about on your list to read up on tonight. query: the topic, a few plain words.",
 		"- message: write to " + cfg.UserName + ": to ask for help with something you are stuck on, or just to talk. message: what you want to say or ask. It reaches them when it is a fair time to.",
 	}
 	if jfConnected(cfg.Jellyfin) {
@@ -302,6 +304,9 @@ func (b *Brain) restlessChoose(ctx context.Context) {
 		options = append(options, "- stop_build: stop the build for now; what is made is kept, and improve takes it up again later. Choosing anything that takes you away from your computer stops it too.")
 	} else if len(b.Builds()) > 0 {
 		options = append(options, "- improve: work more on your newest build. brief: what to change.")
+	}
+	if len(b.homeItems()) > 0 || len(b.Builds()) > 0 {
+		options = append(options, "- place_item: put something you made (a 3D model from your newest build) somewhere in your home, or move one already there. query: which (words from its name; empty for the first model); place: a surface (desk, nightstand, windowsill, bookshelf, tv, radio) or room:place for a floor place (e.g. living:back-left). "+b.itemsNote())
 	}
 	recent := "nothing yet"
 	if len(r.LastChose) > 0 {
@@ -361,7 +366,7 @@ func orNone(s string) string {
 
 // doRestlessChoice does what she chose and says it in a few words.
 func (b *Brain) doRestlessChoice(ctx context.Context, out restlessOut, r Restless) (string, error) {
-	leaving := out.Choice != "keep_going" && out.Choice != "message" && out.Choice != "build" && out.Choice != "improve"
+	leaving := out.Choice != "keep_going" && out.Choice != "message" && out.Choice != "build" && out.Choice != "improve" && out.Choice != "learn"
 	if leaving && b.BuildActive() != 0 {
 		if err := b.BuildCancel(); err == nil {
 			b.waitBuildEnd(30 * time.Second)
@@ -378,6 +383,16 @@ func (b *Brain) doRestlessChoice(ctx context.Context, out restlessOut, r Restles
 		return "went to the " + strings.ToLower(thingName(out.Place)), run(StepCall{Tool: "room.go", Name: out.Place})
 	case "explore":
 		return b.explore(ctx, out.Place)
+	case "arrange":
+		return "moved my " + strings.ToLower(thingName(out.Place)), run(StepCall{Tool: "room.move", Name: out.Place, Place: out.Query})
+	case "learn":
+		return "put " + clip(out.Query, 60) + " on my list to read up on", run(StepCall{Tool: "learn.later", Query: out.Query, Brief: out.Thought})
+	case "place_item":
+		room, place, ok := strings.Cut(out.Place, ":")
+		if !ok {
+			room, place = "", out.Place
+		}
+		return "put something I made in my home", run(StepCall{Tool: "room.place", Query: out.Query, Name: room, Place: place})
 	case "watch":
 		return "put something on the TV", run(StepCall{Tool: "tv.play", Query: out.Query})
 	case "stop_tv":
