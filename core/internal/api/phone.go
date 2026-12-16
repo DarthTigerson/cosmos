@@ -136,6 +136,20 @@ func (s *Server) phoneHandler() http.Handler {
 	mux.HandleFunc("GET /api/call", s.phoneAuth(s.phoneCall))
 	mux.HandleFunc("GET /api/her.vrm", s.phoneAuth(s.herModel))
 	mux.HandleFunc("GET /api/values", s.phoneAuth(s.values))
+	// What the desk app shows that is worth having in a pocket too: her
+	// mind's day, her memories, the calendar, the lists, her home (the TV,
+	// her wardrobe). Settings, models and builds stay on the Mac.
+	mux.HandleFunc("GET /api/mind", s.phoneAuth(s.mind))
+	mux.HandleFunc("GET /api/memories", s.phoneAuth(s.memories))
+	mux.HandleFunc("GET /api/calendar", s.phoneAuth(s.calendar))
+	mux.HandleFunc("GET /api/lists", s.phoneAuth(s.lists))
+	mux.HandleFunc("POST /api/lists", s.phoneAuth(s.addToList))
+	mux.HandleFunc("PUT /api/lists/items/{id}", s.phoneAuth(s.tickListItem))
+	mux.HandleFunc("DELETE /api/lists/items/{id}", s.phoneAuth(s.deleteListItem))
+	mux.HandleFunc("GET /api/room", s.phoneAuth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, s.B.HerRoom()) }))
+	mux.HandleFunc("GET /api/tv", s.phoneAuth(s.tvNow))
+	mux.HandleFunc("POST /api/tv/stop", s.phoneAuth(s.tvStop))
+	mux.HandleFunc("POST /api/wardrobe/wear", s.phoneAuth(s.wardrobeWear))
 	s.watchForPushes()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
