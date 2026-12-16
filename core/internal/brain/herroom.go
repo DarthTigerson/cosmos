@@ -28,6 +28,9 @@ type RoomObject struct {
 	// walls. Movable is whether she can move it.
 	Place   string `json:"place"`
 	Movable bool   `json:"movable"`
+	// Kg is how heavy it is, and Grip how she moves it: carry, lift, drag.
+	Kg   float64 `json:"kg,omitempty"`
+	Grip string  `json:"grip,omitempty"`
 	// Room is the room of her home it is in ("" for the window, which is
 	// in every room).
 	Room string `json:"room"`
@@ -236,6 +239,9 @@ func (b *Brain) moveThing(id, place string) (map[string]any, error) {
 	if thing.Big && !to.Big {
 		return nil, fmt.Errorf("the %s is too big for %s", strings.ToLower(thing.Name), to.Words)
 	}
+	if why := b.canShift(id); why != "" && b.layout()[id] != place {
+		return nil, fmt.Errorf("you cannot move the %s: %s", strings.ToLower(thing.Name), why)
+	}
 	l := b.layout()
 	from := l[id]
 	fromPlace, _ := placeIn(room.ID, from)
@@ -250,6 +256,15 @@ func (b *Brain) moveThing(id, place string) (map[string]any, error) {
 			l[other] = from
 			res["swapped_with"] = other
 			res["which_went"] = fromPlace.Words
+		}
+	}
+	if from != place {
+		for k, v := range b.shiftEffort(id) {
+			res[k] = v
+		}
+		if other, ok := res["swapped_with"].(string); ok {
+			b.shiftEffort(other)
+			res["effort"] = fmt.Sprintf("%s, and then moved the %s out of its way", res["effort"], strings.ToLower(thingName(other)))
 		}
 	}
 	l[id] = place
@@ -478,7 +493,12 @@ func (b *Brain) HerRoom() RoomView {
 	}
 	l := b.layout()
 	for _, t := range roomThings {
-		v.Objects = append(v.Objects, RoomObject{ID: t.ID, Name: t.Name, Ability: t.Ability, Status: status[t.ID], Place: l[t.ID], Movable: t.Home != "", Room: t.Room})
+		o := RoomObject{ID: t.ID, Name: t.Name, Ability: t.Ability, Status: status[t.ID], Place: l[t.ID], Movable: t.Home != "", Room: t.Room}
+		if kg, ok := thingKg[t.ID]; ok {
+			o.Kg = kg
+			o.Grip, _ = grip(kg)
+		}
+		v.Objects = append(v.Objects, o)
 	}
 	cur := b.outfit()
 	v.Outfit.ID, v.Outfit.Name, v.Outfit.File = cur.ID, cur.Name, cur.File
@@ -672,6 +692,9 @@ func (b *Brain) roomNote() string {
 				sb.WriteString(", " + placeWords(r.ID, o.Place))
 			}
 			sb.WriteString(": " + strings.ReplaceAll(thingUse[o.ID], "{user}", user))
+			if w := weightWords(o.ID); w != "" {
+				sb.WriteString(" (" + w + ")")
+			}
 		}
 	}
 	sb.WriteString("\nIn every room but the hall, a window: " + strings.ReplaceAll(thingUse["window"], "{user}", user) + ".")
