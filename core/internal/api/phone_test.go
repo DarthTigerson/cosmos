@@ -138,8 +138,9 @@ func TestPhoneReachesOnlyTheChat(t *testing.T) {
 		t.Fatalf("events: %v %v", err, res)
 	}
 	res.Body.Close()
-	// Nothing but the chat is there, even with the phone's key.
-	for _, path := range []string{"/api/config", "/api/memories", "/api/connect", "/api/phone", "/api/room", "/v1/models"} {
+	// The Mac's own screens are not there, even with the phone's key:
+	// settings, connections, pairing, models and the model server.
+	for _, path := range []string{"/api/config", "/api/connect", "/api/phone", "/api/models", "/api/builds", "/v1/models"} {
 		res, body := r.onPhone(t, "GET", path, key, "")
 		if res.StatusCode != 404 || strings.Contains(body, "bridge_key") {
 			t.Errorf("%s: status %d", path, res.StatusCode)
