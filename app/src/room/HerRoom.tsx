@@ -11,7 +11,7 @@ import { SHELF_CAPACITY } from './shelf'
 import { FIXED } from './house'
 import { TvCard } from './TvCard'
 import { WardrobeCard } from './WardrobeCard'
-import type { RoomView } from '../types'
+import type { Model3D, RoomView } from '../types'
 
 // Her room, shown in the chat's side rail so the user can keep talking to
 // her while watching it. Every object is something she can really do.
@@ -59,6 +59,8 @@ export function HerRoom({ attending, typing = false, thinking = false, replying 
   const [picked, setPicked] = useState<RoomId | null>(null)
   // The stage once her body is in, for the minimap.
   const [ready, setReady] = useState<RoomStage | null>(null)
+  // What her phone's camera sees, while a video call is on.
+  const [pip, setPip] = useState('')
   const selected = picked ?? at
 
   // The canvas lives in an element of its own, moved to whichever slot is on
@@ -93,6 +95,19 @@ export function HerRoom({ attending, typing = false, thinking = false, replying 
         return null
       }
     })
+    // The things she made fetch their models from the core; on a video call
+    // her phone's picture goes to the core and to the corner of her room.
+    s.loadModel = (id) => api<Model3D>(`/api/images/${id}/model`)
+    s.postFrame = async (jpeg) => {
+      const res = await fetch(await assetUrl('/api/call/frame'), { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: jpeg })
+      if (!res.ok) throw new Error(`the core answered ${res.status}`)
+    }
+    s.onCallFrame = (jpeg) => {
+      setPip((old) => {
+        if (old) URL.revokeObjectURL(old)
+        return jpeg ? URL.createObjectURL(jpeg) : ''
+      })
+    }
     // The video on her TV ends: the core puts his camera back.
     s.onTvEnded = (id) => {
       api('/api/tv/ended', { method: 'POST', body: { item_id: id } }).catch((e) => console.warn(`Her room: could not report the end of the video: ${(e as Error).message}`))
@@ -122,7 +137,13 @@ export function HerRoom({ attending, typing = false, thinking = false, replying 
   useEffect(() => {
     if (screen) stage.current?.setScreen(screen)
   })
-  useEffect(() => stage.current?.setReplying(replying), [replying])
+  // She types at her keyboard whenever the core says she writes a reply
+  // (on her phone she does not: the phone is in her hand then).
+  const writes = replying || (live?.clarke.typing === true && live.clarke.phone !== 'typing')
+  useEffect(() => stage.current?.setReplying(writes), [writes])
+  useEffect(() => stage.current?.setItems(live?.items), [live?.items])
+  useEffect(() => stage.current?.setPhone(live?.clarke.phone), [live?.clarke.phone])
+  useEffect(() => stage.current?.setCall(live?.call), [live?.call?.video, live?.call?.camera, live?.call?.at, live?.call?.since])
   useEffect(() => stage.current?.setThinking(thinking), [thinking])
   // Whether her voice is playing, from the one Speaker (avatar/herVoice.ts).
   useEffect(() => {
@@ -217,6 +238,12 @@ export function HerRoom({ attending, typing = false, thinking = false, replying 
           </>
         )}
       </aside>
+      {pip && live?.call?.video && (
+        <figure className="room-pip" aria-label="What they see">
+          <img src={pip} alt="What they see" />
+          <figcaption>what they see</figcaption>
+        </figure>
+      )}
       <Minimap stage={ready} />
     </>
   )

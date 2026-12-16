@@ -3,6 +3,8 @@ import { RoomStage, type RoomId } from './roomStage'
 import { tuning } from './body'
 import { advance, runSelfTest, type Options } from './labTest'
 import { DEFAULT_PLACE } from './house'
+import * as THREE from 'three'
+import type { HomeItem, Model3D } from '../types'
 
 // A test bench for her room that needs neither Electron nor the core (dev
 // only: room-lab.html is not part of the production build). It mounts the
@@ -266,6 +268,25 @@ function selfTest(o: Options = {}) {
   )
 }
 
+// A made-up thing of simple shapes: a lamp of a cylinder, a stem and a cone
+// shade (up is y, metres), for the items.
+function lampModel(): Model3D {
+  const part = (g: THREE.BufferGeometry, y: number, color: string) => {
+    g.translate(0, y, 0)
+    return { color, roughness: 0.5, positions: Array.from(g.getAttribute('position').array), indices: Array.from(g.index!.array) }
+  }
+  return {
+    name: 'lamp',
+    up: 'y',
+    parts: [
+      part(new THREE.CylinderGeometry(0.08, 0.1, 0.03, 24), 0.015, '#2a2a30'),
+      part(new THREE.CylinderGeometry(0.012, 0.012, 0.3, 12), 0.18, '#b89a5a'),
+      part(new THREE.ConeGeometry(0.13, 0.16, 24, 1, true), 0.4, '#e8d9b8'),
+    ],
+  }
+}
+const item = (over: Partial<HomeItem>): HomeItem => ({ model: 1, name: 'lamp', file: 'lamp.json', room: 'study', spot: 'desk', surface: true, size_m: [0.26, 0.48, 0.26], scale: 1, kg: 1, grip: 'hand', at: '', ...over })
+
 declare global {
   interface Window { __lab: unknown }
 }
@@ -292,5 +313,14 @@ window.__lab = {
   shot: () => stage.shot(),
   route: (x: number, z: number) => stage.routeTo(x, z),
   stage,
+  // Things she made: a lamp on a surface, a big one on a floor place.
+  addLamp: (over: Partial<HomeItem> = {}, size = 1) => stage.injectItem(item({ ...over, scale: size }), lampModel()),
+  setPhone: (p: 'typing' | 'call' | '') => stage.setPhone(p),
+  setCall: (c: { video: boolean; camera: 'selfie' | 'world'; at?: string } | null) => stage.setCall(c ? { ...c, since: new Date().toISOString() } : null),
+  callShot: async () => {
+    const b = await stage.callShot()
+    if (!b) return null
+    return new Promise<string>((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.readAsDataURL(b) })
+  },
 }
 apply()

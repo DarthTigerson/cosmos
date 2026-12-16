@@ -785,10 +785,54 @@ export interface Sun {
   set: number
 }
 
+// A thing she made in her workshop and put in her home (core items.go). The
+// model's triangles come from /api/images/{model}/model.
+export interface HomeItem {
+  model: number
+  name: string
+  file: string
+  room: string
+  // A surface (a mug spot: desk, nightstand, windowsill, bookshelf, tv, radio)
+  // when surface is true, else a place on the room's floor.
+  spot: string
+  surface: boolean
+  // Width, height, depth in metres.
+  size_m: [number, number, number]
+  // Turns the model's own units into metres.
+  scale: number
+  kg: number
+  grip: string
+  at: string
+}
+
+// The 3D model she made, as the core keeps it (the model viewer reads the same).
+export interface Model3D {
+  name: string
+  file?: string
+  up: 'y' | 'z'
+  parts: { name?: string; color: string; roughness?: number; metalness?: number; positions: number[]; indices: number[] }[]
+}
+
+// The call she is on, when there is one: with video her phone's camera is
+// drawn from the room and sent to the phone.
+export interface CallState {
+  video: boolean
+  camera: 'selfie' | 'world'
+  at?: string
+  since: string
+}
+
 export interface RoomView {
   // looking: the object she has turned to look at, or empty.
   // activity: what she is up to, which drives how she moves about the room.
-  clarke: { at: string; doing: string; looking: string; activity?: RoomActivity; building?: boolean; room?: string }
+  clarke: {
+    at: string; doing: string; looking: string; activity?: RoomActivity; building?: boolean; room?: string
+    // What her phone is doing in her hand: typing a reply away from her desk,
+    // on a call, or '' when it is put away. typing: she types a reply (at her
+    // keyboard or on the phone).
+    phone?: 'typing' | 'call' | ''
+    typing?: boolean
+  }
   // What she wears, from her wardrobe: file is the model the app loads.
   outfit?: { id: string; name: string; file: string }
   // Every outfit she has, for the wardrobe card.
@@ -823,4 +867,7 @@ export interface RoomView {
   // Who is writing in her talk with Claude ('claude', 'her'), '' when none:
   // the light on her desk glows while Claude writes.
   claude?: '' | 'claude' | 'her'
+  // The things she made and put in her home.
+  items?: HomeItem[]
+  call?: CallState
 }

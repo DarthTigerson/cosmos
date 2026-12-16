@@ -20,7 +20,10 @@ import { MugArm } from './hold'
 import { OrnamentProp, type ClaudeWriting } from './ornament'
 import { ClipBank, type ClipName, SPECS } from './clips'
 import { Navigator, type Pt, type Rect } from './paths'
-import type { Grip, RoomActivity, ShelfBook, Sun, TVNow } from '../types'
+import type { CallState, Grip, HomeItem, RoomActivity, ShelfBook, Sun, TVNow } from '../types'
+import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js'
+import { HomeItems, type ModelLoader } from './items'
+import { PhoneHold, type PhoneUse } from './phone'
 import { ARMCHAIR, type Place, frameOf, sideOf, spotOf } from './places'
 import { type Outside, MOON_DIR, SkyDome, type SkyKind, coverOf, paintSky, phaseAt, sunAt } from './weather'
 import { AoPipeline } from './ao'
@@ -99,6 +102,25 @@ export class RoomStage {
   private cam: 'third' | 'first' | 'god' = 'third'
   private fly = { yaw: 0, pitch: 0, speed: 2.5, keys: new Set<string>(), drag: false }
   private hover = false
+  // The things she made (items.ts) and the loader for their models, which
+  // the app sets (the lab sets none: it puts its own in).
+  loadModel: ModelLoader | null = null
+  private items: HomeItems
+  // Her phone (phone.ts) and what it is doing; the call she is on.
+  private phone: PhoneHold | null = null
+  private phoneWant: 'typing' | 'call' | '' = ''
+  private call: CallState | null = null
+  private callCam = new THREE.PerspectiveCamera(62, 360 / 640, 0.05, 400)
+  private callRT: THREE.WebGLRenderTarget | null = null
+  private callOut: THREE.WebGLRenderTarget | null = null
+  private callQuad: FullScreenQuad | null = null
+  private callCanvas: HTMLCanvasElement | null = null
+  private callAt = 0
+  private callBusy = false
+  // Sends one frame of what her phone sees to the core (the app sets it) and
+  // tells the room's corner picture.
+  postFrame: ((jpeg: Blob) => Promise<void>) | null = null
+  onCallFrame: (jpeg: Blob | null) => void = () => {}
   // Soft contact shadow (ao.ts); none when motion is reduced.
   private ao: AoPipeline | null = null
   // What the sunlit patch gives back to the room, and where the sun's shadow
@@ -236,6 +258,7 @@ export class RoomStage {
 
     this.built = buildRoom(this.scene)
     this.scene.add(this.bounce)
+    this.items = new HomeItems(this.built, () => this.loadModel)
     if (!this.reduced) this.ao = new AoPipeline(this.renderer)
     // The sky is a dome round the camera (SkyDome); below its rim, the haze
     // over the sea, whose colour follows the sky (applyWeather).
@@ -1155,6 +1178,9 @@ export class RoomStage {
     this.book.show(wasReading)
     this.behaviour.onBook = (on) => this.book?.show(on)
     this.mugArm = new MugArm(vrm, this.reduced)
+    this.phone?.dispose()
+    this.phone = new PhoneHold(vrm, this.scene)
+    this.phone.reduced = this.reduced
     this.mugDrawn = ''
     this.scene.add(vrm.scene)
     this.scene.remove(this.stand)
@@ -1554,6 +1580,184 @@ export class RoomStage {
     return canvas.toDataURL('image/jpeg', 0.82)
   }
 
+  // ---------- her things, her phone, the call ----------
+
+  // The things she made and put in her home (HOME-9).
+  setItems(items: HomeItem[] | undefined) {
+    this.items.set(items ?? [])
+  }
+
+  // For the lab: a thing with its model already in hand.
+  injectItem(it: HomeItem, m: import('../types').Model3D) {
+    this.items.inject(it, m)
+  }
+
+  // What her phone is doing in her hand: typing a reply, on a call, or put away.
+  setPhone(phone: 'typing' | 'call' | '' | undefined) {
+    this.phoneWant = phone ?? ''
+  }
+
+  private phoneUse(): PhoneUse {
+    if (this.phoneWant === 'call' || this.call) {
+      if (!this.call?.video) return 'ear'
+      return this.call.camera === 'world' ? 'world' : 'selfie'
+    }
+    return this.phoneWant === 'typing' ? 'typing' : ''
+  }
+
+  // The call she is on; with video her phone's camera is drawn from the room
+  // about nine times a second and sent to the core.
+  setCall(call: CallState | null | undefined) {
+    this.call = call ?? null
+    this.phone?.setLit(this.call?.video ? 1.1 : 0.5)
+    if (!this.call?.video) this.stopCall()
+  }
+
+  private stopCall() {
+    this.callRT?.dispose()
+    this.callOut?.dispose()
+    this.callQuad?.dispose()
+    this.callRT = this.callOut = null
+    this.callQuad = null
+    this.onCallFrame(null)
+  }
+
+  private callTick(now: number) {
+    if (!this.call?.video || this.callBusy || now - this.callAt < 115) return
+    this.callAt = now
+    this.callBusy = true
+    this.callShot()
+      .then((blob) => {
+        if (!blob || !this.call?.video) return
+        this.onCallFrame(blob)
+        return this.postFrame?.(blob)
+      })
+      .catch((e) => console.warn(`Her phone: a frame did not go: ${(e as Error).message}`))
+      .finally(() => (this.callBusy = false))
+  }
+
+  // One picture from her phone's camera, as a JPEG; null while the phone is
+  // not yet in her hand. Not through the occlusion pass, and the shadows are
+  // the ones just drawn.
+  async callShot(): Promise<Blob | null> {
+    const ph = this.phone
+    const call = this.call
+    if (!ph || !call || ph.w < 0.4 || this.host.clientWidth < 2) return null
+    const W = 360, H = 640
+    if (!this.callRT) {
+      this.callRT = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, depthBuffer: true, stencilBuffer: true, samples: 2 })
+      this.callOut = new THREE.WebGLRenderTarget(W, H, { type: THREE.UnsignedByteType })
+      this.callQuad = new FullScreenQuad(new THREE.ShaderMaterial({
+        uniforms: { tMap: { value: this.callRT.texture } },
+        vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+        // The renderer's own tone mapping (ACES, as the canvas has) and sRGB,
+        // done by hand because a target is not tone mapped.
+        fragmentShader: `varying vec2 vUv; uniform sampler2D tMap;
+          #include <tonemapping_pars_fragment>
+          void main() {
+            vec3 c = ACESFilmicToneMapping(max(texture2D(tMap, vUv).rgb, 0.0));
+            c = clamp(c, 0.0, 1.0);
+            c = mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+            gl_FragColor = vec4(c, 1.0);
+          }`,
+        depthTest: false,
+        depthWrite: false,
+      }))
+      this.callCanvas = document.createElement('canvas')
+      this.callCanvas.width = W
+      this.callCanvas.height = H
+    }
+    // Where it looks from: the phone, its screen toward her for the selfie
+    // (the front camera looks back at her face) and its back toward the
+    // world for the other.
+    const cam = this.callCam
+    const n = new THREE.Vector3(0, 0, 1).applyQuaternion(ph.quat)
+    const u = new THREE.Vector3(0, 1, 0).applyQuaternion(ph.quat)
+    const head = this.vrm?.humanoid?.getRawBoneNode('head')
+    const face = head ? head.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 0.11, 0)) : ph.pos.clone().addScaledVector(n, -0.4)
+    cam.fov = 62
+    if (call.camera === 'world') {
+      cam.position.copy(ph.pos).addScaledVector(n, -0.012)
+      cam.up.set(0, 1, 0)
+      const at = call.at as RoomId | undefined
+      const aim = at && this.built.groups[at] ? this.liveLook(at, new THREE.Vector3()) : cam.position.clone().addScaledVector(n, -5)
+      if (at && this.built.groups[at]) cam.fov = 55
+      cam.lookAt(aim)
+    } else {
+      // The arm is short of 40 cm, so the lens is wide enough to take her
+      // in from where the phone really is.
+      cam.fov = 72
+      cam.position.copy(ph.pos).addScaledVector(n, 0.012)
+      cam.up.copy(u)
+      cam.lookAt(face)
+    }
+    cam.updateProjectionMatrix()
+    cam.updateMatrixWorld(true)
+
+    const r = this.renderer
+    const dome = this.skyDome
+    const wasEyes = this.eyes
+    const headBone = this.vrm?.humanoid?.getRawBoneNode('head')
+    if (wasEyes) headBone?.scale.setScalar(1)
+    const undo = this.solidHouse()
+    const shadows = r.shadowMap.autoUpdate
+    r.shadowMap.autoUpdate = false
+    dome.follow(cam)
+    const px = new Uint8Array(W * H * 4)
+    try {
+      r.setRenderTarget(this.callRT)
+      r.clear()
+      r.render(this.scene, cam)
+      r.setRenderTarget(this.callOut)
+      this.callQuad!.render(r)
+      r.readRenderTargetPixels(this.callOut!, 0, 0, W, H, px)
+    } finally {
+      r.setRenderTarget(null)
+      r.shadowMap.autoUpdate = shadows
+      dome.follow(this.camera)
+      undo()
+      if (wasEyes) headBone?.scale.setScalar(0.001)
+    }
+    const c = this.callCanvas!
+    const ctx = c.getContext('2d')!
+    const img = ctx.createImageData(W, H)
+    // Rows come up from the bottom.
+    for (let y = 0; y < H; y++) img.data.set(px.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4)
+    ctx.putImageData(img, 0, 0)
+    return new Promise((ok) => c.toBlob((b) => ok(b), 'image/jpeg', 0.7))
+  }
+
+  // The house as it really stands, whatever the room camera has cut away:
+  // walls whole, doors and the furniture that stepped aside back. Returns the
+  // way back.
+  private solidHouse(): () => void {
+    const back: (() => void)[] = []
+    for (const name of BUILT) {
+      for (const w of this.built.rooms[name]?.walls ?? []) {
+        for (const m of w.mats) {
+          const was = [m.opacity, m.transparent, m.depthWrite, m.colorWrite] as const
+          m.opacity = 1
+          m.transparent = false
+          m.depthWrite = true
+          m.colorWrite = true
+          back.push(() => Object.assign(m, { opacity: was[0], transparent: was[1], depthWrite: was[2], colorWrite: was[3] }))
+        }
+        for (const x of w.extras) {
+          const was = x.visible
+          x.visible = true
+          back.push(() => (x.visible = was))
+        }
+      }
+    }
+    const pieces = [...Object.values(this.built.groups), ...this.built.decor, this.built.armchair]
+    for (const o of pieces) {
+      const was = o.visible
+      o.visible = true
+      back.push(() => (o.visible = was))
+    }
+    return () => back.forEach((f) => f())
+  }
+
   // ---------- the weather ----------
 
   // When the sun rises and sets where the user lives; undefined keeps a
@@ -1854,6 +2058,7 @@ export class RoomStage {
       breath: beh?.asleep ? 0.55 : 1,
       closed: beh?.asleep ? 1 : 0,
     }
+    this.phone?.restore()
     this.life?.restore()
     this.mugArm?.restore()
     beh?.update(dt)
@@ -1861,6 +2066,8 @@ export class RoomStage {
     if (!body) fig.rotation.y = this.yaw + this.modelYaw
     this.life?.apply(dt, headTurn, watch, mood, { head: this.fl.head, neck: this.fl.neck })
     this.holdMug(dt)
+    if (body) this.phone?.update(dt, this.phoneUse(), body.yaw)
+    this.items.mugAt(this.mugDrawn)
     this.fl.step(dt, !!beh?.asleep)
     if (this.vrm?.expressionManager) this.fl.express(this.vrm.expressionManager, dt)
     this.vrm?.update(dt)
@@ -1874,6 +2081,7 @@ export class RoomStage {
     if (this.host.clientWidth < 2) return
     this.draw()
     this.labels.render(this.scene, this.camera)
+    this.callTick(now)
   }
 
   // The picture: through the occlusion pass when there is one.
@@ -2216,6 +2424,9 @@ export class RoomStage {
     this.dropFeed()
     this.dropTv()
     this.book?.dispose()
+    this.phone?.dispose()
+    this.items.dispose()
+    this.stopCall()
     this.mug.dispose()
     this.ornament.dispose()
     this.body?.dispose()
