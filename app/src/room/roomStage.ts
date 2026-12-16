@@ -152,6 +152,8 @@ export class RoomStage {
   private body: Body | null = null
   private behaviour: Behaviour | null = null
   private book: BookProp | null = null
+  // Whether she wants the book in hand; the phone wins the hand over it.
+  private bookWant = false
   // Her mug (mug.ts): where the core says it is, where it is now (it is
   // 'hand' while she carries it), and where it is drawn.
   private mug: MugProp
@@ -259,6 +261,7 @@ export class RoomStage {
     this.built = buildRoom(this.scene)
     this.scene.add(this.bounce)
     this.items = new HomeItems(this.built, () => this.loadModel)
+    this.items.onFloor = () => this.rebuildNav()
     if (!this.reduced) this.ao = new AoPipeline(this.renderer)
     // The sky is a dome round the camera (SkyDome); below its rim, the haze
     // over the sea, whose colour follows the sky (applyWeather).
@@ -829,7 +832,7 @@ export class RoomStage {
   private rebuildNav() {
     const room = this.built.rooms[this.built.current]
     const { w, d } = room.def
-    const rects: Rect[] = [...room.blocks]
+    const rects: Rect[] = [...room.blocks, ...this.items.rects(this.built.current)]
     let arm: Rect | null = null
     // Only what is in the room she is in.
     const here = (id: string) => homeOf(id === 'armchair' ? 'tv' : id) === this.built.current
@@ -1174,9 +1177,9 @@ export class RoomStage {
     }
     const wasReading = this.book?.visible ?? false
     this.book?.dispose()
-    this.book = new BookProp(vrm)
-    this.book.show(wasReading)
-    this.behaviour.onBook = (on) => this.book?.show(on)
+    this.book = new BookProp(vrm, this.scene)
+    this.bookWant = wasReading
+    this.behaviour.onBook = (on) => { this.bookWant = on }
     this.mugArm = new MugArm(vrm, this.reduced)
     this.phone?.dispose()
     this.phone = new PhoneHold(vrm, this.scene)
@@ -2071,7 +2074,7 @@ export class RoomStage {
     this.fl.step(dt, !!beh?.asleep)
     if (this.vrm?.expressionManager) this.fl.express(this.vrm.expressionManager, dt)
     this.vrm?.update(dt)
-    this.book?.update(dt)
+    this.updateBook(dt)
     this.drawMug()
     this.mug.update(dt, this.mugArm?.grip ?? null)
     this.ornament.update(dt)
@@ -2082,6 +2085,25 @@ export class RoomStage {
     this.draw()
     this.labels.render(this.scene, this.camera)
     this.callTick(now)
+  }
+
+  // The book: in hand, or open on the bed while she lies reading. A phone in
+  // her right hand sends it away until the phone is put away.
+  private updateBook(dt: number) {
+    const book = this.book
+    if (!book) return
+    book.show(this.bookWant && !this.phoneUse())
+    const bone = (n: 'head' | 'rightHand') => this.vrm?.humanoid?.getRawBoneNode(n)?.getWorldPosition(new THREE.Vector3()) ?? new THREE.Vector3()
+    const clip = this.body?.clip ?? ''
+    const hb = this.vrm?.humanoid?.getRawBoneNode('head')
+    // The face's forward, turned to agree with her body (VRM 0 and 1 face opposite ways), as through her eyes.
+    const gaze = new THREE.Vector3(0, 0, 1)
+    if (hb) {
+      gaze.applyQuaternion(hb.getWorldQuaternion(new THREE.Quaternion()))
+      const y = this.body?.yaw ?? this.yaw
+      if (gaze.x * Math.sin(y) + gaze.z * Math.cos(y) < 0) gaze.negate()
+    }
+    book.update(dt, { gaze, clip, open: this.body?.posture === 'lie' && clip === 'lie-read', head: bone('head'), hand: bone('rightHand'), yaw: this.body?.yaw ?? this.yaw })
   }
 
   // The picture: through the occlusion pass when there is one.

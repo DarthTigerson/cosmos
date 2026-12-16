@@ -61,10 +61,14 @@ export class HomeItems {
   private mugSpot = ''
   private gone = false
 
+  // Told when what stands on the floor changes, so her paths are made again.
+  onFloor: () => void = () => {}
+
   constructor(private built: Built, private load: () => ModelLoader | null) {}
 
   // The things in her home now.
   set(items: HomeItem[]) {
+    const before = this.floorKey()
     this.want = items
     const ids = new Set(items.map((i) => i.model))
     for (const [id, e] of this.made) {
@@ -77,6 +81,28 @@ export class HomeItems {
         this.place(e)
       } else void this.fetch(it)
     }
+    if (this.floorKey() !== before) this.onFloor()
+  }
+
+  private floorKey() {
+    return this.want.filter((i) => !i.surface).map((i) => `${i.model}|${i.room}|${i.spot}|${i.size_m}`).join(';')
+  }
+
+  // What the things on a room's floor cover, in the room's frame (sizes from
+  // the core, so they count before their models have come): she walks round them.
+  rects(room: string): { x0: number; x1: number; z0: number; z1: number }[] {
+    const out = []
+    for (const it of this.want) {
+      const p = it.surface || it.room !== room ? undefined : ROOMS[room as RoomName]?.places[it.spot]
+      if (!p) continue
+      const [w, , d] = it.size_m
+      const f = d / 2 + 0.03
+      const cx = p.x + Math.sin(p.yaw) * f, cz = p.z + Math.cos(p.yaw) * f
+      const c = Math.abs(Math.cos(p.yaw)), s = Math.abs(Math.sin(p.yaw))
+      const hx = (c * w + s * d) / 2, hz = (s * w + c * d) / 2
+      out.push({ x0: cx - hx, x1: cx + hx, z0: cz - hz, z1: cz + hz })
+    }
+    return out
   }
 
   // Where the mug stands, so a thing on the same surface stands beside it.

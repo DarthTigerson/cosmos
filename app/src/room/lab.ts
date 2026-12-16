@@ -314,6 +314,7 @@ window.__lab = {
   route: (x: number, z: number) => stage.routeTo(x, z),
   stage,
   // Things she made: a lamp on a surface, a big one on a floor place.
+  lampModel,
   addLamp: (over: Partial<HomeItem> = {}, size = 1) => stage.injectItem(item({ ...over, scale: size }), lampModel()),
   setPhone: (p: 'typing' | 'call' | '') => stage.setPhone(p),
   setCall: (c: { video: boolean; camera: 'selfie' | 'world'; at?: string } | null) => stage.setCall(c ? { ...c, since: new Date().toISOString() } : null),

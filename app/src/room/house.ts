@@ -94,7 +94,9 @@ export const ROOMS: Record<RoomName, RoomDef> = {
     places: {
       'left-wall': { x: 0, z: 2.2, yaw: Math.PI / 2 },
       'back-left': { x: 0.75, z: 0, yaw: 0 },
-      'back-right': { x: 3.35, z: 0, yaw: 0 },
+      // The mirror is 0.72 wide: 3.58 leaves it clear of the curtain beside the
+      // window (to 3.18) and of the right wall.
+      'back-right': { x: 3.58, z: 0, yaw: 0 },
       'front-middle': { x: 2.2, z: 3.96, yaw: Math.PI },
     },
     objects: { bed: 'left-wall', mirror: 'back-right', wardrobe: 'front-middle' },
