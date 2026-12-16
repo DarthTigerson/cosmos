@@ -1743,6 +1743,9 @@ export class RoomStage {
     this.mug.update(dt, this.mugArm?.grip ?? null)
     this.ornament.update(dt)
     this.updateCamera(dt)
+    // While another screen is open her room is hidden: she carries on, but
+    // nothing is drawn.
+    if (this.host.clientWidth < 2) return
     this.renderer.render(this.scene, this.camera)
     this.labels.render(this.scene, this.camera)
   }

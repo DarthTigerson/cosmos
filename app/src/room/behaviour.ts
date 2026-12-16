@@ -451,18 +451,12 @@ export class Behaviour {
     const b = this.body
     if (!this.started) {
       this.started = true
-      // In bed (asleep, resting, reading) she is already there. Otherwise she
-      // comes in by the front door, and walks on to what she is doing.
-      if (g.posture === 'lie') {
-        const want = this.world.roomOf(this.thingOf(g.key))
-        if (want !== this.world.room()) this.world.enter(want)
-        this.snap(g)
-        return
-      }
-      const at = this.world.arrive()
-      this.lastAt = this.inp.at
-      b.place(at.pos.x, at.pos.z, at.face, 'stand')
-      b.run([{ k: 'loop', clip: this.lastIdle, secs: 1.2, ry: 0, yaw: at.face }])
+      // She is already where she is: in her room's view, at what she is
+      // doing (in bed, at her desk, by the sea), not walking in from the
+      // hall, which showed as a jump from the study to the corridor.
+      const want = this.world.roomOf(this.thingOf(g.key))
+      if (want !== this.world.room()) this.world.enter(want)
+      this.snap(g)
       return
     }
     // Told to be at another thing while standing about: go there.

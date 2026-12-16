@@ -193,7 +193,11 @@ export function App() {
             </svg>
           </button>
         </aside>
-        {screen === 'nova' && <Nova state={state} chatHidden={chatHidden} />}
+        {/* Her screen stays mounted, only hidden, so her room and where she
+            is in it carry on while another screen is open. */}
+        <div hidden={screen !== 'nova'} style={screen === 'nova' ? { display: 'contents' } : undefined}>
+          <Nova state={state} chatHidden={chatHidden} />
+        </div>
         {screen === 'mind' && <Mind />}
         {screen === 'memory' && <Memory />}
         {screen === 'people' && <People />}
