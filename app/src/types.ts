@@ -731,6 +731,8 @@ export interface ShelfBook {
   part: number
   parts: number
   reading: boolean
+  // She took it from her shelf to her desk (room.book).
+  on_desk?: boolean
 }
 
 // What is playing on her TV (from her Jellyfin library).

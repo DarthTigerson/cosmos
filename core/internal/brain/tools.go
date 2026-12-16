@@ -41,7 +41,7 @@ type StepCall struct {
 	Items []string        `json:"items,omitempty"`
 }
 
-var toolNames = []string{"weather.now", "memory.search", "people.find", "calendar.list", "calendar.find", "calendar.add", "calendar.remove", "web.search", "web.read", "web.picture", "people.picture", "lists.add", "lists.show", "lists.done", "lists.remove", "podcasts.heard", "podcasts.listen", "podcasts.find", "books.read", "self.check", "room.go", "room.look", "room.move", "wardrobe.wear", "room.rest", "room.mug", "room.coffee", "tv.play", "tv.stop", "tv.find", "sleep.now", "workshop.build", "workshop.ask_claude", "workshop.screensaver", "workshop.show", "workshop.stop", "workshop.improve", "workshop.limit"}
+var toolNames = []string{"weather.now", "memory.search", "people.find", "calendar.list", "calendar.find", "calendar.add", "calendar.remove", "web.search", "web.read", "web.picture", "people.picture", "lists.add", "lists.show", "lists.done", "lists.remove", "podcasts.heard", "podcasts.listen", "podcasts.find", "books.read", "self.check", "room.go", "room.look", "room.move", "wardrobe.wear", "room.rest", "room.mug", "room.coffee", "room.book", "learn.later", "tv.play", "tv.stop", "tv.find", "sleep.now", "workshop.build", "workshop.ask_claude", "workshop.screensaver", "workshop.show", "workshop.stop", "workshop.improve", "workshop.limit"}
 
 const toolHelp = `- weather.now: the weather now, today and tomorrow for a place, compared with her own log of recent days. Args: place (leave empty for the home location).
 - memory.search: look up what she remembers. Args: query.
@@ -76,6 +76,8 @@ const toolHelp = `- weather.now: the weather now, today and tomorrow for a place
 - wardrobe.wear: change into another outfit from her wardrobe in her bedroom. Use it when they ask her to change clothes or try something on, or when she wants to. Args: outfit (space-suit = Space suit, outfit-1105 = White coat, outfit-25 = Black jacket, long-hair = White and gold gown, dress = Red dress).
 - room.move: move a piece of furniture to another place in the room of her home it is in. It is her home: she may rearrange it when she wants or when asked. She moves it herself: her hands must be free (her mug put down first), and the heavier it is the more it tires her. Args: name (computer, tv, bookshelf, radio, mirror, bed or wardrobe), place: in the study (computer) back-left, under-window, back-right, right-side or front-middle; in the bedroom (bed, mirror, wardrobe) left-wall, back-left, back-right or front-middle (the bed and wardrobe only fit left-wall and front-middle); in the living room (tv, bookshelf, radio) back-left, back-right, left-wall, front-left or front-middle.
 - room.mug: carry her mug (amber, "World's Best Daughter", a present from the user) somewhere else in her room, or pick it up and hold it. Only she moves it. Args: place (desk, nightstand, windowsill, bookshelf, tv, radio or hand).
+- room.book: take one of her books from her bookshelf to her desk, or put it back on the shelf; up to three fit on the desk. Use it when they ask, or when she wants a book to hand. Args: title (words from the book's title), place ("desk" or "shelf").
+- learn.later: put a topic on her list to read up on tonight while she sleeps: she searches it, reads the best pages, keeps what she learns and tells them in the morning. This is how she researches on her own; it is not one of their lists. Use it when they suggest she look something up in her own time, or when she wants to. Args: query (the topic, a few plain words, nothing private), brief (why she wants to know, in a sentence).
 - room.coffee: make herself a coffee in her mug and hold it, when they ask her to have one or join them for a coffee, or when she fancies one. No args.
 - lists.add: put things on one of their lists. Args: list ("shopping", "to-do", or any name they use), items (each thing as its own short entry, in their words).
 - lists.show: read a list. Args: list (leave empty for all lists).
@@ -263,6 +265,21 @@ func (b *Brain) runTool(ctx context.Context, c StepCall) (any, error) {
 
 	case "room.coffee":
 		return b.makeCoffee(), nil
+
+	case "room.book":
+		return b.moveBook(c.Title, c.Place)
+
+	case "learn.later":
+		cfg := b.Cfg.Get()
+		topic := strings.TrimSpace(c.Query)
+		if topic == "" {
+			return nil, errors.New("no topic was given to look up")
+		}
+		if b.namesSomeone(cfg, topic) != "" {
+			return nil, errors.New("a topic that names someone you know is not looked up online; say it without the name")
+		}
+		b.wantToLookUp(cfg, topic, c.Brief)
+		return map[string]any{"will_look_up": topic, "when": "tonight, while you sleep: you search for it, read the best pages, and keep what you learn to tell " + cfg.UserName + " in the morning"}, nil
 
 	case "room.rest":
 		b.setRoomChoice(restingKey, "bed", 20*time.Minute)

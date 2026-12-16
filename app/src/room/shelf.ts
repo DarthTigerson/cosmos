@@ -233,14 +233,14 @@ export class Shelf {
     return mesh
   }
 
-  // The newest books she has not got in hand, three of them, or plain
-  // ones when she has none.
+  // The books she took to her desk (room.book); plain ones only when she
+  // has no books at all (the lab).
   private buildDesk() {
     if (!this.desk) return
     this.desk.clear()
-    const mine = (this.books ?? []).filter((b) => !b.reading).slice(-3)
+    const mine = (this.books ?? []).filter((b) => b.on_desk && !b.reading).slice(0, 3)
     const plain = [0x9c3d35, 0x2f5f7a, 0xd3b06a]
-    const n = mine.length ? mine.length : 2
+    const n = mine.length || this.books?.length ? mine.length : 2
     // A hair above the desk and above each other: nothing shares a plane.
     let y = 0.002
     for (let i = 0; i < n; i++) {
@@ -261,7 +261,8 @@ export class Shelf {
       if (this.fallbackRnd) this.buildFallback(this.fallbackRnd())
       return
     }
-    const mine = this.books.filter((b) => !b.reading)
+    // What is on her desk or in her hands is not on the shelf.
+    const mine = this.books.filter((b) => !b.reading && !b.on_desk)
     const read = mine.filter((b) => b.status === 'done')
     const waiting = mine.filter((b) => b.status !== 'done')
     const out = read.slice(-FACE_COUNT)

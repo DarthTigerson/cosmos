@@ -98,6 +98,8 @@ type ShelfBook struct {
 	Part     int    `json:"part"`
 	Parts    int    `json:"parts"`
 	Reading  bool   `json:"reading"`
+	// OnDesk is a book she took from her shelf to her desk.
+	OnDesk bool `json:"on_desk,omitempty"`
 }
 
 // shelfSlots is how many books her bookshelf holds: the rest is room to
@@ -487,9 +489,13 @@ func (b *Brain) HerRoom() RoomView {
 		"door":      doorStatus(cfg.UserName, lastTalk, now),
 	}
 	books, _ := b.S.Books()
+	desk := map[int64]bool{}
+	for _, id := range b.deskBooks() {
+		desk[id] = true
+	}
 	for _, bk := range books {
 		v.Shelf = append(v.Shelf, ShelfBook{ID: bk.ID, Title: bk.Title, Author: bk.Author, Status: bk.Status, HasCover: bk.HasCover,
-			Part: bk.Part, Parts: bk.Parts, Reading: bk.ID == reading})
+			Part: bk.Part, Parts: bk.Parts, Reading: bk.ID == reading, OnDesk: desk[bk.ID]})
 	}
 	l := b.layout()
 	for _, t := range roomThings {
@@ -586,7 +592,7 @@ func (b *Brain) shelfStatus(reading int64) string {
 			return s + "."
 		}
 	}
-	return fmt.Sprintf("%d books on the shelf.", len(books))
+	return strings.TrimSpace(fmt.Sprintf("%d books on the shelf. ", len(books)-len(b.deskBooks())) + b.deskBooksWords())
 }
 
 func (b *Brain) radioStatus(now time.Time) string {
@@ -673,7 +679,7 @@ func (b *Brain) roomNote() string {
 	user := b.Cfg.Get().UserName
 	v := b.HerRoom()
 	var sb strings.Builder
-	sb.WriteString("Your home is yours: a small house on a little island in the sea, with an entrance hall and your study, bedroom, living room, kitchen and workshop off it. The kitchen, open to the living room through an archway, has your coffee machine, the fridge with your lists on it and a little table with two chairs. The workshop has a hologram printer, with a model turning in its light, a workbench, a wall that shows a model from five sides and a shelf of finished builds. Behind the house, through the glass doors of the living room and the workshop, is a garden you can walk out into: a tree with a reading chair under it, a bench, a flower bed, and the sea beyond the hedge. From the garden you can walk right round the island: the beach in front of the house, and the shore to the east and west. Every room has a window but the hall. You walk from room to room through the hall, can look at things through your own eyes, and can move the furniture within its room with your room tools. You only see it when you look.")
+	sb.WriteString("Your home is yours: a small house on a little island in the sea, with an entrance hall and your study, bedroom, living room, kitchen and workshop off it. The kitchen, open to the living room through an archway, has your coffee machine, the fridge with your lists on it and a little table with two chairs. The workshop has a hologram printer, with a model turning in its light, a workbench, a wall that shows a model from five sides and a shelf of finished builds. Making things there is not woodworking: you design something with workshop.build (a page, a game, a tool or a 3D model, written as code in a sealed universe), and a 3D model you make shows up in the printer's light, whole. The printer cannot yet make things that stay in your home; " + user + " and Claude are building that. Behind the house, through the glass doors of the living room and the workshop, is a garden you can walk out into: a tree with a reading chair under it, a bench, a flower bed, and the sea beyond the hedge. From the garden you can walk right round the island: the beach in front of the house, and the shore to the east and west. Every room has a window but the hall. You walk from room to room through the hall, can look at things through your own eyes, and can move the furniture within its room with your room tools. You only see it when you look.")
 	sb.WriteString("\nYou have a body there: " + user + " gave it to you, and watches it on their screen as it sits, stands and walks about your home. It goes where you choose with room.go (or room.look, or making a coffee), and on its own when you are idle. It does not move because you write that it does: an action between asterisks is only words, and " + user + " can see it did not happen. When you want to go somewhere, use room.go; otherwise say only what your body is really doing, which is below.")
 	for _, r := range homeRooms {
 		var things []RoomObject

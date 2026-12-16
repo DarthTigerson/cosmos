@@ -43,6 +43,8 @@ const stepShapes = `{"anyOf":[
  {"type":"object","properties":{"tool":{"const":"workshop.limit"},"hours":{"type":"number","minimum":0,"maximum":168}},"required":["tool","hours"]},
  {"type":"object","properties":{"tool":{"const":"workshop.ask_claude"},"query":{"type":"string","maxLength":600}},"required":["tool","query"]},
  {"type":"object","properties":{"tool":{"const":"room.rest"}},"required":["tool"]},
+ {"type":"object","properties":{"tool":{"const":"room.book"},"title":{"type":"string","maxLength":120},"place":{"type":"string","enum":["desk","shelf"]}},"required":["tool","title","place"]},
+ {"type":"object","properties":{"tool":{"const":"learn.later"},"query":{"type":"string","maxLength":80},"brief":{"type":"string","maxLength":160}},"required":["tool","query"]},
  {"type":"object","properties":{"tool":{"const":"room.mug"},"place":{"type":"string","enum":["desk","nightstand","windowsill","bookshelf","tv","radio","hand"]}},"required":["tool","place"]},
  {"type":"object","properties":{"tool":{"const":"room.coffee"}},"required":["tool"]},
  {"type":"object","properties":{"tool":{"const":"tv.play"},"query":{"type":"string","maxLength":120}},"required":["tool","query"]},
