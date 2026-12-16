@@ -137,6 +137,8 @@ type Brain struct {
 	// kept (screensaver.go); empty keeps none.
 	ScreensaverPath string
 	answering       atomic.Int32
+	// typing is how many typed replies she is writing now (typing.go).
+	typing atomic.Int32
 }
 
 // lockForMessage takes the model for a message, ahead of background work.

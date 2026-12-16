@@ -1709,6 +1709,11 @@ func (b *Brain) HandleMessage(ctx context.Context, text string) (Reply, error) {
 	defer b.answering.Add(-1)
 	b.lockForMessage()
 	defer b.turn.Unlock()
+	// A typed reply takes her hands: keyboard or phone, mug put down.
+	if !saidOf(ctx).Aloud {
+		b.startTyping()
+		defer b.stopTyping()
+	}
 	// Cut short by Interrupt when the user speaks over her.
 	ctx, cancel := context.WithCancel(ctx)
 	b.cancelMu.Lock()

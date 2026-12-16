@@ -50,6 +50,12 @@ type RoomView struct {
 		Activity string `json:"activity"`
 		// Building is true while she builds something for them at her computer.
 		Building bool `json:"building"`
+		// Phone is what her phone is doing in her hand: "typing" a reply
+		// away from her desk, on a "call", or "" when it is put away.
+		Phone string `json:"phone,omitempty"`
+		// Typing is true while she types a reply, at her keyboard or on
+		// her phone.
+		Typing bool `json:"typing,omitempty"`
 	} `json:"clarke"`
 	Objects []RoomObject `json:"objects"`
 	// Outfit is what she wears now; the app loads her body from File
@@ -459,6 +465,13 @@ func (b *Brain) HerRoom() RoomView {
 		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity = "computer", "At her desk", "idle"
 	}
 	v.Clarke.Room = roomOfThing(v.Clarke.At, "study")
+	if !asleep {
+		v.Clarke.Phone = b.phoneUse(v.Clarke.At)
+		v.Clarke.Typing = b.typing.Load() > 0
+		if v.Clarke.Phone == "typing" {
+			v.Clarke.Doing = "Typing a reply on her phone"
+		}
+	}
 	if !asleep {
 		v.Clarke.Looking = b.roomChoice(lookingKey)
 		// What she looks at is in the room she is in.
