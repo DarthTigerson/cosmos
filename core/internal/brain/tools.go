@@ -44,7 +44,7 @@ type StepCall struct {
 	SizeCm float64 `json:"size_cm,omitempty"`
 }
 
-var toolNames = []string{"weather.now", "memory.search", "memory.keep", "people.find", "calendar.list", "calendar.find", "calendar.add", "calendar.remove", "web.search", "web.read", "web.picture", "people.picture", "lists.add", "lists.show", "lists.done", "lists.remove", "podcasts.heard", "podcasts.listen", "podcasts.find", "books.read", "self.check", "self.abilities", "room.go", "room.look", "room.move", "wardrobe.wear", "room.rest", "room.mug", "room.coffee", "room.book", "room.place", "learn.later", "tv.play", "tv.stop", "tv.find", "sleep.now", "workshop.build", "workshop.ask_claude", "workshop.screensaver", "workshop.show", "workshop.stop", "workshop.improve", "workshop.limit"}
+var toolNames = []string{"weather.now", "memory.search", "memory.keep", "people.find", "calendar.list", "calendar.find", "calendar.add", "calendar.remove", "web.search", "web.read", "web.picture", "people.picture", "lists.add", "lists.show", "lists.done", "lists.remove", "podcasts.heard", "podcasts.listen", "podcasts.find", "books.read", "self.check", "self.abilities", "room.go", "room.look", "room.move", "wardrobe.wear", "room.rest", "room.mug", "room.coffee", "room.book", "room.place", "phone.camera", "learn.later", "tv.play", "tv.stop", "tv.find", "sleep.now", "workshop.build", "workshop.ask_claude", "workshop.screensaver", "workshop.show", "workshop.stop", "workshop.improve", "workshop.limit"}
 
 const toolHelp = `- weather.now: the weather now, today and tomorrow for a place, compared with her own log of recent days. Args: place (leave empty for the home location).
 - memory.search: look up what she remembers. Args: query.
@@ -81,6 +81,7 @@ const toolHelp = `- weather.now: the weather now, today and tomorrow for a place
 - wardrobe.wear: change into another outfit from her wardrobe in her bedroom. Use it when they ask her to change clothes or try something on, or when she wants to. Args: outfit (space-suit = Space suit, outfit-1105 = White coat, outfit-25 = Black jacket, long-hair = White and gold gown, dress = Red dress).
 - room.move: move a piece of furniture to another place in the room of her home it is in. It is her home: she may rearrange it when she wants or when asked. She moves it herself: her hands must be free (her mug put down first), and the heavier it is the more it tires her. Args: name (computer, tv, bookshelf, radio, mirror, bed or wardrobe), place: in the study (computer) back-left, under-window, back-right, right-side or front-middle; in the bedroom (bed, mirror, wardrobe) left-wall, back-left, back-right or front-middle (the bed and wardrobe only fit left-wall and front-middle); in the living room (tv, bookshelf, radio) back-left, back-right, left-wall, front-left or front-middle.
 - room.mug: carry her mug (amber, "World's Best Daughter", a present from the user) somewhere else in her room, or pick it up and hold it. Only she moves it. Args: place (desk, nightstand, windowsill, bookshelf, tv, radio or hand).
+- phone.camera: on a video call, which way her phone's camera faces: "selfie" shows them her face; "world" turns it round to show them something in her home (she turns to it, walking over if it is across the room). Use it when they ask to see something of her home, or when she wants to show them. Args: place ("selfie" or "world"), name (for world: the thing to show, e.g. bookshelf, window, tv, printer; empty for whatever she faces).
 - room.place: put something she made in her home. A 3D model from her newest finished build comes out of the hologram printer whole and she carries it there; or one already in her home is moved, or taken back to the workshop. Small things (up to 60 cm) stand on a surface: desk, nightstand, windowsill, bookshelf, tv or radio. Bigger ones (up to 2.2 m) stand on a free place on a room's floor. Her hands must be free and it tires her by its weight. Args: query (words from the model's name or file; empty for the first model of her newest build), place (a surface, a floor place of the room, or "away" to take it back), name (the room, for a floor place: study, bedroom, living, kitchen or workshop), size_cm (optional: how long its longest side should be).
 - room.book: take one of her books from her bookshelf to her desk, or put it back on the shelf; up to three fit on the desk. Use it when they ask, or when she wants a book to hand. Args: title (words from the book's title), place ("desk" or "shelf").
 - learn.later: put a topic on her list to read up on tonight while she sleeps: she searches it, reads the best pages, keeps what she learns and tells them in the morning. This is how she researches on her own; it is not one of their lists. Use it when they suggest she look something up in her own time, or when she wants to. Args: query (the topic, a few plain words, nothing private), brief (why she wants to know, in a sentence).
@@ -274,6 +275,9 @@ func (b *Brain) runTool(ctx context.Context, c StepCall) (any, error) {
 
 	case "room.coffee":
 		return b.makeCoffee(), nil
+
+	case "phone.camera":
+		return b.phoneCamera(c.Place, c.Name)
 
 	case "room.place":
 		return b.placeItem(ctx, c.Query, c.Name, c.Place, c.SizeCm)

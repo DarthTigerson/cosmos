@@ -946,6 +946,7 @@ func (b *Brain) writerParts(cfg config.Config, mood Mood, query string) (fixed, 
 			mood.Describe(now), mood.Warmth, mood.Energy, mood.Confidence),
 		b.restlessNote(now),
 		b.influenceNote(now),
+		b.callNote(),
 		"It is "+now.Format("Monday 2 January 2006, 15:04")+".",
 		b.roomNote(),
 	)

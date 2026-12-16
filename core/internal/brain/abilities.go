@@ -23,7 +23,7 @@ var abilityAreas = map[string]string{
 	"calendar": "their calendar", "web": "the internet", "lists": "their lists",
 	"podcasts": "podcasts", "books": "your books", "self": "yourself",
 	"room": "your home and body", "wardrobe": "your home and body", "tv": "your TV",
-	"sleep": "sleep", "workshop": "your workshop", "learn": "learning on your own",
+	"sleep": "sleep", "workshop": "your workshop", "learn": "learning on your own", "phone": "your phone, on calls",
 }
 
 func (b *Brain) abilities() map[string]any {

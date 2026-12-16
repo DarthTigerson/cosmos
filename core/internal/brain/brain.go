@@ -24,7 +24,8 @@ type Brain struct {
 	// restlessMu guards her restlessness while it is changed (restless.go).
 	restlessMu sync.Mutex
 	// out is what she was given to open online (outbound.go).
-	out outboundState
+	out  outboundState
+	call callState
 
 	S       *store.Store
 	L       llm.Client

@@ -44,6 +44,7 @@ const stepShapes = `{"anyOf":[
  {"type":"object","properties":{"tool":{"const":"workshop.limit"},"hours":{"type":"number","minimum":0,"maximum":168}},"required":["tool","hours"]},
  {"type":"object","properties":{"tool":{"const":"workshop.ask_claude"},"query":{"type":"string","maxLength":600}},"required":["tool","query"]},
  {"type":"object","properties":{"tool":{"const":"room.rest"}},"required":["tool"]},
+ {"type":"object","properties":{"tool":{"const":"phone.camera"},"place":{"type":"string","enum":["selfie","world"]},"name":{"type":"string","enum":["","computer","tv","bookshelf","radio","window","mirror","bed","wardrobe","door","coffee","fridge","printer","workbench","builds","pictures","tree","flowers","sea","beach","east","west"]}},"required":["tool","place"]},
  {"type":"object","properties":{"tool":{"const":"room.place"},"query":{"type":"string","maxLength":80},"place":{"type":"string","maxLength":30},"name":{"type":"string","enum":["","study","bedroom","living","kitchen","workshop"]},"size_cm":{"type":"number","minimum":0,"maximum":220}},"required":["tool","place"]},
  {"type":"object","properties":{"tool":{"const":"memory.keep"},"query":{"type":"string","maxLength":300},"brief":{"type":"string","maxLength":200}},"required":["tool","query"]},
  {"type":"object","properties":{"tool":{"const":"room.book"},"title":{"type":"string","maxLength":120},"place":{"type":"string","enum":["desk","shelf"]}},"required":["tool","title","place"]},

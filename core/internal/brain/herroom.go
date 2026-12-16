@@ -78,6 +78,9 @@ type RoomView struct {
 	Mug Mug `json:"mug"`
 	// Items are the things she made and put in her home (items.go).
 	Items []HomeItem `json:"items"`
+	// Call is the call she is on, nil when none (calls.go): the app puts
+	// her phone in her hand and draws what its camera sees.
+	Call *CallView `json:"call,omitempty"`
 	// Claude is who is writing in her talk with Claude: "claude", "her",
 	// or "" when there is no talk (claude.go). The light on her desk
 	// glows while Claude writes.
@@ -513,6 +516,7 @@ func (b *Brain) HerRoom() RoomView {
 	v.Wardrobe = wardrobeView()
 	v.Mug = b.mug()
 	v.Items = b.homeItems()
+	v.Call = b.Call()
 	v.Claude = talking
 	if _, info, ok := b.Screensaver(); ok {
 		v.Screensaver = &info

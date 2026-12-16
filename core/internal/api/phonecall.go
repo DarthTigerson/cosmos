@@ -86,6 +86,9 @@ func (c *call) phoneControl(m upMsg) {
 			c.video = true
 		}
 		c.mu.Unlock()
+		if m.Kind == "video" {
+			c.s.B.SetCall(true, true)
+		}
 	case "end":
 		c.s.endPhoneCall(c)
 		c.send(map[string]string{"type": "ended"})

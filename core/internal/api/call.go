@@ -2,9 +2,11 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -161,6 +163,7 @@ func (s *Server) runCall(ws *websocket.Conn, phone bool) {
 		c.mu.Unlock()
 		// What she overheard goes with her ears.
 		s.B.ForgetRoom()
+		s.B.SetCall(false, false)
 		if phone {
 			s.endPhoneCall(c)
 			s.B.Bus.Publish("phone_call", map[string]bool{"on": false})
@@ -169,6 +172,9 @@ func (s *Server) runCall(ws *websocket.Conn, phone bool) {
 	if phone {
 		s.B.Bus.Publish("phone_call", map[string]bool{"on": true})
 	}
+	// She takes her phone out; a call from the desk app is seen in her
+	// home there, so it counts as video.
+	s.B.SetCall(true, !phone)
 
 	// One writer, so frames never interleave.
 	done := make(chan struct{})
@@ -271,6 +277,41 @@ func (s *Server) runCall(ws *websocket.Conn, phone bool) {
 			}
 		}
 	}
+}
+
+// offer sends v unless the line is backed up: a frame of her phone's view
+// that cannot go now is dropped, never queued behind her voice.
+func (c *call) offer(v any) bool {
+	select {
+	case c.out <- v:
+		return true
+	default:
+		return false
+	}
+}
+
+// callFrame is the desk app sending what her phone's camera sees in her
+// home (a JPEG), for the phone on a video call to show.
+func (s *Server) callFrame(w http.ResponseWriter, r *http.Request) {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err != nil || len(data) < 100 {
+		fail(w, 400, "send a JPEG")
+		return
+	}
+	s.callMu.Lock()
+	c := s.current
+	s.callMu.Unlock()
+	if c == nil || !c.phone {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	c.mu.Lock()
+	video := c.video
+	c.mu.Unlock()
+	if video {
+		c.offer(map[string]string{"type": "view", "jpeg": "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(data)})
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (c *call) send(v any) {

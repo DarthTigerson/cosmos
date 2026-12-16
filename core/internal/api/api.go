@@ -222,6 +222,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/senses", s.auth(s.senses))
 	mux.HandleFunc("POST /api/see", s.auth(s.see))
 	mux.HandleFunc("POST /api/sight/glance", s.auth(s.sightGlance))
+	mux.HandleFunc("POST /api/call/frame", s.auth(s.callFrame))
 	mux.HandleFunc("GET /api/images/{id}", s.auth(s.image))
 	mux.HandleFunc("GET /api/images/{id}/model", s.auth(s.imageModel))
 	mux.HandleFunc("GET /api/images/{id}/turntable", s.auth(s.imageTurntable))
