@@ -2899,6 +2899,7 @@ func TestWebReadUsesHerBrowserForScriptPages(t *testing.T) {
 	r.b.Web = &fakeWeb{page: "Plain reader text."}
 	br := &fakeBrowser{html: `<html><head><title>Rover</title></head><body><article><p>` + strings.Repeat("The rover drove across the crater floor today. ", 20) + `</p></article></body></html>`}
 	r.b.Browser = br
+	r.b.gave("https://example.com/rover")
 	out, err := r.b.runTool(context.Background(), StepCall{Tool: "web.read", URL: "https://example.com/rover"})
 	if err != nil {
 		t.Fatal(err)

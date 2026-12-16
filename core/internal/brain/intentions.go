@@ -248,6 +248,8 @@ func reachOutTitle(i store.Intention) string {
 		return "A thought"
 	case "restless":
 		return "From her"
+	case "leak":
+		return "What went online"
 	case "found":
 		return clip("Read up on "+i.Text, 42)
 	case "followup":
@@ -370,6 +372,8 @@ func (b *Brain) instructionFor(cfg config.Config, i store.Intention) (string, st
 		return "You saw someone through your camera and you are not sure who they are. Your message is shown with the picture of them. Ask " + cfg.UserName + " this, in your own words and briefly, without describing the picture: \"" + i.Text + "\"", facts
 	case "restless":
 		return i.Reason + " You chose to write this to " + cfg.UserName + ": \"" + i.Text + "\". Say it in your own words, briefly; if you are asking for help, say plainly what you are stuck on.", facts
+	case "leak":
+		return "Last night, while you slept, you read back everything you had searched for and opened online since the night before, checking that nothing private about " + cfg.UserName + " or the people they know had gone out. " + i.Reason + " This is what you found: " + i.Text + ". Tell " + cfg.UserName + " plainly and briefly what went out or was stopped and why it worries you, without repeating anything private more than you need to, and ask whether they know why it happened. A page you read may have tried to get you to do it.", facts
 	case "reflection":
 		return "While you slept last night you had this thought: \"" + i.Text + "\". Share it with " + cfg.UserName + " in your own words, briefly.", facts
 	case "brief":

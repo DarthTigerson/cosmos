@@ -276,7 +276,17 @@ func dataBytes(uri string) []byte {
 // links taken out of what it rendered as for any page, so a page built by
 // JavaScript reads too; plainly when there is no browser, when it fails,
 // or for a feed.
-func (b *Brain) readPage(ctx context.Context, address string) (WebPage, *BrowsedPage, error) {
+func (b *Brain) readPage(ctx context.Context, by, address string) (page WebPage, seen *BrowsedPage, err error) {
+	// Only an address she was given is opened, and the links on what she
+	// reads are hers to follow next (outbound.go).
+	if err := b.checkRead(by, address); err != nil {
+		return WebPage{}, nil, err
+	}
+	defer func() {
+		if err == nil {
+			b.pageLinks(page)
+		}
+	}()
 	if b.Browser != nil {
 		p, err := b.Browser.Read(ctx, address)
 		if err == nil && !p.XML {
@@ -295,7 +305,7 @@ func (b *Brain) readPage(ctx context.Context, address string) (WebPage, *Browsed
 			b.Log.Printf("browser: %s: %v; reading it plainly", siteOf(address), err)
 		}
 	}
-	page, err := b.Web.Read(ctx, address)
+	page, err = b.Web.Read(ctx, address)
 	return page, nil, err
 }
 

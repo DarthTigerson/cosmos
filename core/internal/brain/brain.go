@@ -23,6 +23,9 @@ import (
 type Brain struct {
 	// restlessMu guards her restlessness while it is changed (restless.go).
 	restlessMu sync.Mutex
+	// out is what she was given to open online (outbound.go).
+	out outboundState
+
 	S          *store.Store
 	L          llm.Client
 	Cfg        *config.Holder

@@ -172,6 +172,7 @@ func (b *Brain) sleepLocked(ctx context.Context) (SleepReport, error) {
 			b.listenAsleep(ctx)
 			b.learnAsleep(ctx)
 		}
+		b.reviewOutbound(ctx)
 		finish()
 		return report, nil
 	}
@@ -360,6 +361,9 @@ func (b *Brain) sleepLocked(ctx context.Context) (SleepReport, error) {
 	b.readAsleep(ctx)
 	b.listenAsleep(ctx)
 	b.learnAsleep(ctx)
+	// What went off the computer since the last night, read back last,
+	// after tonight's own reading up.
+	b.reviewOutbound(ctx)
 
 	// ----- tidy -----
 	report.Tidied = b.tidy(ctx, cfg, now)

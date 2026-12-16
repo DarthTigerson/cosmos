@@ -105,7 +105,7 @@ func (b *Brain) learnAsleep(ctx context.Context) {
 		topic, why := list[0].Topic, list[0].Why
 		list = list[1:]
 		done++
-		found, err := b.Web.Search(ctx, topic)
+		found, err := b.webSearch(ctx, "night", topic)
 		if err != nil || len(found) == 0 {
 			b.Log.Printf("learn: nothing found for %q: %v", topic, err)
 			continue
@@ -128,7 +128,7 @@ func (b *Brain) learnAsleep(ctx context.Context) {
 			if read == learnPages || ctx.Err() != nil {
 				break
 			}
-			page, seen, err := b.readPage(ctx, r.URL)
+			page, seen, err := b.readPage(ctx, "night", r.URL)
 			if err != nil || page.IsFeed || len(tokens(page.Text)) < 40 {
 				continue
 			}

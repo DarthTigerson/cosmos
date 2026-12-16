@@ -104,7 +104,7 @@ func (b *Brain) webPicture(ctx context.Context, query string) (map[string]any, e
 	}
 	query = strings.TrimSpace(query)
 	b.Bus.Publish("search", map[string]any{"query": query, "state": "running"})
-	results, err := b.Web.Search(ctx, query)
+	results, err := b.webSearch(ctx, "picture", query)
 	if err != nil {
 		b.Bus.Publish("search", map[string]any{"query": query, "state": "done", "ok": false, "results": []any{}})
 		return nil, err
@@ -118,7 +118,7 @@ func (b *Brain) webPicture(ctx context.Context, query string) (map[string]any, e
 		if n == 4 || ctx.Err() != nil {
 			break
 		}
-		page, seen, err := b.readPage(ctx, r.URL)
+		page, seen, err := b.readPage(ctx, "picture", r.URL)
 		if err != nil || seen == nil {
 			continue
 		}
