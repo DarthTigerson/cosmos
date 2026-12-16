@@ -229,6 +229,7 @@ export class RoomStage {
     this.ornament = new OrnamentProp(this.built.surfaces.claude, this.reduced)
     for (const item of items) this.addLabel(item)
     this.scene.add(this.gaze)
+    this.showCeilings()
 
     // A capsule stands in for her until the model arrives.
     this.stand = new THREE.Group()
@@ -1463,14 +1464,12 @@ export class RoomStage {
     hidden.forEach((o) => (o.visible = false))
     const buf = new Float32Array(W * H * 4)
     try {
-      this.ceilings(true)
       this.renderer.setRenderTarget(rt)
       this.renderer.clear()
       this.renderer.render(this.scene, cam)
       this.renderer.readRenderTargetPixels(rt, 0, 0, W, H, buf)
     } finally {
       this.renderer.setRenderTarget(null)
-      this.ceilings(this.eyes)
       hidden.forEach((o, i) => (o.visible = was[i]))
       rt.dispose()
     }
@@ -1889,13 +1888,15 @@ export class RoomStage {
     this.labels.domElement.style.display = on || this.view !== 'room' ? 'none' : ''
     if (!on) this.vrm?.humanoid?.getRawBoneNode('head')?.scale.setScalar(1)
     if (on) this.eyeQ.copy(this.camera.quaternion)
-    this.ceilings(on)
     this.fit()
   }
 
-  // The rooms' ceilings: only seen from inside, through her eyes.
-  private ceilings(on: boolean) {
-    for (const r of Object.values(this.built.rooms)) if (r.ceiling) r.ceiling.visible = on
+  // The rooms' ceilings are always there. Each faces down, so from inside
+  // (through her eyes, or the camera low in a room looking up) it is a
+  // ceiling, and from above it is not drawn at all and the cutaway still
+  // looks into the rooms.
+  private showCeilings() {
+    for (const r of Object.values(this.built.rooms)) if (r.ceiling) r.ceiling.visible = true
   }
 
   // She sits in front of her TV with something playing on it.
