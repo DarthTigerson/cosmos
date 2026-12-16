@@ -150,6 +150,18 @@ func (s *Server) phoneHandler() http.Handler {
 	mux.HandleFunc("GET /api/tv", s.phoneAuth(s.tvNow))
 	mux.HandleFunc("POST /api/tv/stop", s.phoneAuth(s.tvStop))
 	mux.HandleFunc("POST /api/wardrobe/wear", s.phoneAuth(s.wardrobeWear))
+	// What she asks of them: her proposals from the night, and "who is
+	// this?" about someone the camera saw. Changing or forgetting people
+	// stays on the Mac.
+	mux.HandleFunc("GET /api/sleep", s.phoneAuth(s.sleepView))
+	mux.HandleFunc("POST /api/proposals/{id}", s.phoneAuth(s.decide))
+	mux.HandleFunc("GET /api/people", s.phoneAuth(s.people))
+	mux.HandleFunc("GET /api/people/{id}", s.phoneAuth(s.person))
+	mux.HandleFunc("GET /api/people/{id}/faces", s.phoneAuth(s.personFaces))
+	mux.HandleFunc("GET /api/faces/unknown", s.phoneAuth(s.unknownFaces))
+	mux.HandleFunc("GET /api/faces/{id}", s.phoneAuth(s.getFace))
+	mux.HandleFunc("POST /api/faces/groups/{id}", s.phoneAuth(s.answerFaces))
+	mux.HandleFunc("POST /api/faces/maybe/{id}", s.phoneAuth(s.answerMaybe))
 	s.watchForPushes()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
