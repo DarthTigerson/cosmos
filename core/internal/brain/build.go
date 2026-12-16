@@ -404,6 +404,7 @@ func (b *Brain) runBuild(ctx context.Context, run Build) {
 		b.Bus.Publish("build", map[string]any{"build": run.ID, "status": "running", "picture": models[0], "model": true})
 	}
 	b.buildChanged(run.ID, status)
+	b.buildFelt(status, briefTitle(run.Brief))
 	b.putAwayOldBuilds(context.WithoutCancel(ctx))
 	b.postBuild(done)
 }

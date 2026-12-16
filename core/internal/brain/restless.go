@@ -177,6 +177,11 @@ func buildBadShare(steps []store.PracticeStep, n int) float64 {
 func (b *Brain) restlessTick(ctx context.Context, now time.Time) {
 	kind, what, why, pace := b.doingNow()
 	energy := b.Mood().Energy
+	// Out in the fresh air the rest of it wears off three times as fast.
+	rest := restlessRest
+	if outdoorSpots[b.roomChoice(herAtKey)] {
+		rest /= 3
+	}
 	b.restlessMu.Lock()
 	defer b.restlessMu.Unlock()
 	r := b.restless()
@@ -190,7 +195,7 @@ func (b *Brain) restlessTick(ctx context.Context, now time.Time) {
 	}
 	for k, t := range r.Tired {
 		if k != kind {
-			r.Tired[k] = t * math.Pow(0.5, dt/restlessRest.Hours())
+			r.Tired[k] = t * math.Pow(0.5, dt/rest.Hours())
 		}
 		if r.Tired[k] < 0.01 {
 			delete(r.Tired, k)
@@ -318,7 +323,7 @@ What do you want to do now? Choose one:
 thought: why, in a sentence, as yourself.`,
 		now.Format("Monday 15:04"), r.What, durationWords(now.Sub(r.Since)), why, enough,
 		mood.Describe(now), mood.Warmth, mood.Energy, mood.Confidence, orNone(strings.Join(tired, ", ")),
-		b.skyNote(now), recent, strings.Join(options, "\n"))
+		strings.TrimSpace(b.skyNote(now)+" "+b.influenceNote(now)), recent, strings.Join(options, "\n"))
 	var out restlessOut
 	if err := b.ask(ctx, llm.Request{Tier: "main", Role: "restless", System: system, Schema: restlessSchema, MaxTokens: 800, Temperature: 0.7,
 		Messages: []llm.Message{{Role: "user", Content: prompt}}}, &out); err != nil {

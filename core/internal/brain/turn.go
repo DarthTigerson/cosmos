@@ -931,6 +931,7 @@ func (b *Brain) writerParts(cfg config.Config, mood Mood, query string) (fixed, 
 		fmt.Sprintf("Your mood right now: %s (warmth %.1f, energy %.1f, confidence %.1f, each 0 to 1). Let it show in how you talk. Do not describe or mention your mood unless you are asked how you feel.",
 			mood.Describe(now), mood.Warmth, mood.Energy, mood.Confidence),
 		b.restlessNote(now),
+		b.influenceNote(now),
 		"It is "+now.Format("Monday 2 January 2006, 15:04")+".",
 		b.roomNote(),
 	)
