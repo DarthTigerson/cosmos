@@ -24,6 +24,7 @@ let pending = [] // what was sent and not yet seen back: {cid, text, at, after, 
 let writing = '' // her reply as she writes it
 let waiting = false // sent, nothing from her yet
 let working = '' // the step she is on while a reply is made
+let pendingProposals = 0 // changes she waits on his yes for
 let sending = false // a message is on its way to the Mac
 let loaded = false // the thread has been drawn once
 let stuck = true // the thread is scrolled to its end, as the user left it
@@ -52,7 +53,10 @@ const LISTP = 'M9.5 7h10.5M9.5 12h10.5M9.5 17h10.5'
 const CALR = 'M5 5.5h14a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1z'
 const STAR = 'M12 3.5l2.4 5.1 5.6.7-4.1 3.9 1 5.5-4.9-2.7-4.9 2.7 1-5.5L4 9.3l5.6-.7z'
 const HOMEP = 'M4 11l8-6.5 8 6.5V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z'
+const PEOPLEP = 'M9 5.5a3 3 0 1 1 0 6 3 3 0 0 1 0-6zM3.5 19a5.5 5.5 0 0 1 11 0z'
 const icons = {
+  people: { w: PEOPLEP, s: PEOPLEP, a: 'M16.5 6.5a2.5 2.5 0 0 1 0 5M17.5 14.2A5 5 0 0 1 20.5 19' },
+  proposal: { w: MOON, s: MOON, a: 'M16 14.5l1.2 1.2 2.3-2.6' },
   list: { s: LISTP, a: 'M4.5 7h.01M4.5 12h.01M4.5 17h.01' },
   calendar: { w: CALR, s: CALR + 'M4 10h16M8.5 3.5v3M15.5 3.5v3', a: 'M8.5 14.5h.01M12 14.5h.01M15.5 14.5h.01' },
   memory: { w: STAR, s: STAR },
@@ -72,7 +76,7 @@ const icons = {
   video: { w: CAMV, s: CAMV, a: 'M15.5 10.5l5-3v9l-5-3' },
   phone: { w: HANDSET, s: HANDSET, a: 'M14.5 4a5.5 5.5 0 0 1 5.5 5.5' },
 }
-const iconSize = { list: 22, calendar: 22, memory: 22, home: 22, menu: 24, close: 22, camera: 22, send: 22, newc: 18, chat: 18, text: 16, conn: 18, bell: 18, remove: 22, awake: 15, asleep: 15, video: 24, phone: 22 }
+const iconSize = { people: 22, proposal: 22, list: 22, calendar: 22, memory: 22, home: 22, menu: 24, close: 22, camera: 22, send: 22, newc: 18, chat: 18, text: 16, conn: 18, bell: 18, remove: 22, awake: 15, asleep: 15, video: 24, phone: 22 }
 
 function icon(name, size = iconSize[name] || 20) {
   const i = icons[name]
@@ -227,6 +231,8 @@ function readOnly(on) {
 function setState(st) {
   if (!st) return
   her.state = st
+  pendingProposals = st.pending_proposals || 0
+  badge()
   if (st.outfit && st.outfit.id) outfitSeen(st.outfit.id)
   her.name = st.name || 'Clarke'
   her.awake = st.state !== 'asleep'
@@ -326,6 +332,8 @@ function bubble(m) {
   }
   const photoOnly = m.text === '(picture)' && (ids.length > 0 || (m.shots || []).length > 0)
   if (m.text && !photoOnly) box.append(el('div', 'bubble', m.text))
+  // Her question of who this is, with the picture and ways to answer.
+  if (!mine && m.meta && m.meta.image_id && m.meta.subject) box.append(faceAsk(m.meta.subject, m.meta.image_id))
   // Where her pictures are from: a site, or her own memory.
   const from = ((!mine && m.meta && m.meta.image_from) || []).filter(Boolean)
   if (from.length) box.append(el('div', 'time', from.map((f) => (f === 'your memory' ? 'From her memory' : 'From ' + f)).join(' · ')))
@@ -553,6 +561,8 @@ function heard(s) {
     presence()
     api('/api/state').then(setState).catch(() => {})
     mindSignal()
+  } else if (s.kind === 'proposals') {
+    api('/api/state').then(setState).catch(() => {})
   } else if (s.kind === 'mood') {
     api('/api/state').then(setState).catch(() => {})
     mindSignal()
@@ -576,8 +586,12 @@ function elsewhere(ev) {
 }
 
 function badge() {
-  $('menu-badge').hidden = unseen.size === 0
-  $('menu-open').setAttribute('aria-label', unseen.size ? 'Menu (something new in another conversation)' : 'Menu')
+  const news = unseen.size > 0 || pendingProposals > 0
+  $('menu-badge').hidden = !news
+  $('menu-open').setAttribute('aria-label', news ? 'Menu (something needs a look)' : 'Menu')
+  const tile = $('tile-proposals')
+  tile.hidden = pendingProposals === 0
+  tile.textContent = String(pendingProposals)
 }
 
 function connected(on) {
@@ -1440,6 +1454,8 @@ function agendaDay(at) {
 
 const sentence = (t) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : '')
 const sheets = {
+  people: { title: 'People', draw: drawPeople, on: ['people'] },
+  proposals: { title: 'Her proposals', draw: drawProposals, on: ['proposals', 'state'] },
   home: { title: 'Her home', draw: drawHome, on: ['room', 'tv', 'state'] },
   lists: { title: 'Lists', draw: drawLists, on: ['lists'] },
   calendar: { title: 'Coming up', draw: drawCalendar, on: ['message'] },
@@ -1814,4 +1830,253 @@ async function drawHome() {
   }
   nodes.push(section('Wardrobe', ward))
   sheetPut('home', nodes)
+}
+
+// ---- pictures that are gone ----
+
+// An image the Mac can no longer give (an expired picture) shows a plain
+// placeholder instead of the browser's broken-image mark. Load errors do not
+// bubble, so this listens on the way down.
+const GONE = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" fill="#1a2033"/><g fill="none" stroke="#7d879b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="10" y="12" width="28" height="24" rx="3"/><path d="M10 30l8-8 7 7 5-5 8 8"/><circle cx="31" cy="19" r="2"/></g></svg>')
+document.addEventListener('error', (e) => {
+  const img = e.target
+  if (!(img instanceof HTMLImageElement) || img.dataset.gone) return
+  img.dataset.gone = '1'
+  img.removeAttribute('srcset')
+  img.classList.add('gone')
+  img.src = GONE
+}, true)
+
+// enlarge shows a picture full size until it is tapped.
+function enlarge(src, alt) {
+  const ov = el('button', 'fullpic')
+  ov.type = 'button'
+  ov.setAttribute('aria-label', 'Close the picture')
+  const img = el('img')
+  img.src = src
+  img.alt = alt
+  ov.append(img)
+  ov.addEventListener('click', () => ov.remove())
+  document.body.append(ov)
+}
+
+function facePic(id, size, alt) {
+  const src = `/api/images/${id}?key=${encodeURIComponent(key)}`
+  const b = el('button', 'face-pic')
+  b.type = 'button'
+  b.style.width = b.style.height = `${size}px`
+  b.setAttribute('aria-label', `Enlarge: ${alt}`)
+  const img = el('img')
+  img.alt = alt
+  img.loading = 'lazy'
+  img.src = src
+  b.append(img)
+  b.addEventListener('click', () => { if (!img.classList.contains('gone')) enlarge(src, alt) })
+  return b
+}
+
+// ---- "who is this?" ----
+
+const faceKinds = ['son', 'daughter', 'partner', 'friend', 'family', 'colleague', 'guest']
+const faceSettled = new Map() // subject -> what was said, once it is answered
+const faceChecked = new Map() // subject -> when the Mac was last asked if it still is a question
+
+// faceAsk is her question about a face she does not know (subject
+// "faces:<group>") or half knows ("maybe:<face>"), with the picture and
+// the answers the desk has.
+function faceAsk(subject, image) {
+  const [kind, id] = subject.split(':')
+  const box = el('div', 'face-ask')
+  const side = el('div', 'face-answers')
+  box.append(facePic(image, 96, 'The face she is asking about'), side)
+  const done = (text) => {
+    faceSettled.set(subject, text)
+    side.replaceChildren(el('p', 'face-done', text))
+  }
+  const problem = el('p', 'error')
+  const answer = async (body, said) => {
+    problem.hidden = true
+    try {
+      await api(kind === 'maybe' ? `/api/faces/maybe/${id}` : `/api/faces/groups/${id}`, { method: 'POST', body })
+      done(said)
+      sheetSignal('people')
+    } catch (err) {
+      problem.textContent = sayErr(err)
+      problem.hidden = false
+    }
+  }
+  const chip = (text, fn, pressed) => {
+    const b = el('button', 'chip', text)
+    b.type = 'button'
+    if (pressed !== undefined) b.setAttribute('aria-pressed', String(pressed))
+    b.addEventListener('click', fn)
+    return b
+  }
+  if (faceSettled.has(subject)) { done(faceSettled.get(subject)); return box }
+  if (kind === 'maybe') {
+    const row = el('div', 'chips')
+    row.append(chip('yes', () => answer({ yes: true }, 'Thanks. She is surer now.')), chip('no', () => answer({ yes: false }, 'Not them. She will ask about them as someone new.')))
+    side.append(row, problem)
+  } else {
+    let relationship = ''
+    const name = el('input')
+    name.placeholder = 'Their name'
+    name.setAttribute('aria-label', 'Their name')
+    name.autocomplete = 'off'
+    const form = el('form', 'face-name')
+    const go = el('button', 'add', "That's them")
+    go.type = 'submit'
+    form.append(name, go)
+    const rel = el('div', 'chips')
+    rel.hidden = true
+    const drawRel = () => {
+      rel.replaceChildren(...faceKinds.map((k) => chip(k, () => { relationship = relationship === k ? '' : k; drawRel() }, relationship === k)))
+    }
+    drawRel()
+    name.addEventListener('input', () => { rel.hidden = !name.value.trim() })
+    form.addEventListener('submit', (e) => {
+      e.preventDefault()
+      const who = name.value.trim()
+      if (who) answer({ name: who, relationship }, `That was ${who}. She will know them next time.`)
+    })
+    const known = el('div', 'chips')
+    const pick = el('div', 'chips')
+    pick.hidden = true
+    known.append(
+      chip("that's me", () => answer({ person_id: -1 }, `That was you, ${her.state && her.state.user ? her.state.user : 'you'}.`)),
+      chip('someone she knows…', async () => {
+        pick.hidden = !pick.hidden
+        if (pick.hidden || pick.children.length) return
+        try {
+          const people = (await api('/api/people')) || []
+          pick.replaceChildren(...people.map((p) => chip(p.name, () => answer({ person_id: p.id }, `That was ${p.name}.`))))
+        } catch (err) {
+          problem.textContent = sayErr(err)
+          problem.hidden = false
+        }
+      }),
+      chip("don't remember them", () => answer({ forget: true }, 'Forgotten. The pictures are deleted.')))
+    side.append(form, rel, known, pick, problem)
+  }
+  problem.hidden = true
+  // Whether it is still a question: an answer given before is not asked again.
+  if (!faceChecked.has(subject) || Date.now() - faceChecked.get(subject) > 30000) {
+    faceChecked.set(subject, Date.now())
+    const settled = kind === 'maybe'
+      ? api(`/api/faces/${id}`).then((f) => f.status !== 'maybe', () => true)
+      : api('/api/faces/unknown').then((gs) => !(gs || []).some((g) => g.id === Number(id)), () => false)
+    settled.then((yes) => { if (yes && box.isConnected) done('Answered.') })
+  }
+  return box
+}
+
+// ---- her proposals ----
+
+const proposalKind = { value: 'a value', writing: 'how I write', planning: 'how I plan', bug: 'a bug I noticed' }
+function planWords(mode, intent) {
+  if (mode === 'once') return `Plan ${intent} requests in one go, up front.`
+  if (mode === 'steps') return `Plan ${intent} requests one step at a time.`
+  return `Choose for each ${intent} request.`
+}
+// What the change is, and what stands now, as the desk's Sleep screen says it.
+function proposalSides(p) {
+  if (p.kind === 'planning') return { now: planWords(p.before, p.target), next: planWords(p.after, p.target) }
+  if (p.kind === 'value' && p.target === 'new') return { now: 'Not one of my values yet.', next: p.after }
+  if (p.kind === 'writing') return { now: 'No rule about this yet.', next: p.after }
+  if (p.kind === 'bug') return { now: 'Approving puts it on the cosmos platform tasks list.', next: p.after }
+  return { now: p.before, next: p.after }
+}
+
+async function drawProposals() {
+  const data = await api('/api/sleep')
+  const list = (data && data.pending) || []
+  if (sheetName !== 'proposals') return
+  pendingProposals = list.length
+  badge()
+  $('sheet-sub').textContent = list.length ? `${list.length} waiting for your yes` : ''
+  const nodes = []
+  if (list.length === 0) nodes.push(el('p', 'mind-none', `Nothing ${her.name} wants to change.`))
+  for (const p of list) {
+    const { now, next } = proposalSides(p)
+    const card = el('article', 'proposal')
+    card.append(el('span', 'kind', proposalKind[p.kind] || p.kind), el('p', 'next', next), el('p', 'sub', `Now: ${now}`))
+    if (p.reason) card.append(el('p', 'sub', `Why: ${p.reason}`))
+    const row = el('div', 'actions')
+    const yes = el('button', 'accept', 'Accept')
+    const no = el('button', 'decline', 'Decline')
+    for (const [b, approve] of [[yes, true], [no, false]]) {
+      b.type = 'button'
+      b.addEventListener('click', () => {
+        yes.disabled = no.disabled = true
+        doSheet(() => api(`/api/proposals/${p.id}`, { method: 'POST', body: { approve } }))
+      })
+    }
+    row.append(yes, no)
+    card.append(row)
+    nodes.push(card)
+  }
+  sheetPut('proposals', nodes)
+}
+
+// ---- people ----
+
+let personOpen = 0
+
+async function drawPeople() {
+  const [people, strangers] = await Promise.all([api('/api/people'), api('/api/faces/unknown').catch(() => [])])
+  if (sheetName !== 'people') return
+  const list = (people || []).slice().sort((a, b) => b.closeness - a.closeness)
+  const open = list.find((p) => p.id === personOpen)
+  if (open) return drawPerson(open)
+  personOpen = 0
+  $('sheet-sub').textContent = `${list.length} ${list.length === 1 ? 'person' : 'people'}`
+  const nodes = []
+  const groups = strangers || []
+  if (groups.length) {
+    // Faces she has seen and cannot place: answer them here.
+    const box = el('div', 'strangers')
+    for (const g of groups) box.append(faceAsk(`faces:${g.id}`, g.cover))
+    nodes.push(section('Faces to name', box))
+  }
+  if (list.length === 0) nodes.push(el('p', 'mind-none', `${her.name} does not know anyone yet. She learns names as you talk.`))
+  const ul = el('ul', 'people')
+  for (const p of list) {
+    const row = el('button', 'person')
+    row.type = 'button'
+    const top = el('span', 'top')
+    top.append(el('strong', '', p.name), el('span', 'sub', p.relationship ? `${p.relationship} · ${closenessWord(p.closeness)}` : 'not sure yet'))
+    row.append(top)
+    const line = p.notes || (p.heard ? `You said: ${p.heard}` : '')
+    if (line) row.append(el('span', 'line', line))
+    row.addEventListener('click', () => { personOpen = p.id; refreshSheet() })
+    ul.append(row)
+  }
+  if (list.length) nodes.push(ul)
+  sheetPut('people', nodes)
+}
+
+function closenessWord(c) {
+  return c >= 0.8 ? 'very close' : c >= 0.6 ? 'close' : c >= 0.4 ? 'familiar' : 'distant'
+}
+
+// drawPerson is one person: how they are known, and their pictures, if any.
+async function drawPerson(p) {
+  const faces = (await api(`/api/people/${p.id}/faces`).catch(() => [])) || []
+  if (sheetName !== 'people') return
+  $('sheet-sub').textContent = ''
+  const back = el('button', 'more', '‹ People')
+  back.type = 'button'
+  back.addEventListener('click', () => { personOpen = 0; refreshSheet() })
+  const nodes = [back]
+  const card = el('div', 'home-now')
+  card.append(el('strong', '', p.name))
+  card.append(el('span', 'sub', [p.relationship || 'not sure yet', closenessWord(p.closeness)].join(' · ')))
+  if ((p.aliases || []).length) card.append(el('span', 'sub', `Also called ${p.aliases.join(', ')}`))
+  if (p.last_mentioned && new Date(p.last_mentioned).getFullYear() > 2000) card.append(el('span', 'sub', `Last mentioned ${whenLabel(p.last_mentioned)}`))
+  nodes.push(card)
+  if (p.notes) nodes.push(section('What she knows', el('p', 'notes', p.notes)))
+  const pics = el('div', 'face-row')
+  for (const f of faces) pics.append(facePic(f.image_id, 84, `${p.name}, ${whenLabel(f.at)}`))
+  nodes.push(section('Pictures', faces.length ? pics : el('p', 'mind-none', 'No pictures of them.')))
+  sheetPut('people', nodes)
 }
