@@ -1726,16 +1726,28 @@ export class RoomStage {
     const c = new THREE.Vector3()
     const h = new THREE.Vector3()
     const fig = this.figure()
+    const outside = !!ROOMS[this.built.current].open
     for (const name of BUILT) {
       const room = this.built.rooms[name]
       if (!room) continue
       inv.copy(room.group.matrixWorld).invert()
       c.copy(this.camera.position).applyMatrix4(inv)
       h.set(fig.position.x, 1, fig.position.z).applyMatrix4(inv)
+      const def = ROOMS[name]
       for (const w of room.walls) {
-        const camOut = ((w.axis === 'x' ? c.x : c.z) - w.at) * w.inner < 0.02
-        const herOut = name !== this.built.current && ((w.axis === 'x' ? h.x : h.z) - w.at) * w.inner < 0
-        const out = camOut || herOut
+        let out: boolean
+        if (outside) {
+          // Out in the garden she and the camera are both outside the house:
+          // a wall goes only when it stands between them.
+          const a = w.axis === 'x' ? c.x : c.z, b = w.axis === 'x' ? h.x : h.z
+          const t = (w.at - a) / (b - a)
+          const o = w.axis === 'x' ? c.z + (h.z - c.z) * t : c.x + (h.x - c.x) * t
+          out = (a - w.at) * (b - w.at) < 0 && o > -0.3 && o < (w.axis === 'x' ? def.d : def.w) + 0.3
+        } else {
+          const camOut = ((w.axis === 'x' ? c.x : c.z) - w.at) * w.inner < 0.02
+          const herOut = name !== this.built.current && ((w.axis === 'x' ? h.x : h.z) - w.at) * w.inner < 0
+          out = camOut || herOut
+        }
         w.show += ((out ? 0 : 1) - w.show) * (1 - Math.exp(-14 * dt))
         if (Math.abs(w.show - (out ? 0 : 1)) < 0.01) w.show = out ? 0 : 1
         const solid = w.show > 0.99
