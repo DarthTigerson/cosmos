@@ -695,3 +695,15 @@ func (b *Brain) addAlias(p store.Person, alias string, now time.Time) {
 	p.LastMentioned = now
 	b.S.SavePerson(p, now)
 }
+
+// keptMemories are the things she chose to keep herself (memory.keep).
+func (b *Brain) keptMemories() []store.Memory {
+	all, _ := b.S.Memories()
+	var out []store.Memory
+	for _, m := range all {
+		if m.Kind == "kept" {
+			out = append(out, m)
+		}
+	}
+	return out
+}

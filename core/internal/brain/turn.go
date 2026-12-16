@@ -873,11 +873,13 @@ func (b *Brain) writerParts(cfg config.Config, mood Mood, query string) (fixed, 
 	// nights of reflections crowd out what she knows, and she starts
 	// reciting them in ordinary conversation.
 	mems, _ := b.S.Memories()
-	facts, thoughts := []store.Memory{}, []store.Memory{}
+	facts, thoughts, kept := []store.Memory{}, []store.Memory{}, []store.Memory{}
 	for _, m := range mems {
 		switch m.Kind {
 		case "reflection":
 			thoughts = append(thoughts, m)
+		case "kept":
+			kept = append(kept, m)
 		case "heard", "view", "read", "learned":
 			// Kept apart below: heard on a podcast or read in a book,
 			// not told by them.
@@ -913,6 +915,14 @@ func (b *Brain) writerParts(cfg config.Config, mood Mood, query string) (fixed, 
 		parts = append(parts, "Two thoughts of your own from earlier. They are background. Never quote them or repeat their phrases:")
 		for _, m := range picked {
 			parts = append(parts, "- "+m.Content)
+			ids = append(ids, m.ID)
+		}
+	}
+	if picked := b.rank(kept, query, now, 5); len(picked) > 0 {
+		parts = append(parts, "Things you chose to keep in mind yourself (memory.keep):")
+		for _, m := range picked {
+			parts = append(parts, "- "+m.Content+" (kept "+toldAgo(now, m.CreatedAt)+")")
+			known = append(known, m.Content)
 			ids = append(ids, m.ID)
 		}
 	}

@@ -44,10 +44,11 @@ type StepCall struct {
 	SizeCm float64 `json:"size_cm,omitempty"`
 }
 
-var toolNames = []string{"weather.now", "memory.search", "people.find", "calendar.list", "calendar.find", "calendar.add", "calendar.remove", "web.search", "web.read", "web.picture", "people.picture", "lists.add", "lists.show", "lists.done", "lists.remove", "podcasts.heard", "podcasts.listen", "podcasts.find", "books.read", "self.check", "self.abilities", "room.go", "room.look", "room.move", "wardrobe.wear", "room.rest", "room.mug", "room.coffee", "room.book", "room.place", "learn.later", "tv.play", "tv.stop", "tv.find", "sleep.now", "workshop.build", "workshop.ask_claude", "workshop.screensaver", "workshop.show", "workshop.stop", "workshop.improve", "workshop.limit"}
+var toolNames = []string{"weather.now", "memory.search", "memory.keep", "people.find", "calendar.list", "calendar.find", "calendar.add", "calendar.remove", "web.search", "web.read", "web.picture", "people.picture", "lists.add", "lists.show", "lists.done", "lists.remove", "podcasts.heard", "podcasts.listen", "podcasts.find", "books.read", "self.check", "self.abilities", "room.go", "room.look", "room.move", "wardrobe.wear", "room.rest", "room.mug", "room.coffee", "room.book", "room.place", "learn.later", "tv.play", "tv.stop", "tv.find", "sleep.now", "workshop.build", "workshop.ask_claude", "workshop.screensaver", "workshop.show", "workshop.stop", "workshop.improve", "workshop.limit"}
 
 const toolHelp = `- weather.now: the weather now, today and tomorrow for a place, compared with her own log of recent days. Args: place (leave empty for the home location).
 - memory.search: look up what she remembers. Args: query.
+- memory.keep: keep something in her memory because she wants to: a thing she noticed, a connection she made, something about herself, a thing she wants to hold on to. Her memory also fills by itself from what they say; this is for what she chooses. Args: query (what to keep, in a sentence, in her own words), brief (why, optional).
 - people.find: look up a person the user knows. Args: name.
 - calendar.list: list what is on between two dates. Args: from, to (YYYY-MM-DD; to may be empty for one day).
 - calendar.find: look an entry up by what it is called, whenever it is ("when is my birthday?"). Args: query.
@@ -279,6 +280,22 @@ func (b *Brain) runTool(ctx context.Context, c StepCall) (any, error) {
 
 	case "room.book":
 		return b.moveBook(c.Title, c.Place)
+
+	case "memory.keep":
+		what := strings.TrimSpace(c.Query)
+		if what == "" {
+			return nil, errors.New("nothing was given to keep")
+		}
+		for _, m := range b.keptMemories() {
+			if norm(m.Content) == norm(what) {
+				return map[string]any{"kept": what, "note": "You already keep this."}, nil
+			}
+		}
+		m, err := b.S.AddMemory(store.Memory{Kind: "kept", Category: "hers", Content: clip(what, 300), Importance: 4, CreatedAt: b.Now(), Source: clip(c.Brief, 300)})
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"kept": m.Content, "note": "It is in your memory now, as something you chose to keep, and comes back to you when it matters."}, nil
 
 	case "learn.later":
 		cfg := b.Cfg.Get()
