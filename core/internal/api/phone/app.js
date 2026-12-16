@@ -54,7 +54,12 @@ const CALR = 'M5 5.5h14a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6.5a1 1 0
 const STAR = 'M12 3.5l2.4 5.1 5.6.7-4.1 3.9 1 5.5-4.9-2.7-4.9 2.7 1-5.5L4 9.3l5.6-.7z'
 const HOMEP = 'M4 11l8-6.5 8 6.5V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z'
 const PEOPLEP = 'M9 5.5a3 3 0 1 1 0 6 3 3 0 0 1 0-6zM3.5 19a5.5 5.5 0 0 1 11 0z'
+const BOOKP = 'M5 4.5h10a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3z'
+const MICP = 'M12 3.5a3 3 0 0 1 3 3V11a3 3 0 0 1-6 0V6.5a3 3 0 0 1 3-3z'
 const icons = {
+  book: { w: BOOKP, s: BOOKP + 'M5 17a3 3 0 0 1 3-3h10', a: 'M9 8h5' },
+  podcast: { w: MICP, s: MICP + 'M6 11a6 6 0 0 0 12 0M12 17v3.5', a: 'M9 20.5h6' },
+  voice: { w: 'M4.5 9.5h3l4.5-4v13l-4.5-4h-3a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z', s: 'M4.5 9.5h3l4.5-4v13l-4.5-4h-3a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z', a: 'M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11' },
   people: { w: PEOPLEP, s: PEOPLEP, a: 'M16.5 6.5a2.5 2.5 0 0 1 0 5M17.5 14.2A5 5 0 0 1 20.5 19' },
   proposal: { w: MOON, s: MOON, a: 'M16 14.5l1.2 1.2 2.3-2.6' },
   list: { s: LISTP, a: 'M4.5 7h.01M4.5 12h.01M4.5 17h.01' },
@@ -76,7 +81,7 @@ const icons = {
   video: { w: CAMV, s: CAMV, a: 'M15.5 10.5l5-3v9l-5-3' },
   phone: { w: HANDSET, s: HANDSET, a: 'M14.5 4a5.5 5.5 0 0 1 5.5 5.5' },
 }
-const iconSize = { people: 22, proposal: 22, list: 22, calendar: 22, memory: 22, home: 22, menu: 24, close: 22, camera: 22, send: 22, newc: 18, chat: 18, text: 16, conn: 18, bell: 18, remove: 22, awake: 15, asleep: 15, video: 24, phone: 22 }
+const iconSize = { book: 22, podcast: 22, voice: 22, people: 22, proposal: 22, list: 22, calendar: 22, memory: 22, home: 22, menu: 24, close: 22, camera: 22, send: 22, newc: 18, chat: 18, text: 16, conn: 18, bell: 18, remove: 22, awake: 15, asleep: 15, video: 24, phone: 22 }
 
 function icon(name, size = iconSize[name] || 20) {
   const i = icons[name]
@@ -454,6 +459,8 @@ function stepNow() {
 // The reader's place is kept as the thread scrolls, so the keyboard, which
 // changes the height without a scroll, can tell whether to keep the end in view.
 $('thread').addEventListener('scroll', () => { stuck = nearBottom($('thread')) }, { passive: true })
+// A picture that arrives after the thread was scrolled to its end pushes the end away: follow it.
+$('thread').addEventListener('load', () => { if (stuck) $('thread').scrollTop = $('thread').scrollHeight }, true)
 
 {
   const vv = window.visualViewport
@@ -1454,6 +1461,9 @@ function agendaDay(at) {
 
 const sentence = (t) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : '')
 const sheets = {
+  books: { title: 'Books', draw: drawBooks, on: ['books'] },
+  podcasts: { title: 'Podcasts', draw: drawPodcasts, on: ['podcasts'] },
+  voice: { title: 'Her voice', draw: drawVoice, on: [] },
   people: { title: 'People', draw: drawPeople, on: ['people'] },
   proposals: { title: 'Her proposals', draw: drawProposals, on: ['proposals', 'state'] },
   home: { title: 'Her home', draw: drawHome, on: ['room', 'tv', 'state'] },
@@ -1791,7 +1801,9 @@ async function drawHome() {
     stop.addEventListener('click', () => doSheet(() => api('/api/tv/stop', { method: 'POST' })))
     tvBox.append(t, stop)
   } else tvBox.append(el('p', 'mind-none', 'The TV is off.'))
-  nodes.push(section('On her TV', tvBox))
+  const tvWrap = el('div', 'home-tvwrap')
+  tvWrap.append(tvBox, tvSearch())
+  nodes.push(section('On her TV', tvWrap))
 
   // Her wardrobe: tap an outfit and she walks over and puts it on.
   const now = room.outfit
@@ -2079,4 +2091,234 @@ async function drawPerson(p) {
   for (const f of faces) pics.append(facePic(f.image_id, 84, `${p.name}, ${whenLabel(f.at)}`))
   nodes.push(section('Pictures', faces.length ? pics : el('p', 'mind-none', 'No pictures of them.')))
   sheetPut('people', nodes)
+}
+
+// ---- her TV: put something on ----
+
+let tvQuery = ''
+let tvFound = null // what the last search found, or null
+let tvNote = '' // why a search or a play did not work
+let tvTimer = 0
+
+// tvSearch is the search box under the TV: type, see posters, tap to play.
+function tvSearch() {
+  const box = el('div', 'tv-search')
+  const input = el('input')
+  input.type = 'search'
+  input.placeholder = 'Search her Jellyfin'
+  input.setAttribute('aria-label', 'Search her Jellyfin')
+  input.dataset.keep = 'tv-q'
+  input.autocomplete = 'off'
+  input.value = tvQuery
+  const results = el('div', 'tv-results')
+  const note = el('p', 'error')
+  const draw = () => {
+    note.textContent = tvNote
+    note.hidden = !tvNote
+    if (tvFound === null) return results.replaceChildren()
+    if (tvFound.length === 0) return results.replaceChildren(el('p', 'mind-none', `Nothing in her library matches “${tvQuery.trim()}”.`))
+    results.replaceChildren(...tvFound.map((it) => tvItem(it, draw)))
+  }
+  input.addEventListener('input', () => {
+    tvQuery = input.value
+    clearTimeout(tvTimer)
+    if (!tvQuery.trim()) { tvFound = null; tvNote = ''; return draw() }
+    tvTimer = setTimeout(async () => {
+      const asked = tvQuery
+      try {
+        const r = await api(`/api/jellyfin/search?q=${encodeURIComponent(asked.trim())}`)
+        if (asked !== tvQuery) return
+        tvFound = (r && r.items) || []
+        tvNote = ''
+      } catch (err) {
+        if (asked !== tvQuery) return
+        tvFound = null
+        // The Mac says why: most often that Jellyfin is not connected there.
+        tvNote = unreachable(err) ? 'The Mac is not answering.' : /connect|jellyfin|library|sign/i.test(err.message) ? `Jellyfin is not connected on the Mac (${err.message}).` : err.message
+      }
+      draw()
+    }, 300)
+  })
+  box.append(input, note, results)
+  draw()
+  return box
+}
+
+function tvItem(it, draw) {
+  const row = el('div', 'tv-item')
+  const poster = el('div', 'tv-poster')
+  if (it.poster) {
+    const img = el('img')
+    img.alt = ''
+    img.loading = 'lazy'
+    img.src = `${it.poster}?key=${encodeURIComponent(key)}`
+    poster.append(img)
+  }
+  const text = el('div', 'tv-text')
+  text.append(el('strong', '', it.series ? `${it.series} · ${it.title}` : it.title))
+  const kind = it.kind === 'Movie' ? 'Film' : it.kind === 'Episode' ? 'Episode' : 'Video'
+  const mins = it.runtime_min ? (it.runtime_min >= 60 ? `${Math.floor(it.runtime_min / 60)} h ${it.runtime_min % 60} m` : `${it.runtime_min} m`) : ''
+  text.append(el('span', 'sub', [kind, it.year, mins].filter(Boolean).join(' · ')))
+  const play = el('button', 'stop', 'Play')
+  play.type = 'button'
+  play.addEventListener('click', async () => {
+    play.disabled = true
+    try {
+      await api('/api/tv/play', { method: 'POST', body: { item_id: it.id } })
+      tvQuery = ''
+      tvFound = null
+      tvNote = ''
+      refreshSheet()
+    } catch (err) {
+      tvNote = sayErr(err)
+      play.disabled = false
+      draw()
+    }
+  })
+  row.append(poster, text, play)
+  return row
+}
+
+// ---- her voice ----
+
+async function drawVoice() {
+  const data = await api('/api/voices')
+  const nodes = []
+  if (data.missing) nodes.push(el('p', 'mind-none', `Her own voice is not ready (${data.missing}), so she uses the Mac's built-in one.`))
+  const list = el('div', 'vopts')
+  list.setAttribute('role', 'radiogroup')
+  list.setAttribute('aria-label', 'Her voice')
+  for (const v of data.voices || []) {
+    const on = v.id === data.current
+    const row = el('button', 'vopt' + (on ? ' on' : ''))
+    row.type = 'button'
+    row.setAttribute('role', 'radio')
+    row.setAttribute('aria-checked', String(on))
+    const [name, ...rest] = v.label.split(' · ')
+    const t = el('span', 'tv-text')
+    t.append(el('strong', '', name), el('span', 'sub', rest.join(' · ')))
+    row.append(t, el('span', 'wear', on ? 'Her voice' : 'Use'))
+    row.addEventListener('click', () => { if (!on) doSheet(() => api('/api/voices', { method: 'PUT', body: { voice: v.id } })) })
+    list.append(row)
+  }
+  nodes.push(list)
+  sheetPut('voice', nodes)
+}
+
+// ---- books ----
+
+const bookWords = { waiting: 'not read', queued: 'tonight', opening: 'reading', reading: 'reading', digesting: 'reading', thinking: 'reading', done: 'read', failed: 'did not work' }
+
+async function drawBooks() {
+  const view = await api('/api/books')
+  const books = (view && view.books) || []
+  if (sheetName !== 'books') return
+  const nodes = []
+  if (view && view.enabled === false) nodes.push(el('p', 'mind-none', 'Reading is turned off on the Mac.'))
+  if (books.length === 0) nodes.push(el('p', 'mind-none', 'No books on her shelf yet. Add them from the Mac.'))
+  const ul = el('ul', 'shelf')
+  for (const b of books) {
+    const li = el('li', 'book')
+    const cover = el('div', 'cover')
+    if (b.has_cover) {
+      const img = el('img')
+      img.alt = ''
+      img.loading = 'lazy'
+      img.src = `/api/books/${b.id}/cover?key=${encodeURIComponent(key)}`
+      cover.append(img)
+    } else cover.append(el('span', '', (b.title || '?')[0]))
+    const text = el('div', 'tv-text')
+    text.append(el('strong', '', b.title))
+    if (b.author) text.append(el('span', 'sub', b.author))
+    const state = bookWords[b.status] || b.status
+    text.append(el('span', 'pill ' + (state === 'reading' ? 'live' : b.status), b.status === 'failed' && b.error ? b.error : state))
+    if (b.status === 'waiting' || b.status === 'failed') {
+      const go = el('button', 'stop', b.status === 'failed' ? 'Try again' : 'Read this next')
+      go.type = 'button'
+      go.addEventListener('click', () => doSheet(() => api(`/api/books/${b.id}/read`, { method: 'POST' })))
+      text.append(go)
+    }
+    li.append(cover, text)
+    ul.append(li)
+  }
+  if (books.length) nodes.push(ul)
+  sheetPut('books', nodes)
+}
+
+// ---- podcasts ----
+
+const episodeWords = { waiting: 'not heard', queued: 'queued for tonight', downloading: 'listening', transcribing: 'listening', reading: 'listening', thinking: 'listening', done: 'heard', failed: 'did not work' }
+let showOpen = 0
+
+async function drawPodcasts() {
+  const view = await api('/api/podcasts')
+  if (sheetName !== 'podcasts') return
+  const feeds = (view && view.feeds) || []
+  const feed = feeds.find((f) => f.id === showOpen)
+  if (feed) return drawShow(feed)
+  showOpen = 0
+  $('sheet-sub').textContent = ''
+  const nodes = []
+  if (view && view.enabled === false) nodes.push(el('p', 'mind-none', 'Podcasts are turned off on the Mac.'))
+  if (feeds.length === 0) nodes.push(el('p', 'mind-none', 'She does not follow any shows yet.'))
+  const ul = el('ul', 'shelf')
+  for (const f of feeds) {
+    const row = el('button', 'book show')
+    row.type = 'button'
+    row.append(showArt(f))
+    const text = el('div', 'tv-text')
+    text.append(el('strong', '', f.title))
+    const heard = (view.listened || {})[f.id] || 0
+    const unheard = (view.unheard || {})[f.id] || 0
+    text.append(el('span', 'sub', `${heard} heard · ${unheard} not yet`))
+    row.append(text)
+    row.addEventListener('click', () => { showOpen = f.id; refreshSheet() })
+    ul.append(row)
+  }
+  if (feeds.length) nodes.push(ul)
+  sheetPut('podcasts', nodes)
+}
+
+function showArt(f) {
+  const art = el('div', 'cover')
+  if (f.has_art) {
+    const img = el('img')
+    img.alt = ''
+    img.loading = 'lazy'
+    img.src = `/api/podcasts/feeds/${f.id}/art?key=${encodeURIComponent(key)}`
+    art.append(img)
+  } else art.append(el('span', '', (f.title || '?')[0]))
+  return art
+}
+
+// drawShow lists one show's episodes, newest first.
+async function drawShow(f) {
+  const eps = ((await api(`/api/podcasts/feeds/${f.id}/episodes`)) || []).slice().sort((a, b) => new Date(b.published_at) - new Date(a.published_at))
+  if (sheetName !== 'podcasts') return
+  $('sheet-sub').textContent = f.title
+  const back = el('button', 'more', '‹ Podcasts')
+  back.type = 'button'
+  back.addEventListener('click', () => { showOpen = 0; refreshSheet() })
+  const nodes = [back]
+  if (eps.length === 0) nodes.push(el('p', 'mind-none', 'No episodes here.'))
+  const ul = el('ul', 'shelf episodes')
+  for (const e of eps) {
+    const li = el('li', 'episode')
+    const text = el('div', 'tv-text')
+    text.append(el('strong', '', e.title))
+    const mins = e.duration_sec ? `${Math.round(e.duration_sec / 60)} min` : ''
+    text.append(el('span', 'sub', [whenLabel(e.published_at), mins].filter(Boolean).join(' · ')))
+    const word = episodeWords[e.status] || e.status
+    text.append(el('span', 'pill ' + (word === 'listening' ? 'live' : e.status), e.status === 'failed' && e.error ? e.error : word))
+    if (e.status === 'waiting' || e.status === 'failed') {
+      const go = el('button', 'stop', 'Listen')
+      go.type = 'button'
+      go.addEventListener('click', () => doSheet(() => api(`/api/podcasts/episodes/${e.id}/listen`, { method: 'POST' })))
+      text.append(go)
+    }
+    li.append(text)
+    ul.append(li)
+  }
+  nodes.push(ul)
+  sheetPut('podcasts', nodes)
 }
