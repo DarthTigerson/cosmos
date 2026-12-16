@@ -22,7 +22,7 @@ import { ClipBank, type ClipName, SPECS } from './clips'
 import { Navigator, type Pt, type Rect } from './paths'
 import type { Grip, RoomActivity, ShelfBook, Sun, TVNow } from '../types'
 import { ARMCHAIR, type Place, frameOf, sideOf, spotOf } from './places'
-import { type Outside, type SkyKind, coverOf, paintSky, phaseAt } from './weather'
+import { type Outside, SkyDome, type SkyKind, coverOf, paintSky, phaseAt } from './weather'
 
 // The room is a small home of her abilities: every object is something she
 // can really do. Thomas can orbit it and click things; her figure stands at
@@ -141,6 +141,7 @@ export class RoomStage {
   // Where each movable object stands (a place id), and those on their way.
   private placeOf: Record<string, string> = { ...DEFAULT_PLACE }
   private placesKnown = false
+  private skyDome = new SkyDome()
   private slides = new Map<string, { from: Place; to: Place; t: number; secs: number }>()
   // How she moves each piece of furniture, by its weight (weight.go).
   private grips: Partial<Record<string, Grip>> = {}
@@ -221,10 +222,11 @@ export class RoomStage {
     this.scene.environmentIntensity = 0.25
 
     this.built = buildRoom(this.scene)
-    // The sky behind everything is the one her windows used to show; the
-    // haze over the sea takes its colour (applyWeather).
-    this.scene.background = this.built.skyTex
+    // The sky is a dome round the camera (SkyDome); below its rim, the haze
+    // over the sea, whose colour follows the sky (applyWeather).
     this.scene.fog = new THREE.Fog(0x0b0e17, 40, 170)
+    this.scene.add(this.skyDome.group)
+    this.scene.background = (this.scene.fog as THREE.Fog).color
     this.scene.add(this.island.group)
     this.placeIsland()
     this.mug = new MugProp(this.scene, this.built.surfaces, this.reduced)
@@ -1555,6 +1557,7 @@ export class RoomStage {
     if (key !== this.skyKey) {
       this.skyKey = key
       paintSky(b.skyTex, { day, warm, hour: p.hour, sun: p.sun }, kind, c)
+      this.skyDome.paint({ day, warm, hour: p.hour, sun: p.sun }, kind, c)
     }
     this.island.wind(this.outside?.wind_kph ?? 0, this.outside?.gust_kph ?? 0, this.outside?.wind_deg ?? 0)
     this.fallFor(kind)
@@ -1893,6 +1896,7 @@ export class RoomStage {
       this.smart.clampManual(this.camera)
     }
     this.fitNear()
+    this.skyDome.follow(this.camera)
   }
 
   // Through her eyes: the camera sits just in front of her face and turns with
@@ -1986,6 +1990,7 @@ export class RoomStage {
 
   dispose() {
     this.disposed = true
+    this.skyDome.dispose()
     this.smart.dispose()
     this.monitor.dispose()
     cancelAnimationFrame(this.raf)

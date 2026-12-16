@@ -53,7 +53,10 @@ const H = 320
 
 // Draws the sky behind the window. Night shows stars and a moon only when
 // the sky is clear or broken; clouds, fog and weather cover them.
-export function drawSky(g: CanvasRenderingContext2D, p: Phase, sky: SkyKind, cover = COVER[sky]) {
+// For the dome (dome true) the sun, the moon and the hills are left out:
+// the sun and moon hang in the dome on their own (SkyDome), and the island
+// is real round it.
+export function drawSky(g: CanvasRenderingContext2D, p: Phase, sky: SkyKind, cover = COVER[sky], dome = false) {
   const rnd = seeded(11)
   const foggy = sky === 'fog'
   let top = mix(rgb('#0a1230'), rgb('#6fa6d6'), p.day)
@@ -84,7 +87,7 @@ export function drawSky(g: CanvasRenderingContext2D, p: Phase, sky: SkyKind, cov
       g.fillStyle = `rgba(255,255,255,${(0.3 + rnd() * 0.7) * veil})`
       g.fillRect(rnd() * W, rnd() * H * 0.8, 1.5, 1.5)
     }
-    g.globalAlpha = veil
+    g.globalAlpha = dome ? 0 : veil
     g.fillStyle = '#f3ecd6'
     g.beginPath()
     g.arc(W * 0.72, H * 0.28, 22, 0, Math.PI * 2)
@@ -96,7 +99,7 @@ export function drawSky(g: CanvasRenderingContext2D, p: Phase, sky: SkyKind, cov
     g.globalAlpha = 1
   }
   // The sun, low and orange at the edges of the day, only when clear enough.
-  if (p.day > 0.05 && cover < 0.7) {
+  if (!dome && p.day > 0.05 && cover < 0.7) {
     const k = Math.min(1, Math.max(0, (p.hour - (p.sun.rise - 1)) / (p.sun.set - p.sun.rise + 2.25)))
     const sx = W * (0.12 + k * 0.76)
     const sy = H * (0.62 - Math.sin(k * Math.PI) * 0.45)
@@ -126,6 +129,7 @@ export function drawSky(g: CanvasRenderingContext2D, p: Phase, sky: SkyKind, cov
       g.fillRect(0, 0, W, H * 0.6)
     }
   }
+  if (dome) return
   // Hills, with the lights of the town on a dark evening; snow on top.
   const hill = mix(mix(rgb('#070b1c'), rgb('#3c5b4a'), p.day), grey, cover * 0.3)
   g.fillStyle = css(hill)
@@ -158,10 +162,89 @@ export function drawSky(g: CanvasRenderingContext2D, p: Phase, sky: SkyKind, cov
 
 export const skyTexture = () => canvasTex(W, H, () => {})
 
-export function paintSky(tex: THREE.CanvasTexture, p: Phase, sky: SkyKind, cover?: number) {
+export function paintSky(tex: THREE.CanvasTexture, p: Phase, sky: SkyKind, cover?: number, dome = false) {
   const g = (tex.image as HTMLCanvasElement).getContext('2d')!
-  drawSky(g, p, sky, cover)
+  drawSky(g, p, sky, cover, dome)
   tex.needsUpdate = true
+}
+
+// The sky all round: a dome that stays with the camera, so turning the view
+// turns the sky with the world instead of the picture staying put. Its
+// colours, stars and clouds are drawn like the window's sky, twice round;
+// the sun and the moon are discs of their own, the sun crossing from the
+// east (+x) over the south (-z, where the sunlight comes in from) to the
+// west, the moon high in the south.
+export class SkyDome {
+  readonly group = new THREE.Group()
+  private tex = skyTexture()
+  private sun: THREE.Sprite
+  private moon: THREE.Sprite
+  private static R = 250
+
+  constructor() {
+    this.tex.wrapS = THREE.RepeatWrapping
+    this.tex.repeat.x = 2
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(SkyDome.R, 48, 16, 0, Math.PI * 2, 0, Math.PI / 2),
+      new THREE.MeshBasicMaterial({ map: this.tex, side: THREE.BackSide, fog: false, depthWrite: false, toneMapped: false }),
+    )
+    const disc = (draw: (g: CanvasRenderingContext2D) => void, size: number) => {
+      const t = canvasTex(128, 128, draw)
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, fog: false, depthWrite: false, transparent: true, toneMapped: false }))
+      s.scale.setScalar(size)
+      return s
+    }
+    this.sun = disc((g) => {
+      const glow = g.createRadialGradient(64, 64, 4, 64, 64, 64)
+      glow.addColorStop(0, 'rgba(255, 248, 225, 1)')
+      glow.addColorStop(0.18, 'rgba(255, 236, 190, 0.95)')
+      glow.addColorStop(0.4, 'rgba(255, 210, 150, 0.35)')
+      glow.addColorStop(1, 'rgba(255, 210, 150, 0)')
+      g.fillStyle = glow
+      g.fillRect(0, 0, 128, 128)
+    }, 60)
+    this.moon = disc((g) => {
+      g.fillStyle = '#f3ecd6'
+      g.beginPath()
+      g.arc(64, 64, 40, 0, Math.PI * 2)
+      g.fill()
+      g.globalCompositeOperation = 'destination-out'
+      g.beginPath()
+      g.arc(82, 52, 36, 0, Math.PI * 2)
+      g.fill()
+    }, 22)
+    for (const o of [dome, this.sun, this.moon]) o.renderOrder = -1000
+    this.group.add(dome, this.sun, this.moon)
+    this.place(this.moon, 0.35, 0.6, -0.72)
+  }
+
+  private place(o: THREE.Object3D, x: number, y: number, z: number) {
+    o.position.set(x, y, z).normalize().multiplyScalar(SkyDome.R * 0.9)
+  }
+
+  paint(p: Phase, sky: SkyKind, cover: number) {
+    paintSky(this.tex, p, sky, cover, true)
+    const dark = 1 - p.day
+    ;(this.moon.material as THREE.SpriteMaterial).opacity = dark > 0.05 && (sky === 'clear' || sky === 'cloudy') ? dark * (1 - cover * 0.8) : 0
+    const k = Math.min(1, Math.max(0, (p.hour - (p.sun.rise - 1)) / (p.sun.set - p.sun.rise + 2.25)))
+    ;(this.sun.material as THREE.SpriteMaterial).opacity = p.day > 0.05 && cover < 0.7 ? 1 - cover : 0
+    this.place(this.sun, Math.cos(Math.PI * k), 0.05 + Math.sin(Math.PI * k) * 0.75, -Math.sin(Math.PI * k) * 0.8)
+  }
+
+  // Kept centred on the camera, so it is never reached.
+  follow(camera: THREE.Camera) {
+    this.group.position.copy(camera.position)
+  }
+
+  dispose() {
+    this.group.traverse((o) => {
+      if (o instanceof THREE.Mesh || o instanceof THREE.Sprite) {
+        o.geometry.dispose()
+        ;(o.material as THREE.MeshBasicMaterial).map?.dispose()
+        ;(o.material as THREE.Material).dispose()
+      }
+    })
+  }
 }
 
 // What falls past the window: rain as short streaks, snow as drifting
