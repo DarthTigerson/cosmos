@@ -1848,6 +1848,18 @@ export class RoomStage {
   private occBox = new THREE.Box3()
 
 
+  // The near plane follows how far away the camera looks. Depth is shared out
+  // from it, so a near plane kept at 5 cm for close shots left the overview,
+  // 20 m out, about a millimetre to tell a picture from its frame or a door
+  // from its wardrobe, and flat things flickered. Close up and through her
+  // eyes it stays at 5 cm.
+  private fitNear() {
+    const near = this.eyes ? 0.05 : THREE.MathUtils.clamp(this.camera.position.distanceTo(this.controls.target) * 0.03, 0.05, 0.6)
+    if (Math.abs(near - this.camera.near) < 0.01) return
+    this.camera.near = near
+    this.camera.updateProjectionMatrix()
+  }
+
   private updateCamera(dt: number) {
     const seated = this.body?.posture === 'chair'
     const deskShot = seated && this.smart.shot === 'desk'
@@ -1864,6 +1876,7 @@ export class RoomStage {
       this.controls.update()
       this.smart.clampManual(this.camera)
     }
+    this.fitNear()
   }
 
   // Through her eyes: the camera sits just in front of her face and turns with

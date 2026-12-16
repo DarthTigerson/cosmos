@@ -502,7 +502,7 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     // Monitor on a stand.
     box(0.62, 0.38, 0.03, mat.black, 0, 1.08, -0.16, d)
     const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.58, 0.34), mat.screen)
-    screen.position.set(0, 1.08, -0.144)
+    screen.position.set(0, 1.08, -0.142)
     d.add(screen)
     deskScreen = screen
     box(0.05, 0.2, 0.04, mat.metal, 0, 0.86, -0.19, d)
@@ -644,16 +644,19 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
   // ---------- wardrobe: her clothes ----------
   {
     // Built from its back against the wall (z 0) to its doors (z 0.58).
+    // rounded() bevels 2 cm past the size it is given, so the body's front
+    // is at F and the doors stand on that, not on D: on D they were in the
+    // same plane as the body and flickered.
     const g = movable('wardrobe')
-    const W = 1.1, H = 2.02, D = 0.58
+    const W = 1.1, H = 2.02, D = 0.58, F = D + 0.02
     rounded(W, H, D, 0.02, mat.walnut, 0, 0, D / 2, g)
     rounded(W + 0.06, 0.06, D + 0.04, 0.02, mat.walnut, 0, H, D / 2, g) // cornice
     const door = M(0x6e4a2e, { roughness: 0.7 })
     for (const s of [-1, 1]) {
-      box(W / 2 - 0.03, H - 0.16, 0.02, door, s * (W / 4), 0.08 + (H - 0.16) / 2, D + 0.01, g)
-      box(0.018, 0.22, 0.03, mat.brass, s * 0.05, 1.05, D + 0.035, g)
+      box(W / 2 - 0.03, H - 0.16, 0.02, door, s * (W / 4), 0.08 + (H - 0.16) / 2, F + 0.01, g)
+      box(0.018, 0.22, 0.03, mat.brass, s * 0.05, 1.05, F + 0.035, g)
     }
-    box(0.01, H - 0.16, 0.025, mat.walnut, 0, 0.08 + (H - 0.16) / 2, D + 0.012, g)
+    box(0.01, H - 0.16, 0.025, mat.walnut, 0, 0.08 + (H - 0.16) / 2, F + 0.012, g)
   }
 
   // ---------- bed, nightstand, fairy lights ----------
@@ -905,7 +908,8 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
       box(0.62, 0.03, 2.9, mat.walnut, 3.6, 0.25, 2.9, d)
       box(0.02, 1.0, 2.8, M(0xb08a5a, { roughness: 1 }), 3.985, 1.55, 2.9, d)
       const tools = [0x23252c, 0xc0503f, 0x3a6fb0, 0xc79a55, 0x23252c, 0x1f8f86]
-      for (let i = 0; i < 12; i++) box(0.02, 0.18 + (i % 3) * 0.06, 0.04 + (i % 2) * 0.03, M(tools[i % tools.length], { roughness: 0.5 }), 3.965, 1.55 + (i % 2 ? 0.25 : -0.15), 1.7 + (i % 6) * 0.45, d)
+      // Two rows of six; the second sits between the first's, not on them.
+      for (let i = 0; i < 12; i++) box(0.02, 0.18 + (i % 3) * 0.06, 0.04 + (i % 2) * 0.03, M(tools[i % tools.length], { roughness: 0.5 }), 3.965, 1.55 + (i % 2 ? 0.25 : -0.15), 1.7 + (i % 6) * 0.45 + (i < 6 ? 0 : 0.22), d)
       box(0.16, 0.1, 0.12, steel, 3.45, 0.96, 1.7, d)
       box(0.12, 0.12, 0.12, M(0xe0a458, { roughness: 0.6 }), 3.55, 0.97, 3.4, d)
       cyl(0.05, 0.05, 0.1, M(0x3a6fb0, { roughness: 0.6 }), 3.6, 0.96, 3.8, d)
