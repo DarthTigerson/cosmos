@@ -378,7 +378,8 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
       const wall: Wall = { axis, at, inner, meshes: [], mats: [], show: 1, extras: [] }
       const solid = base.clone()
       const trim = mat.trim.clone()
-      wall.mats.push(solid, trim)
+      const render = M(0xe4dccb, { roughness: 0.95 })
+      wall.mats.push(solid, trim, render)
       room.walls.push(wall)
       // A piece of this wall from a to b along it, y0 to y1 up, `t` thick,
       // `off` in from its inner face.
@@ -399,6 +400,18 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
         }
         const mesh = axis === 'z' ? box(b - a, y1 - y0, t, m, mid, (y0 + y1) / 2, out, room.group) : box(t, y1 - y0, b - a, m, out, (y0 + y1) / 2, mid, room.group)
         wall.meshes.push(mesh)
+        // An outside wall is rendered the same pale colour all round the
+        // house, whatever the room's paint inside.
+        if (off === 0 && m === solid) {
+          const face = new THREE.Mesh(new THREE.PlaneGeometry(b - a, y1 - y0), render)
+          const o = at - inner * (t + 0.003)
+          if (axis === 'z') face.position.set(mid, (y0 + y1) / 2, o)
+          else face.position.set(o, (y0 + y1) / 2, mid)
+          face.rotation.y = axis === 'z' ? (inner > 0 ? Math.PI : 0) : inner > 0 ? -Math.PI / 2 : Math.PI / 2
+          face.receiveShadow = true
+          room.group.add(face)
+          wall.meshes.push(face)
+        }
       }
       // The back and front walls run over the corners of solid side walls.
       const from = axis === 'z' && ext.left ? -0.1 : 0, to = axis === 'z' && ext.right ? len + 0.1 : len

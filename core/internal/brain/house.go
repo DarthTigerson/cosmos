@@ -57,6 +57,9 @@ var homeSpots = []homeSpot{
 	{"tree", "Reading chair under the tree", "garden"},
 	{"flowers", "Flower bed", "garden"},
 	{"sea", "Hedge above the sea", "garden"},
+	{"beach", "Beach in front of the house", "garden"},
+	{"east", "East shore of the island", "garden"},
+	{"west", "West shore of the island", "garden"},
 }
 
 // homeRoomOf is the room by its id.

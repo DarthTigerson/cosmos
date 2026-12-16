@@ -113,6 +113,7 @@ export class Behaviour {
   private shelfVisited = false
   // On her way to another room.
   private crossing = false
+  private wroteUntil = 0
   // Idle, she goes off now and then to something in another room (a coffee
   // in the kitchen, the printer, the pictures in the hall) and stays a while.
   private visit: { id: RoomId; until: number } | null = null
@@ -162,6 +163,9 @@ export class Behaviour {
     if (a === 'watching') return this.world.armchair(0.4) ? { key: 'watchchair', posture: 'armchair' } : { key: 'watchbed', posture: 'bedsit' }
     if (a === 'asleep' || a === 'resting') return { key: 'bed', posture: 'lie' }
     if (a === 'reading') return { key: this.shelfVisited ? 'bed' : 'shelf', posture: this.shelfVisited ? 'lie' : 'stand' }
+    // She thinks anywhere, but writes at her computer: to it for a reply, and
+    // a while after, for the next.
+    if (this.inp.replying || this.clockT < this.wroteUntil) return { key: 'chair', posture: 'chair' }
     if (this.inp.building) return { key: 'work', posture: 'stand' }
     if (this.visit) return { key: `visit:${this.visit.id}`, posture: 'stand' }
     return { key: 'stand', posture: 'stand' }
@@ -179,11 +183,14 @@ export class Behaviour {
   // Off to something in another room, now and then. The morning and the
   // afternoon draw her to the coffee machine.
   private startVisit(): boolean {
+    // Gone somewhere on purpose (the core puts her by it): she stays there.
+    if (this.inp.at !== 'computer') return false
+    if (this.inp.replying || this.clockT < this.wroteUntil) return false
     const h = this.world.hour()
     const coffee = (h >= 7 && h < 11) || (h >= 14 && h < 17) ? 4 : 1.5
     const out = this.world.outdoors()
-    const kinds: [RoomId, number][] = [['coffee', coffee], ['fridge', 0.7], ['printer', 2], ['workbench', 1], ['builds', 1.2], ['pictures', 1.5], ['bookshelf', 1], ['tree', 2], ['flowers', 1.5], ['sea', 1.5]]
-    const garden: RoomId[] = ['tree', 'flowers', 'sea']
+    const kinds: [RoomId, number][] = [['coffee', coffee], ['fridge', 0.7], ['printer', 2], ['workbench', 1], ['builds', 1.2], ['pictures', 1.5], ['bookshelf', 1], ['tree', 2], ['flowers', 1.5], ['sea', 1.5], ['beach', 1.5], ['east', 1], ['west', 1]]
+    const garden: RoomId[] = ['tree', 'flowers', 'sea', 'beach', 'east', 'west']
     const pool = kinds.filter(([id]) => id !== this.lastVisit && this.world.roomOf(id) !== this.world.room() && (out || !garden.includes(id)))
     if (!pool.length) return false
     let r = Math.random() * pool.reduce((a, [, w]) => a + w, 0)
@@ -431,10 +438,11 @@ export class Behaviour {
     this.clockT += dt
     this.dwell += dt
     this.speakingFor = this.inp.speaking ? 1 : Math.max(0, this.speakingFor - dt)
+    if (this.inp.replying) this.wroteUntil = this.clockT + 40
     // A visit ends when its time is up, something else needs her, or she
     // chose to go somewhere herself.
     const sent = this.lastAt !== '' && this.lastAt !== this.inp.at
-    if (this.visit && (sent || this.clockT > this.visit.until || this.activity() !== 'idle' || this.inp.building)) {
+    if (this.visit && (sent || this.clockT > this.visit.until || this.activity() !== 'idle' || this.inp.building || this.inp.replying)) {
       this.visit = null
       // Often straight on to another, so she gets about the house.
       if (!sent && this.activity() === 'idle' && !this.inp.building && Math.random() < 0.35) this.startVisit()
@@ -460,7 +468,9 @@ export class Behaviour {
     // Told to be at another thing while standing about: go there.
     if (g.key === 'stand' && b.posture === 'stand' && this.lastAt && this.lastAt !== this.inp.at && !b.locked) {
       this.endErrand()
-      b.run(this.standSteps())
+      // In another room it is through the doors (below), never straight there.
+      if (this.world.roomOf(this.anchor()) === this.world.room()) b.run(this.standSteps())
+      else if (!this.crossing) b.run([{ k: 'loop', clip: this.lastIdle, secs: 0.2, ry: 0, yaw: b.yaw }])
     }
     this.lastAt = this.inp.at
 

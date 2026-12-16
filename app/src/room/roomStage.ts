@@ -8,7 +8,7 @@ import { ease, type Face, FaceLayer, type Mouth } from '../avatar/stage'
 import type { Seen } from '../avatar/sight'
 import { type Built, buildRoom, frameShift, houseFrame } from './furniture'
 import { type Island, buildIsland } from './island'
-import { BUILT, DEFAULT_PLACE, FIXED, ROOMS, doorTo, homeOf, insideDoor, roomOf, route, type RoomName } from './house'
+import { BUILT, DEFAULT_PLACE, FIXED, HOUSE, PLAN, ROOMS, doorTo, homeOf, insideDoor, roomOf, route, type RoomName } from './house'
 import { Life, Saccades } from './life'
 import { Behaviour, type Inputs, type World } from './behaviour'
 import { Body } from './body'
@@ -33,7 +33,7 @@ import { type Outside, type SkyKind, coverOf, paintSky, phaseAt } from './weathe
 
 export type RoomId = 'computer' | 'tv' | 'bookshelf' | 'radio' | 'window' | 'mirror' | 'bed' | 'door' | 'wardrobe'
   // Built in, not moved about (house.ts FIXED).
-  | 'coffee' | 'fridge' | 'printer' | 'workbench' | 'builds' | 'pictures' | 'tree' | 'flowers' | 'sea'
+  | 'coffee' | 'fridge' | 'printer' | 'workbench' | 'builds' | 'pictures' | 'tree' | 'flowers' | 'sea' | 'beach' | 'east' | 'west'
 
 export interface RoomLabel {
   id: RoomId
@@ -259,7 +259,7 @@ export class RoomStage {
     const furniture = Object.entries(this.built.groups).filter(([id]) => id !== 'window').map(([, g]) => g)
     this.smart = new SmartCamera(host, furniture, this.built.chair, this.built.groups.bed, this.built.armchair, this.renderer.domElement)
     this.smart.reduced = this.reduced
-    this.smart.setRoom(def.w, def.d)
+    this.smart.setRoom(def.w, def.d, this.outBounds(this.built.current))
     this.controls.addEventListener('start', () => this.smart.userStart())
     this.controls.addEventListener('end', () => this.smart.userEnd())
 
@@ -770,7 +770,17 @@ export class RoomStage {
     }
     // The lamp, the plants and the like.
     const rounds = room.rounds
-    this.nav.set(rects, rounds, w, d)
+    if (room.def.open) {
+      // Out of doors she can walk all round the island: the grid spans it
+      // (on the plan, moved into the garden's frame), the house in its middle
+      // is solid, and the sea and the bushes are not ground.
+      const g = PLAN[this.built.current], isl = this.island
+      const dx = -g.x, dz = -g.z
+      const b = isl.bounds
+      rects.push({ x0: dx, x1: HOUSE.w + dx, z0: dz, z1: HOUSE.d + dz })
+      const all = [...rounds, ...isl.bushes.map((u) => ({ x: u.x + dx, z: u.z + dz, r: u.r }))]
+      this.nav.set(rects, all, b.x1 - b.x0, b.z1 - b.z0, { ox: b.x0 + dx, oz: b.z0 + dz, cell: 0.2, area: (q) => isl.ground(q.x - dx, q.z - dz) })
+    } else this.nav.set(rects, rounds, w, d)
     if (arm) {
       const a: Rect = arm
       const gap = 0.08
@@ -948,6 +958,14 @@ export class RoomStage {
 
   // Shows another room of her home: its walls, its window and lamp, its
   // floor for walking and the camera's bounds.
+  // Out of doors, the island's walkable bounds in the room's frame (the
+  // camera keeps over them); undefined in a room.
+  private outBounds(name: RoomName) {
+    if (!ROOMS[name].open) return undefined
+    const g = PLAN[name], b = this.island.bounds
+    return { x0: b.x0 - g.x - 1, x1: b.x1 - g.x + 1, z0: b.z0 - g.z - 1, z1: b.z1 - g.z + 1 }
+  }
+
   setRoom(name: RoomName) {
     if (name === this.built.current) return
     const from = this.built.current
@@ -955,7 +973,7 @@ export class RoomStage {
     this.placeIsland()
     this.smart.shift(frameShift(from, name), this.camera, this.controls.target)
     this.rebuildNav()
-    this.smart.setRoom(ROOMS[name].w, ROOMS[name].d)
+    this.smart.setRoom(ROOMS[name].w, ROOMS[name].d, this.outBounds(name))
     // The rain or snow falls past the new window, if it has one.
     this.fallKey = '-'
     this.applyWeather(0, true)

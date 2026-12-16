@@ -26,6 +26,12 @@ export interface Island {
   // The water and the haze over it take the sky's colour (applyWeather).
   sea: THREE.MeshStandardMaterial
   update(dt: number, t: number): void
+  // Where she can walk out of doors, on the plan: the island's ground short
+  // of the water, less its bushes and the house.
+  ground(x: number, z: number): boolean
+  bushes: { x: number; z: number; r: number }[]
+  // The walkable bounds on the plan.
+  bounds: { x0: number; x1: number; z0: number; z1: number }
   // Rain or snow over the island, kept off the house.
   fall(kind: 'rain' | 'snow' | '', count: number, wind: number, slow: number): void
   dispose(): void
@@ -103,6 +109,7 @@ export function buildIsland(): Island {
   const leafMat = keep(new THREE.MeshStandardMaterial({ color: 0x3f6e3a, roughness: 0.95, flatShading: true }))
   const bushGeo = keep(new THREE.IcosahedronGeometry(1, 0))
   let bushes = 0
+  const bushAt: { x: number; z: number; r: number }[] = []
   for (let tries = 0; tries < 80 && bushes < 9; tries++) {
     const p = onRing(LAWN.rx, LAWN.rz, 0.72 + rnd() * 0.22)
     if (nearHouse(p.x, p.z, 2.6)) continue
@@ -112,6 +119,7 @@ export function buildIsland(): Island {
     b.position.set(p.x, LAWN_Y + s * 0.6, p.z)
     b.castShadow = b.receiveShadow = true
     group.add(b)
+    bushAt.push({ x: p.x, z: p.z, r: s * 0.9 })
     bushes++
   }
 
@@ -210,9 +218,16 @@ export function buildIsland(): Island {
     }
   }
 
+  // She keeps to the sand above the water line (a little in from its edge).
+  const WALK = { rx: SAND.rx - 1.6, rz: SAND.rz - 1.6 }
   return {
     group,
     sea,
+    bushes: bushAt,
+    bounds: { x0: CX - WALK.rx, x1: CX + WALK.rx, z0: CZ - WALK.rz, z1: CZ + WALK.rz },
+    ground(x, z) {
+      return ((x - CX) / WALK.rx) ** 2 + ((z - CZ) / WALK.rz) ** 2 < 1 && !(x > -0.02 && x < HOUSE.w + 0.02 && z > -0.02 && z < HOUSE.d + 0.02)
+    },
     update(dt, t) {
       ripples.offset.set(t * 0.004, t * 0.003)
       for (const f of falling) f.update(dt, t)

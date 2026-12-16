@@ -201,6 +201,11 @@ export const FIXED: Record<string, { room: RoomName; stand: [number, number]; lo
   tree: { room: 'garden', stand: [5.1, 1.5], look: [6.5, 1.4, -6] },
   flowers: { room: 'garden', stand: [12.1, 2.25], look: [12.1, 0.3, 1.1] },
   sea: { room: 'garden', stand: [8.9, 0.9], look: [9.5, 1.2, -9] },
+  // Round the island, out of the garden (the garden's frame runs on past
+  // it): the beach in front of the house and the shore to either side.
+  beach: { room: 'garden', stand: [7, 21.4], look: [7, 1.0, 30] },
+  east: { room: 'garden', stand: [19.3, 8.5], look: [27, 1.0, 8.5] },
+  west: { room: 'garden', stand: [-5.3, 8.5], look: [-13, 1.0, 8.5] },
 }
 
 // The rooms that are built and can be walked into.

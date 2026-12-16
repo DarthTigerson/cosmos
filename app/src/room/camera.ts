@@ -204,15 +204,24 @@ export class SmartCamera {
 
   private MAX = new THREE.Vector3(5.7, 2.25, 4.3)
 
-  // The room she is in is w by d.
-  setRoom(w: number, d: number) {
-    this.MAX.set(w - 0.3, 2.25, d - 0.3)
+  private MINV = MIN.clone()
+
+  // The room she is in is w by d; out of doors the camera keeps over the
+  // island instead (`out`, in the room's frame), and may rise higher.
+  setRoom(w: number, d: number, out?: { x0: number; x1: number; z0: number; z1: number }) {
+    if (out) {
+      this.MINV.set(out.x0, 0.3, out.z0)
+      this.MAX.set(out.x1, 4, out.z1)
+    } else {
+      this.MINV.copy(MIN)
+      this.MAX.set(w - 0.3, 2.25, d - 0.3)
+    }
   }
 
   // Keeps a hand-placed camera off the back and left walls and the floor.
   clampManual(camera: THREE.PerspectiveCamera) {
-    camera.position.x = Math.max(0.25, camera.position.x)
-    camera.position.z = Math.max(0.25, camera.position.z)
+    camera.position.x = Math.max(this.MINV.x - 0.05, camera.position.x)
+    camera.position.z = Math.max(this.MINV.z - 0.05, camera.position.z)
     camera.position.y = Math.max(0.1, camera.position.y)
   }
 
@@ -465,7 +474,7 @@ export class SmartCamera {
   }
 
   private clampIn(p: THREE.Vector3) {
-    p.clamp(MIN, this.MAX)
+    p.clamp(this.MINV, this.MAX)
   }
 
   // Distance along the ray from the target to the camera at which furniture

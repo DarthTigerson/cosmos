@@ -91,6 +91,7 @@ export class Body {
   private pathVersion = -1
   private clock = 0
   private walkGoal: Pt | null = null
+  private walkLeave = false
 
   constructor(private vrm: VRM, readonly bank: ClipBank, private nav: Navigator, private modelYaw: number) {
     this.mixer = new THREE.AnimationMixer(vrm.scene)
@@ -200,6 +201,7 @@ export class Body {
       if (this.carried && performance.now() - this.carried.at < 400) this.v = this.carried.v
       this.carried = null
       this.walkGoal = step.to
+      this.walkLeave = !!step.through
       this.pathVersion = -1
       this.replan()
       const keep = step.ry ?? this.groundY()
@@ -413,7 +415,8 @@ export class Body {
 
   private replan() {
     const goal = this.walkGoal!
-    const route = this.nav.plan(this.pos, goal) ?? [this.pos, goal]
+    const leave = this.walkLeave
+    const route = this.nav.plan(this.pos, goal, leave) ?? (leave || this.nav.inside(goal) ? [this.pos, goal] : [this.pos, this.pos])
     this.path = route
     this.cum = [0]
     for (let i = 1; i < route.length; i++) this.cum.push(this.cum[i - 1] + Math.hypot(route[i].x - route[i - 1].x, route[i].z - route[i - 1].z))
