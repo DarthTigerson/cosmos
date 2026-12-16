@@ -22,10 +22,10 @@ import (
 // empty universe, and a bounded loop of plan, write files, serve, look
 // at it, fix. When it ends she says so in the chat with a short summary,
 // the files and the screenshots. Nothing leaves the universe by itself;
-// only the user can copy files out.
+// only the user can copy files out. A build has no step or time limit: it
+// goes until she finishes it, she or the user stops it, or it is stuck.
 
 const (
-	buildMaxSteps  = 40
 	buildKeepRuns  = 20 // builds remembered
 	buildKeepBoxes = 3  // universes left standing, newest first, so files can be copied out
 	buildMaxShots  = 6  // pictures kept per build
@@ -51,7 +51,7 @@ type Build struct {
 	Notes      []BuildNote          `json:"notes,omitempty"`
 	Steps      []store.PracticeStep `json:"steps"`
 	StepCount  int                  `json:"step_count"`
-	MaxSteps   int                  `json:"max_steps"`
+	MaxSteps   int                  `json:"max_steps,omitempty"` // only on builds from when there was a limit
 	StartedAt  time.Time            `json:"started_at"`
 	FinishedAt time.Time            `json:"finished_at"`
 }
@@ -268,7 +268,7 @@ func (b *Brain) buildStart(ctx context.Context, brief string, from int64) (Build
 		id = max(id, x.ID+1)
 	}
 	run := Build{ID: id, Brief: clip(brief, 600), Status: "running", Universe: fmt.Sprintf("build-%d", id),
-		Files: []string{}, Pictures: []int64{}, MaxSteps: buildMaxSteps, StartedAt: b.Now()}
+		Files: []string{}, Pictures: []int64{}, StartedAt: b.Now()}
 	run.Refs = b.referencePictures(run.StartedAt)
 	if from != 0 {
 		run.From = from
@@ -293,37 +293,11 @@ func (b *Brain) buildStart(ctx context.Context, brief string, from int64) (Build
 	return run, nil
 }
 
-// A build may take buildMaxTime of her awake time, counted every
-// buildClockTick.
-var (
-	buildMaxTime   = 30 * time.Minute
-	buildClockTick = 5 * time.Second
-)
-
 // launchBuild runs a build in the background. Callers hold the lock.
 func (b *Brain) launchBuild(ctx context.Context, run Build) {
-	runCtx, stop := context.WithCancelCause(context.WithoutCancel(ctx))
-	cancel := func() { stop(context.Canceled) }
+	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	b.build.active, b.build.cancel = run.ID, cancel
-	// Only the time she is awake counts: asleep, the build waits.
-	go func() {
-		spent := time.Duration(0)
-		for {
-			select {
-			case <-runCtx.Done():
-				return
-			case <-time.After(buildClockTick):
-			}
-			if b.S.Get("state") != "asleep" {
-				spent += buildClockTick
-			}
-			if spent >= buildMaxTime {
-				stop(context.DeadlineExceeded)
-				return
-			}
-		}
-	}()
-	b.Bus.Publish("build", map[string]any{"build": run.ID, "status": "running", "n": run.StepCount, "max": buildMaxSteps})
+	b.Bus.Publish("build", map[string]any{"build": run.ID, "status": "running", "n": run.StepCount})
 	b.bg.Add(1)
 	go func() {
 		defer b.bg.Done()
@@ -364,9 +338,6 @@ func (b *Brain) runBuild(ctx context.Context, run Build) {
 		status, msg = "failed", err.Error()
 		if ctx.Err() != nil {
 			status, msg = "cancelled", "stopped before it was finished"
-			if errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
-				msg = "it took longer than the time I allow myself"
-			}
 		}
 	}
 	// The files so far, whatever happened: they are what there is to show.
@@ -449,7 +420,7 @@ func (b *Brain) buildWork(ctx context.Context, pr *practiceRunner, run Build) er
 	// brought to the desk, chosen once for the brief.
 	know := b.buildKnowledge(run.Brief) + b.buildFromNote(cfg, run)
 	first := true
-	for n := len(steps) + 1; n <= buildMaxSteps; n++ {
+	for n := len(steps) + 1; !buildStuck(steps); n++ {
 		plan := b.buildPlan(ctx, run.Universe)
 		prompt := fmt.Sprintf(`What %s asked for:
 %s%s%s
@@ -458,11 +429,11 @@ func (b *Brain) buildWork(ctx context.Context, pr *practiceRunner, run Build) er
 
 How to work. Write the files: for a web page use plain index.html, style.css and script.js, so it works when opened from a folder. Make it good-looking: a clear layout, a considered colour palette, readable type, spacing, small transitions; and make it work. Serve it with "nohup python3 -m http.server 8000 > /tmp/serve.log 2>&1 &" followed by "sleep 1", then use screenshot on http://localhost:8000 and look at what it really looks like. Test logic you can run with node or python. When something looks or works wrong, fix it and look again. Write files with write_file, never with echo, printf or a heredoc in exec: shell quoting breaks on quotes and newlines. Use exec for short plain commands only. For a 3D model (an object, a piece of furniture, a figure), write it as a shapes JSON file: {"name": "...", "parts": [{"name": "...", "shape": "box|roundedBox|cylinder|cone|sphere", "size": [x, y, z], "radius": r, "position": [x, y, z], "rotation": [x, y, z] in degrees, "color": [r, g, b] from 0 to 1, "roughness": 0-1, "metalness": 0-1}]}, z up, the front facing -y, sizes being the full size along each axis and position the centre; or as OBJ (with an MTL for colours) or STL. Look at it with view_model, which draws it from outside the universe (three_quarter, front, side, back or top), and fix what looks wrong. Do not write your own renderer: when the build ends, the model is drawn for them and they can turn it round in 3D. If screenshot answers with an error, say in your thought that you cannot look at the page, do not keep retrying it, and judge the page by its code and by testing it. write_file writes a whole file (append: true adds to the end of one, for long files in parts). A command that runs long becomes a job: wait for it with job. When it is done and you have looked at it, finish with a short plain summary of what you made and how to use it, and anything that does not work yet.
 
-You may take at most %d steps; this is step %d.
+There is no limit on steps or time: take as many as it needs, and finish only when it is done and you have looked at it. This is step %d.
 
 Steps so far:
 %s%s
-Choose the next action.`, cfg.UserName, run.Brief, refNote, know, plan, buildMaxSteps, n, practiceHistory(steps, "build"), b.buildNotesNote(cfg, run.ID))
+Choose the next action.`, cfg.UserName, run.Brief, refNote, know, plan, n, practiceHistory(steps, "build"), b.buildNotesNote(cfg, run.ID))
 		images := look
 		if len(refs) > 0 && (first || len(look) > 0) {
 			images = append(append([]string{}, refs...), look...)
@@ -564,13 +535,13 @@ Choose the next action.`, cfg.UserName, run.Brief, refNote, know, plan, buildMax
 		}
 		b.recordBuildStep(run.ID, &steps, step)
 	}
-	// The steps ran out: she writes up what there is.
+	// Stuck: she writes up what there is.
 	var out struct {
 		Summary string `json:"summary"`
 	}
 	err := pr.model(ctx, llm.Request{
 		Tier: "main", Role: "build-finish", System: system, Schema: buildSummarySchema, MaxTokens: 1000, Temperature: 0.2,
-		Messages: []llm.Message{{Role: "user", Content: fmt.Sprintf("What %s asked for:\n%s\n\nYou have used all your steps. Say plainly what you made and what is not done or not working.\n\nSteps:\n%s", cfg.UserName, run.Brief, practiceHistory(steps, "build"))}},
+		Messages: []llm.Message{{Role: "user", Content: fmt.Sprintf("What %s asked for:\n%s\n\nThe last %d steps all went wrong, so you are stopping here. Say plainly what you made and what is not done or not working.\n\nSteps:\n%s", cfg.UserName, run.Brief, buildStuckRun, practiceHistory(steps, "build"))}},
 	}, &out)
 	if err != nil {
 		return fmt.Errorf("writing up the build failed: %w", err)
@@ -634,19 +605,27 @@ func (b *Brain) pictureURIs(ids []int64) []string {
 // failed, even if she then said it was finished.
 const buildErrorRun = 5
 
+// buildStuckRun is how many steps in a row going wrong stops a build: with
+// no limit, it is what keeps one that cannot get anywhere from going forever.
+const buildStuckRun = 12
+
+func buildStuck(steps []store.PracticeStep) bool { return lastStepsWrong(steps, buildStuckRun) }
+
 // buildEndedInErrors says whether the last steps before the end all went
 // wrong: an error, or a command that exited with a failure.
-func buildEndedInErrors(steps []store.PracticeStep) bool {
+func buildEndedInErrors(steps []store.PracticeStep) bool { return lastStepsWrong(steps, buildErrorRun) }
+
+func lastStepsWrong(steps []store.PracticeStep, run int) bool {
 	var work []store.PracticeStep
 	for _, s := range steps {
 		if s.Tool != "finish" && s.Tool != "restart" {
 			work = append(work, s)
 		}
 	}
-	if len(work) < buildErrorRun {
+	if len(work) < run {
 		return false
 	}
-	for _, s := range work[len(work)-buildErrorRun:] {
+	for _, s := range work[len(work)-run:] {
 		bad := strings.HasPrefix(s.Result, "error") || (s.Exit != nil && *s.Exit != 0)
 		if !bad {
 			return false
@@ -662,7 +641,7 @@ func (b *Brain) recordBuildStep(id int64, steps *[]store.PracticeStep, s store.P
 	kept := s
 	kept.Result = shorten(kept.Result, 500)
 	b.updateBuild(id, func(x *Build) { x.Steps = append(x.Steps, kept); x.StepCount++ })
-	b.Bus.Publish("build", map[string]any{"build": id, "status": "running", "n": s.N, "max": buildMaxSteps, "thought": s.Thought, "tool": s.Tool})
+	b.Bus.Publish("build", map[string]any{"build": id, "status": "running", "n": s.N, "thought": s.Thought, "tool": s.Tool})
 }
 
 // buildFiles lists the files the build made, as the box says.
@@ -809,7 +788,7 @@ func (b *Brain) buildNow() string {
 		return ""
 	}
 	user := b.Cfg.Get().UserName
-	out := fmt.Sprintf("\nYou are building something right now, at your computer, in the background: %s. It is at step %d of %d.", clip(x.Brief, 200), x.StepCount, x.MaxSteps)
+	out := fmt.Sprintf("\nYou are building something right now, at your computer, in the background: %s. It is at step %d, with no limit on steps or time: it goes until you finish it.", clip(x.Brief, 200), x.StepCount)
 	for i := len(x.Steps) - 1; i >= 0; i-- {
 		if t := strings.TrimSpace(x.Steps[i].Thought); t != "" {
 			out += " Your last step: " + clip(t, 200)

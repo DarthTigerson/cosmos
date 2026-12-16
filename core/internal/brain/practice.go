@@ -31,6 +31,7 @@ const (
 	practiceResultLimit = 4000  // of one tool result, in a prompt and in the record
 	practiceWriteChunk  = 60000 // the most universe_write_file takes in one call
 	practiceFullSteps   = 6     // recent steps shown in full; older ones as one line
+	practiceLineSteps   = 40    // older steps shown as one line; any before them are counted
 	practiceDiffLimit   = 400 << 10
 	practiceMaxLessons  = 8
 )
@@ -377,6 +378,11 @@ func practiceHistory(steps []store.PracticeStep, phase string) string {
 		return "(nothing yet)"
 	}
 	var sb strings.Builder
+	if skip := len(mine) - practiceFullSteps - practiceLineSteps; skip > 0 {
+		// A long build: the earliest steps are only counted.
+		fmt.Fprintf(&sb, "(%d earlier steps left out)\n", skip)
+		mine = mine[skip:]
+	}
 	for i, s := range mine {
 		what := s.Tool
 		switch {

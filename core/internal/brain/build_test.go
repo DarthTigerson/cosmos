@@ -167,13 +167,19 @@ func TestBuildOneAtATimeAndCancel(t *testing.T) {
 	}
 }
 
-func TestBuildStepLimitForcesAWriteUp(t *testing.T) {
-	step := `{"thought":"more","action":{"tool":"exec","command":"ls"}}`
+func TestAStuckBuildStopsAndWritesUp(t *testing.T) {
+	step := `{"thought":"more","action":{"tool":"exec","command":"false"}}`
 	script := []string{}
-	for i := 0; i < buildMaxSteps; i++ {
+	for i := 0; i < buildStuckRun+5; i++ {
 		script = append(script, step)
 	}
 	r := newBuildRig(t, script)
+	r.u.Run = func(cmd string) ExecResult {
+		if strings.HasPrefix(cmd, "find ") {
+			return ExecResult{Output: "index.html\n"}
+		}
+		return ExecResult{Output: "no", Code: 1}
+	}
 	r.fake.Handlers["build-finish"] = func(llm.Request) (string, error) {
 		return `{"summary":"Only half done."}`, nil
 	}
@@ -182,12 +188,25 @@ func TestBuildStepLimitForcesAWriteUp(t *testing.T) {
 	}
 	r.wait(t)
 	x := r.b.Builds()[0]
-	if x.Status != "done" || x.StepCount != buildMaxSteps || x.Summary != "Only half done." {
+	if x.Status != "failed" || x.StepCount != buildStuckRun || x.Summary != "Only half done." {
 		t.Fatalf("build = %+v", x)
 	}
-	evs, _ := r.b.S.RecentEvents(5, "initiative")
-	if len(evs) != 1 || !strings.Contains(evs[0].Text, "I have no screenshot") {
-		t.Fatalf("follow-up = %+v", evs)
+}
+
+func TestABuildHasNoStepLimit(t *testing.T) {
+	step := `{"thought":"more","action":{"tool":"exec","command":"ls"}}`
+	script := []string{}
+	for i := 0; i < 60; i++ {
+		script = append(script, step)
+	}
+	script = append(script, `{"thought":"done","action":{"tool":"finish","summary":"All of it."}}`)
+	r := newBuildRig(t, script)
+	if _, err := r.b.BuildStart(context.Background(), "a page"); err != nil {
+		t.Fatal(err)
+	}
+	r.wait(t)
+	if x := r.b.Builds()[0]; x.Status != "done" || x.StepCount != 61 || x.Summary != "All of it." {
+		t.Fatalf("build = %+v", x)
 	}
 }
 
@@ -496,25 +515,6 @@ func TestABuildPlansFirstWithWhatSheKnows(t *testing.T) {
 	}
 	if !strings.Contains(prompts[1], "Your plan (plan.md)") || !strings.Contains(prompts[1], "body: roundedBox size [54.7, 1.2, 41]") {
 		t.Fatalf("later steps should be shown the plan:\n%s", prompts[1])
-	}
-}
-
-func TestTimeAsleepDoesNotCountAgainstABuild(t *testing.T) {
-	r := newBuildRig(t, happyScript)
-	defer func(m, tick time.Duration) { buildMaxTime, buildClockTick = m, tick }(buildMaxTime, buildClockTick)
-	buildMaxTime, buildClockTick = 30*time.Millisecond, time.Millisecond
-	r.b.S.Set("state", "asleep")
-	if _, err := r.b.BuildStart(context.Background(), "a page"); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(150 * time.Millisecond)
-	if r.b.BuildActive() == 0 {
-		t.Fatalf("asleep, the build should wait, not run out of time: %+v", r.b.Builds()[0])
-	}
-	r.b.BuildCancel()
-	r.wait(t)
-	if b := r.b.Builds()[0]; b.Status != "cancelled" || strings.Contains(b.Error, "longer than") {
-		t.Fatalf("build = %+v", b)
 	}
 }
 
