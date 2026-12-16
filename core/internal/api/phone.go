@@ -162,6 +162,22 @@ func (s *Server) phoneHandler() http.Handler {
 	mux.HandleFunc("GET /api/faces/{id}", s.phoneAuth(s.getFace))
 	mux.HandleFunc("POST /api/faces/groups/{id}", s.phoneAuth(s.answerFaces))
 	mux.HandleFunc("POST /api/faces/maybe/{id}", s.phoneAuth(s.answerMaybe))
+	// Her pastimes from a distance: putting something on her TV, her
+	// voice, and her books and podcasts to see and to ask her to read or
+	// listen to. Adding books or feeds and connecting Jellyfin stay on the
+	// Mac.
+	mux.HandleFunc("GET /api/jellyfin/search", s.phoneAuth(s.jellyfinSearch))
+	mux.HandleFunc("GET /api/jellyfin/image/{itemId}", s.phoneAuth(s.jellyfinImage))
+	mux.HandleFunc("POST /api/tv/play", s.phoneAuth(s.tvPlay))
+	mux.HandleFunc("GET /api/voices", s.phoneAuth(s.voices))
+	mux.HandleFunc("PUT /api/voices", s.phoneAuth(s.setVoice))
+	mux.HandleFunc("GET /api/books", s.phoneAuth(s.books))
+	mux.HandleFunc("GET /api/books/{id}/cover", s.phoneAuth(s.bookCover))
+	mux.HandleFunc("POST /api/books/{id}/read", s.phoneAuth(s.readBook))
+	mux.HandleFunc("GET /api/podcasts", s.phoneAuth(s.podcasts))
+	mux.HandleFunc("GET /api/podcasts/feeds/{id}/art", s.phoneAuth(s.feedArt))
+	mux.HandleFunc("GET /api/podcasts/feeds/{id}/episodes", s.phoneAuth(s.feedEpisodes))
+	mux.HandleFunc("POST /api/podcasts/episodes/{id}/listen", s.phoneAuth(s.listenToEpisode))
 	s.watchForPushes()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
