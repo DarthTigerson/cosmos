@@ -183,6 +183,16 @@ func (b *Brain) peoplePicture(name string) (map[string]any, error) {
 		return map[string]any{"picture_of": p.Name, "taken": f.At.Format("2 January 2006"),
 			"note": fmt.Sprintf("Your own picture of %s, from when you saw them through the camera, is with your reply and you can see it. Say only what is in it.", p.Name)}, nil
 	}
+	// One the user showed her, when the face tracker never caught them.
+	if m, ok := b.momentOf(p.ID); ok {
+		if img, ok := b.S.GetImage(m.Image); ok {
+			if data, err := os.ReadFile(img.Path); err == nil {
+				b.sendPicture(img.ID, data, "your memory")
+				return map[string]any{"picture_of": p.Name, "taken": m.At.Format("2 January 2006"),
+					"note": fmt.Sprintf("Your own picture of %s, from when %s showed them to you through the camera, is with your reply and you can see it. Say only what is in it.", p.Name, b.Cfg.Get().UserName)}, nil
+			}
+		}
+	}
 	return map[string]any{"picture_of": p.Name, "found": false, "note": "You have no picture of " + p.Name + " yet: you have not seen them through the camera. Say so."}, nil
 }
 

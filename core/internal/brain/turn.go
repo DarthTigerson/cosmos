@@ -1954,6 +1954,8 @@ func (b *Brain) HandleMessage(ctx context.Context, text string) (Reply, error) {
 		job(func() { b.afterReply(bctx, cfg, p.Intent, text, facts, userEv, sess.ID, run) })
 		job(func() { b.notePromise(bctx, cfg, text, replyEv.Text, facts) })
 		job(func() { b.capture(bctx, text, conversation(cfg, lastFew(recent, 3)), userEv.ID) })
+		// After capture, so someone named for the first time is known.
+		job(func() { b.keepMoment(bctx, cfg, text, saidOf(ctx).Seen, sess.ID) })
 		job(func() { b.embedMissing(bctx) })
 		job(func() { b.nameSession(bctx, cfg, sess.ID) })
 		// One other open session without a summary gets its line now,
