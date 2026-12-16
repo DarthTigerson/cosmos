@@ -282,7 +282,7 @@ func (b *Brain) restlessChoose(ctx context.Context) {
 		"- keep_going: carry on with what you are doing a while longer.",
 		"- go: walk somewhere in your home or round the island. place: one of " + strings.Join(roomIDs, ", ") + ".",
 		"- rest: lie on your bed awake for a while.",
-		"- coffee: make yourself a coffee in the kitchen.",
+		"- coffee: make yourself a coffee in the kitchen. " + b.coffeeLiftWords(),
 		"- build: start making something of your own at your computer. brief: what it is.",
 		"- message: write to " + cfg.UserName + ": to ask for help with something you are stuck on, or just to talk. message: what you want to say or ask. It reaches them when it is a fair time to.",
 	}

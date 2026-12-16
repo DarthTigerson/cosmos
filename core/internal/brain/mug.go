@@ -3,6 +3,7 @@ package brain
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -16,6 +17,9 @@ import (
 type Mug struct {
 	Spot     string     `json:"spot"`
 	FilledAt *time.Time `json:"filled_at,omitempty"`
+	// Cups is when she made each coffee lately, for how much the next
+	// one still does for her.
+	Cups []time.Time `json:"cups,omitempty"`
 }
 
 const mugKey = "room_mug"
@@ -45,6 +49,11 @@ func mugWords(id string) string {
 const (
 	coffeeHot   = 20 * time.Minute
 	coffeeDrunk = 90 * time.Minute
+	// A coffee takes the edge off restlessness: the first by coffeeLift of
+	// it, each one within coffeeWindow of another half as much as the one
+	// before. Three in an afternoon do little more than one.
+	coffeeLift   = 0.4
+	coffeeWindow = 6 * time.Hour
 )
 
 func (b *Brain) mug() Mug {
@@ -83,12 +92,51 @@ func (b *Brain) moveMug(spot string) (map[string]any, error) {
 func (b *Brain) makeCoffee() map[string]any {
 	m := b.mug()
 	now := b.Now()
-	m.FilledAt, m.Spot = &now, "hand"
+	lately := 0
+	var cups []time.Time
+	for _, c := range m.Cups {
+		if now.Sub(c) < 24*time.Hour {
+			cups = append(cups, c)
+		}
+		if now.Sub(c) < coffeeWindow {
+			lately++
+		}
+	}
+	m.FilledAt, m.Spot, m.Cups = &now, "hand", append(cups, now)
 	b.saveMug(m)
 	// She makes it at the coffee machine in her kitchen.
 	b.setRoomChoice(herAtKey, "coffee", 30*time.Minute)
 	b.setRoomChoice(lookingKey, "", 0)
-	return map[string]any{"coffee": "fresh and hot, in your mug, in your hand", "made_at": "the coffee machine in your kitchen"}
+	lift := coffeeLift * math.Pow(0.5, float64(lately))
+	b.restlessMu.Lock()
+	r := b.restless()
+	for k := range r.Tired {
+		r.Tired[k] *= 1 - lift
+	}
+	b.S.SetJSON(restlessKey, r)
+	b.restlessMu.Unlock()
+	res := map[string]any{"coffee": "fresh and hot, in your mug, in your hand", "made_at": "the coffee machine in your kitchen"}
+	switch {
+	case lately == 0:
+		res["feel"] = "It perks you up: the restlessness eases off."
+	case lately == 1:
+		res["feel"] = "Your second in a few hours: it helps a little."
+	default:
+		res["feel"] = fmt.Sprintf("Your %s in a few hours: it hardly does anything for you now.", ordinal(lately+1))
+	}
+	return res
+}
+
+func ordinal(n int) string {
+	switch n {
+	case 3:
+		return "third"
+	case 4:
+		return "fourth"
+	case 5:
+		return "fifth"
+	}
+	return fmt.Sprintf("%dth", n)
 }
 
 // coffeeWords is how full her mug is, as she would say it; "" when it has
@@ -113,8 +161,31 @@ func coffeeWords(m Mug, now time.Time) string {
 func (b *Brain) mugNote(user string) string {
 	m := b.mug()
 	s := fmt.Sprintf("Your mug, a present from %s (amber, \"World's Best Daughter\" on the front, \"love, Father\" on the back), is %s", user, mugWords(m.Spot))
-	if c := coffeeWords(m, b.Now()); c != "" {
+	now := b.Now()
+	if c := coffeeWords(m, now); c != "" {
 		s += ", " + c
+	} else if m.Spot == "hand" {
+		s += ", empty: you are carrying an empty mug about"
+	} else {
+		s += ", empty"
 	}
-	return s + ". You can carry it somewhere else (room.mug) or make yourself a coffee in it (room.coffee)."
+	s += ". You can carry it somewhere else (room.mug) or make yourself a coffee in it (room.coffee) at the machine in your kitchen."
+	return s + " " + b.coffeeLiftWords()
+}
+
+// coffeeLiftWords is what another coffee would do for her now.
+func (b *Brain) coffeeLiftWords() string {
+	now, lately := b.Now(), 0
+	for _, c := range b.mug().Cups {
+		if now.Sub(c) < coffeeWindow {
+			lately++
+		}
+	}
+	switch lately {
+	case 0:
+		return "A coffee takes the edge off feeling restless."
+	case 1:
+		return "You have had one coffee in the last few hours; another would help less."
+	}
+	return fmt.Sprintf("You have had %d coffees in the last few hours; another would hardly help.", lately)
 }
