@@ -275,19 +275,32 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
       g.add(sprig)
     }
     // Curtains, gathered at each side. Each hangs from a pivot at the rod,
-    // so the wind can swing it.
+    // so the wind can swing it. The cloth is a half cylinder bulging into the
+    // room; its edges (the back) stand 3 cm off the wall, clear of the picture
+    // rail, and each hangs beside the frame and the sill, not in them. The wind
+    // only ever swings it further into the room (roomStage).
+    const back = 0.035
+    // The kitchen's counter and its shelf stand under and beside the window,
+    // so its curtains hang wider and stop just above the counter top.
+    const kitchen = room.def.name === 'kitchen'
+    const gather = kitchen ? 0.5 : 0.33
+    const drop = kitchen ? H - 0.1 - 0.98 : H - 0.35
     for (const s of [-1, 1]) {
       const pivot = new THREE.Group()
-      pivot.position.set(s * (w / 2 + 0.2), H - 0.1, 0.1)
-      const c = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, H - 0.35, 14, 1, true, 0, Math.PI), curtainMat)
-      c.rotation.y = Math.PI / 2
-      c.position.y = -(H - 0.35) / 2
+      // Beside the sill (which runs 0.15 past the opening), and 3 cm off a side wall.
+      const px = Math.min(room.def.w - 0.18, Math.max(0.18, g.position.x + s * (w / 2 + gather))) - g.position.x
+      pivot.position.set(px, H - 0.1, back)
+      const c = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, drop, 14, 1, true, 0, Math.PI), curtainMat)
+      c.rotation.y = -Math.PI / 2
+      c.position.y = -drop / 2
       c.castShadow = true
       pivot.add(c)
       g.add(pivot)
       room.curtains.push(pivot)
     }
-    cyl(0.015, 0.015, w + 0.8, mat.brass, 0, H - 0.08, 0.12, g).rotation.z = Math.PI / 2
+    // The rod stops short of a side wall.
+    const rod0 = Math.max(0.03, g.position.x - w / 2 - gather - 0.2), rod1 = Math.min(room.def.w - 0.03, g.position.x + w / 2 + gather + 0.2)
+    cyl(0.015, 0.015, rod1 - rod0, mat.brass, (rod0 + rod1) / 2 - g.position.x, H - 0.08, back + 0.07, g).rotation.z = Math.PI / 2
     room.window = g
   }
 
@@ -352,7 +365,8 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(W, D), mat.ceiling)
     ceiling.rotation.x = Math.PI / 2
     ceiling.position.set(W / 2, ROOM_H, D / 2)
-    ceiling.receiveShadow = true
+    // The roof keeps the sun out but at the windows.
+    ceiling.castShadow = ceiling.receiveShadow = true
     ceiling.visible = false
     room.group.add(ceiling)
     room.ceiling = ceiling
@@ -688,7 +702,7 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     const shadeMat = M(0xf2e2c4, { emissive: 0xffb86a, emissiveIntensity: 0.6, roughness: 1, side: THREE.DoubleSide })
     shadesBed.push(shadeMat)
     cyl(0.11, 0.16, 0.18, shadeMat, 0, 0.86, 0, n).castShadow = false
-    bedLamp = new THREE.PointLight(0xffb56b, 3.2, 5, 1.6)
+    bedLamp = new THREE.PointLight(0xffb56b, 3.8, 6, 2)
     bedLamp.position.set(0, 0.86, 0)
     bedLamp.castShadow = true
     bedLamp.shadow.mapSize.set(1024, 1024)
@@ -991,18 +1005,21 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
   }
 
   // ---------- light ----------
-  const hemi = new THREE.HemisphereLight(0x9fb4e8, 0x2a1d14, 0.35)
+  // The ground colour stands for the light thrown back by the floor.
+  const hemi = new THREE.HemisphereLight(0x9fb4e8, 0x7a6858, 0.35)
   scene.add(hemi)
   // The sun comes in at the current room's window (enter puts it there).
   const sun = new THREE.DirectionalLight(0x9db8ff, 1.1)
   scene.add(sun, sun.target)
   sun.castShadow = true
-  sun.shadow.mapSize.set(2048, 2048)
-  sun.shadow.bias = -0.0008
-  sun.shadow.normalBias = 0.03
+  // The shadow camera is fitted to the house each time the sun moves (roomStage
+  // lightRig); the window's patch of light depends on the walls casting.
+  sun.shadow.mapSize.set(3072, 3072)
+  sun.shadow.bias = -0.0004
+  sun.shadow.normalBias = 0.02
   Object.assign(sun.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 0.5, far: 14 })
   // One lamp light, hung in the current room's lamp.
-  const floorLamp = new THREE.PointLight(0xffb870, 3.4, 6, 1.5)
+  const floorLamp = new THREE.PointLight(0xffb870, 4.2, 7, 2)
   floorLamp.castShadow = true
   floorLamp.shadow.mapSize.set(1024, 1024)
   floorLamp.shadow.bias = -0.004
@@ -1029,6 +1046,7 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
       floorLamp.position.copy(room.lamp)
       const win = room.def.window
       const cx = win ? (win.x0 + win.x1) / 2 : room.def.w / 2
+      // Until the stage points it, from the south at the window.
       sun.position.set(cx + 0.75, 4, -4)
       sun.target.position.set(cx - 0.85, 0, room.def.d / 2 + 0.2)
     },

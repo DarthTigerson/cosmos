@@ -9,7 +9,7 @@ import type { Watching } from './sight'
 import { sentences, Speaker } from './speech'
 import { shownFor } from './feelings'
 import type { RoomStage } from '../room/roomStage'
-import { setRoomEyes, setRoomSlot, useRoomShared } from '../room/shared'
+import { setRoomCam, setRoomSlot, useRoomShared } from '../room/shared'
 import { setHerSpeaking } from './herVoice'
 
 type Ear = 'off' | 'listening' | 'hearing' | 'writing'
@@ -62,6 +62,7 @@ export function Avatar({ state, working, onSay, view, mindCount, readOut, onRead
   // The room's shared stage, once it is up; this feeds it her mouth, her face
   // and what her camera sees.
   const roomNow = useRoomShared()
+  const camTitle = { third: 'Third person \u2014 click for first person (her eyes)', first: 'First person (her eyes) \u2014 click for god view', god: 'God view (WASD, Q/E, drag, scroll for speed; F or Esc leaves) \u2014 click for third person' }[roomNow.cam]
   const stage = useRef<RoomStage | null>(null)
   stage.current = roomNow.stage
   const speaker = useRef<Speaker | null>(null)
@@ -455,8 +456,8 @@ export function Avatar({ state, working, onSay, view, mindCount, readOut, onRead
         <SenseIcon name="see" off={!seeing} />
         {seeing && <i className="her-sense-live" aria-hidden="true" />}
       </button>
-      <button type="button" className={`her-sense ${roomNow.eyes ? 'on' : ''}`} aria-pressed={roomNow.eyes} aria-label={roomNow.eyes ? 'Stop seeing through her eyes' : 'See through her eyes'} title={roomNow.eyes ? 'Stop seeing through her eyes' : 'See through her eyes'} onClick={() => setRoomEyes(!roomNow.eyes)}>
-        <SenseIcon name="eyes" off={!roomNow.eyes} />
+      <button type="button" className={`her-sense ${roomNow.cam !== 'third' ? 'on' : ''}`} aria-label={camTitle} title={camTitle} onClick={() => setRoomCam(CAM_NEXT[roomNow.cam])}>
+        <SenseIcon name={roomNow.cam === 'third' ? 'third' : roomNow.cam === 'first' ? 'eyes' : 'god'} off={false} />
       </button>
     </div>
   )
@@ -551,8 +552,10 @@ export function Avatar({ state, working, onSay, view, mindCount, readOut, onRead
   )
 }
 
-// The three buttons' icons: crossed out while off.
-function SenseIcon({ name, off }: { name: 'voice' | 'listen' | 'see' | 'eyes'; off: boolean }) {
+const CAM_NEXT = { third: 'first', first: 'god', god: 'third' } as const
+
+// The buttons' icons: crossed out while off.
+function SenseIcon({ name, off }: { name: 'voice' | 'listen' | 'see' | 'eyes' | 'third' | 'god'; off: boolean }) {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       {name === 'voice' && (
@@ -573,6 +576,18 @@ function SenseIcon({ name, off }: { name: 'voice' | 'listen' | 'see' | 'eyes'; o
           <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H14a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 14 18H4.5A1.5 1.5 0 0 1 3 16.5z" />
           <path d="M15.5 10.5 21 7.5v9l-5.5-3" />
           {off && <path d="M3 3l18 18" />}
+        </>
+      )}
+      {name === 'third' && (
+        <>
+          <circle cx="12" cy="7" r="3" />
+          <path d="M6 20v-3a6 6 0 0 1 12 0v3" />
+        </>
+      )}
+      {name === 'god' && (
+        <>
+          <path d="M12 3 4 7v6l8 4 8-4V7z" />
+          <path d="M4 7l8 4 8-4M12 11v10" />
         </>
       )}
       {name === 'eyes' && (

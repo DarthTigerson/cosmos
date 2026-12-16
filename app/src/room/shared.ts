@@ -12,9 +12,13 @@ interface Shared {
   ready: boolean
   // Seeing the room through her eyes; kept here so a new stage takes it up.
   eyes: boolean
+  // Third person, first person (her eyes) or god (the free camera).
+  cam: CamMode
 }
 
-let now: Shared = { slot: null, stage: null, ready: false, eyes: false }
+export type CamMode = 'third' | 'first' | 'god'
+
+let now: Shared = { slot: null, stage: null, ready: false, eyes: false, cam: 'third' }
 const subs = new Set<() => void>()
 
 function set(next: Partial<Shared>) {
@@ -25,13 +29,18 @@ function set(next: Partial<Shared>) {
 // The element the room's canvas should sit in; null when it is leaving.
 export const setRoomSlot = (slot: HTMLElement | null) => set({ slot })
 export const setRoomStage = (stage: RoomStage | null) => {
-  stage?.setEyes(now.eyes)
+  if (stage) {
+    stage.setCam(now.cam)
+    // The F and Escape keys change it from inside the stage.
+    stage.onCam = (cam) => set({ cam, eyes: cam === 'first' })
+  }
   set({ stage, ready: false })
 }
-export const setRoomEyes = (eyes: boolean) => {
-  now.stage?.setEyes(eyes)
-  set({ eyes })
+export const setRoomCam = (cam: CamMode) => {
+  now.stage?.setCam(cam)
+  set({ cam, eyes: cam === 'first' })
 }
+export const setRoomEyes = (eyes: boolean) => setRoomCam(eyes ? 'first' : 'third')
 export const setRoomReady = (ready: boolean) => set({ ready })
 export const roomShared = () => now
 

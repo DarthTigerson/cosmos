@@ -8,7 +8,7 @@ import { ease, type Face, FaceLayer, type Mouth } from '../avatar/stage'
 import type { Seen } from '../avatar/sight'
 import { type Built, buildRoom, frameShift, houseFrame } from './furniture'
 import { type Island, buildIsland } from './island'
-import { BUILT, DEFAULT_PLACE, FIXED, HOUSE, PLAN, ROOMS, doorTo, homeOf, insideDoor, roomOf, route, type RoomName } from './house'
+import { ROOM_H, BUILT, DEFAULT_PLACE, FIXED, HOUSE, PLAN, ROOMS, doorTo, homeOf, insideDoor, roomOf, route, type RoomName } from './house'
 import { Life, Saccades } from './life'
 import { Behaviour, type Inputs, type World } from './behaviour'
 import { Body } from './body'
@@ -22,7 +22,8 @@ import { ClipBank, type ClipName, SPECS } from './clips'
 import { Navigator, type Pt, type Rect } from './paths'
 import type { Grip, RoomActivity, ShelfBook, Sun, TVNow } from '../types'
 import { ARMCHAIR, type Place, frameOf, sideOf, spotOf } from './places'
-import { type Outside, SkyDome, type SkyKind, coverOf, paintSky, phaseAt } from './weather'
+import { type Outside, MOON_DIR, SkyDome, type SkyKind, coverOf, paintSky, phaseAt, sunAt } from './weather'
+import { AoPipeline } from './ao'
 
 // The room is a small home of her abilities: every object is something she
 // can really do. Thomas can orbit it and click things; her figure stands at
@@ -94,6 +95,18 @@ export class RoomStage {
   private envRoom = new RoomEnvironment()
   private tags = new Map<RoomId, CSS2DObject>()
   private ray = new THREE.Raycaster()
+  // 'god' is the free camera: fly round and inspect the house.
+  private cam: 'third' | 'first' | 'god' = 'third'
+  private fly = { yaw: 0, pitch: 0, speed: 2.5, keys: new Set<string>(), drag: false }
+  private hover = false
+  // Soft contact shadow (ao.ts); none when motion is reduced.
+  private ao: AoPipeline | null = null
+  // What the sunlit patch gives back to the room, and where the sun's shadow
+  // camera was last fitted.
+  private bounce = new THREE.PointLight(0xffd7a0, 0, 4.5, 2)
+  private sunKey = ''
+  // Told when the camera mode changes on its own (the F or Escape key).
+  onCam: (cam: 'third' | 'first' | 'god') => void = () => {}
   private reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
   // Materials swapped for a tinted copy when picked, kept to restore and free.
   private tinted = new Map<THREE.Mesh, { original: THREE.Material; hex: number }>()
@@ -222,6 +235,8 @@ export class RoomStage {
     this.scene.environmentIntensity = 0.25
 
     this.built = buildRoom(this.scene)
+    this.scene.add(this.bounce)
+    if (!this.reduced) this.ao = new AoPipeline(this.renderer)
     // The sky is a dome round the camera (SkyDome); below its rim, the haze
     // over the sea, whose colour follows the sky (applyWeather).
     this.scene.fog = new THREE.Fog(0x0b0e17, 40, 170)
@@ -269,9 +284,15 @@ export class RoomStage {
     this.controls.addEventListener('start', () => this.smart.userStart())
     this.controls.addEventListener('end', () => this.smart.userEnd())
 
+    host.addEventListener('pointerenter', this.onEnter)
+    host.addEventListener('pointerleave', this.onLeave)
+    window.addEventListener('keydown', this.onKey)
+    window.addEventListener('keyup', this.onKeyUp)
+    window.addEventListener('blur', this.onBlur)
     this.renderer.domElement.addEventListener('pointerdown', this.onDown)
     this.renderer.domElement.addEventListener('pointerup', this.onUp)
     this.renderer.domElement.addEventListener('pointermove', this.onMove)
+    this.renderer.domElement.addEventListener('wheel', this.onWheel, { passive: false })
     this.resize = new ResizeObserver(() => this.fit())
     this.resize.observe(host)
     this.fit()
@@ -387,16 +408,28 @@ export class RoomStage {
 
   private onDown = (e: PointerEvent) => {
     this.down = { x: e.clientX, y: e.clientY }
+    if (this.cam === 'god') {
+      this.fly.drag = true
+      this.renderer.domElement.setPointerCapture(e.pointerId)
+    }
   }
 
   // A click is a press and release that did not travel; a drag is an orbit.
   private onUp = (e: PointerEvent) => {
-    if (this.view !== 'room' || Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) > 5) return
+    this.fly.drag = false
+    if (this.view !== 'room' || this.cam === 'god' || Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) > 5) return
     const id = this.idAt(e)
     if (id) this.onPick(id)
   }
 
   private onMove = (e: PointerEvent) => {
+    if (this.cam === 'god') {
+      if (this.fly.drag) {
+        this.fly.yaw -= e.movementX * 0.004
+        this.fly.pitch = THREE.MathUtils.clamp(this.fly.pitch - e.movementY * 0.004, -1.5, 1.5)
+      }
+      return
+    }
     const over = e.buttons || this.view !== 'room' ? false : this.idAt(e) !== null
     if (over !== this.hovered) {
       this.hovered = over
@@ -1577,14 +1610,24 @@ export class RoomStage {
     b.flash.opacity = flash * 0.7
 
     const L = b.lights
-    // The window's light: moonlight, daylight, or the low warm sun; clouds
-    // dim it.
-    const lightNight = new THREE.Color(0x9db8ff)
-    const lightDay = new THREE.Color(0xfff1dc)
-    L.sun.color.copy(lightNight).lerp(lightDay, day).lerp(new THREE.Color(0xffb77a), warm * 0.6)
-    L.sun.intensity = lerp(1.1, 3.2, day) * (1 - 0.75 * c) + warm * 0.8 * (1 - c) + flash * 4
-    L.hemi.color.set(0x9fb4e8).lerp(new THREE.Color(0xcfe0ff), day)
-    L.hemi.intensity = lerp(0.35, 1.0, day) * (1 - 0.2 * c) + flash * 1.2
+    // The window's light: the sun where it really is in the sky (the dome's
+    // own maths), or the moon at night, dim and blue; clouds dim it. Near
+    // dawn and dusk the weight of each goes through zero before the light
+    // changes sides, so it never jumps.
+    const sunUp = day >= 0.2
+    const dir = (sunUp ? sunAt(p, this.sunV) : this.sunV.copy(MOON_DIR))
+    dir.y = Math.max(0.1, dir.y)
+    dir.normalize()
+    const sunW = THREE.MathUtils.smoothstep(day, 0.2, 0.5)
+    const moonW = 1 - THREE.MathUtils.smoothstep(day, 0.02, 0.2)
+    const sunI = (5.5 + warm * 1.2) * sunW * (1 - 0.9 * c)
+    if (sunUp) L.sun.color.set(0xfff1dc).lerp(this.amber, warm * 0.6)
+    else L.sun.color.set(0x9db8ff)
+    L.sun.intensity = (sunUp ? sunI : 0.9 * moonW * (1 - 0.6 * c)) + flash * 4
+    this.fitSun(dir)
+    this.bounceFrom(dir, sunUp ? sunI : 0, warm)
+    L.hemi.color.set(0x9fb4e8).lerp(this.skyDay, day)
+    L.hemi.intensity = lerp(0.3, 1.5, day) * (1 + 0.25 * c) + flash * 1.2
     this.renderer.toneMappingExposure = lerp(1.05, 0.95, day)
     // The haze and the sea: night blue to a pale day, greyed by cloud, warm at
     // the ends of the day; a flash of lightning lights them.
@@ -1630,6 +1673,66 @@ export class RoomStage {
     this.renderer.toneMappingExposure += 0.35 * (1 - lit) * (1 - day)
   }
 
+  private sunV = new THREE.Vector3()
+  private amber = new THREE.Color(0xffb77a)
+  private skyDay = new THREE.Color(0xcfe0ff)
+
+  // Points the sun's shadow camera along the light and fits it to the whole
+  // house (all the rooms are drawn, so the walls of the others shade this one
+  // too). Done only when the light or the room changes.
+  private fitSun(dir: THREE.Vector3) {
+    const key = `${this.built.current}|${dir.x.toFixed(3)}|${dir.y.toFixed(3)}|${dir.z.toFixed(3)}`
+    if (key === this.sunKey) return
+    this.sunKey = key
+    const sun = this.built.lights.sun
+    const pts: THREE.Vector3[] = []
+    for (const name of BUILT) {
+      const r = this.built.rooms[name]
+      if (!r || r.def.open) continue
+      r.group.updateWorldMatrix(true, false)
+      for (const x of [0, r.def.w]) for (const y of [0, ROOM_H]) for (const z of [0, r.def.d]) pts.push(r.group.localToWorld(new THREE.Vector3(x, y, z)))
+    }
+    const centre = new THREE.Box3().setFromPoints(pts).getCenter(new THREE.Vector3())
+    sun.position.copy(centre).addScaledVector(dir, 40)
+    sun.target.position.copy(centre)
+    sun.updateMatrixWorld()
+    sun.target.updateMatrixWorld()
+    const cam = sun.shadow.camera
+    cam.position.copy(sun.position)
+    cam.lookAt(centre)
+    cam.updateMatrixWorld()
+    const inv = cam.matrixWorld.clone().invert()
+    const lo = new THREE.Vector3(Infinity, Infinity, Infinity), hi = lo.clone().negate()
+    for (const p of pts) {
+      p.applyMatrix4(inv)
+      lo.min(p)
+      hi.max(p)
+    }
+    Object.assign(cam, { left: lo.x - 0.3, right: hi.x + 0.3, bottom: lo.y - 0.3, top: hi.y + 0.3, near: Math.max(0.5, -hi.z - 1), far: -lo.z + 1 })
+    cam.updateProjectionMatrix()
+  }
+
+  // The patch of sun on the floor gives some light back to the room: a soft
+  // point light where the beam through the window lands.
+  private bounceFrom(dir: THREE.Vector3, sunI: number, warm: number) {
+    const r = this.built.rooms[this.built.current]
+    const win = r.def.window
+    if (!win || sunI <= 0.01) {
+      this.bounce.intensity = 0
+      return
+    }
+    const at = new THREE.Vector3((win.x0 + win.x1) / 2, (win.y0 + win.y1) / 2, 0)
+    r.group.updateWorldMatrix(true, false)
+    const w = r.group.localToWorld(at.clone())
+    // The beam runs from the window along -dir; to the floor.
+    const t = (w.y - 0.1) / dir.y
+    const floor = r.group.worldToLocal(w.addScaledVector(dir, -t))
+    floor.set(THREE.MathUtils.clamp(floor.x, 0.5, r.def.w - 0.5), 0.9, THREE.MathUtils.clamp(floor.z, 0.5, r.def.d - 0.5))
+    this.bounce.position.copy(r.group.localToWorld(floor))
+    this.bounce.color.set(0xffe4bd).lerp(this.amber, warm * 0.5)
+    this.bounce.intensity = sunI * 0.5
+  }
+
   // Rain or snow, over the island round the house.
   private fallFor(kind: SkyKind) {
     const o = this.outside
@@ -1667,7 +1770,9 @@ export class RoomStage {
       // Curtains lean in the wind a little.
       const wind = Math.min(1, (this.outside?.wind_kph ?? 0) / 50)
       b.curtains.forEach((c, i) => {
-        c.rotation.x = Math.sin(t * 0.7 + i * 1.3) * (0.006 + wind * 0.05) + wind * 0.02
+        // Only into the room: a negative turn about x swings the hem away
+        // from the wall, a positive one would push it through.
+        c.rotation.x = -(0.5 + 0.5 * Math.sin(t * 0.7 + i * 1.3)) * (0.012 + wind * 0.05) - wind * 0.02
       })
     }
 
@@ -1767,21 +1872,29 @@ export class RoomStage {
     // While another screen is open her room is hidden: she carries on, but
     // nothing is drawn.
     if (this.host.clientWidth < 2) return
-    this.renderer.render(this.scene, this.camera)
+    this.draw()
     this.labels.render(this.scene, this.camera)
+  }
+
+  // The picture: through the occlusion pass when there is one.
+  draw() {
+    if (this.ao) this.ao.render(this.scene, this.camera)
+    else this.renderer.render(this.scene, this.camera)
   }
 
   // The walls the camera is outside of, and the walls she is outside of
   // (in the rooms she is not in), fade away, as in The Sims: from behind
   // her or from high above, what is in front of the camera is cut away and
   // the house shows. A wall takes its window, curtains and doors with it.
-  // Gone, it does not cast a shadow.
+  // Gone, it still casts its shadow.
   private fadeWalls(dt: number) {
     const inv = new THREE.Matrix4()
     const c = new THREE.Vector3()
     const h = new THREE.Vector3()
     const fig = this.figure()
     const outside = !!ROOMS[this.built.current].open
+    // The free camera sees real walls: nothing is cut away.
+    const real = this.cam === 'god'
     for (const name of BUILT) {
       const room = this.built.rooms[name]
       if (!room) continue
@@ -1791,7 +1904,8 @@ export class RoomStage {
       const def = ROOMS[name]
       for (const w of room.walls) {
         let out: boolean
-        if (outside) {
+        if (real) out = false
+        else if (outside) {
           // Out in the garden she and the camera are both outside the house:
           // a wall goes only when it stands between them.
           const a = w.axis === 'x' ? c.x : c.z, b = w.axis === 'x' ? h.x : h.z
@@ -1806,14 +1920,14 @@ export class RoomStage {
         w.show += ((out ? 0 : 1) - w.show) * (1 - Math.exp(-14 * dt))
         if (Math.abs(w.show - (out ? 0 : 1)) < 0.01) w.show = out ? 0 : 1
         const solid = w.show > 0.99
+        // A wall that is cut away is not drawn but still stands for the light:
+        // the sun comes in at the window and nowhere else, whatever the camera.
+        const gone = w.show <= 0.02
         for (const m of w.mats) {
           m.opacity = w.show
           m.transparent = !solid
           m.depthWrite = solid
-        }
-        for (const m of w.meshes) {
-          m.visible = w.show > 0.02
-          m.castShadow = w.show > 0.5
+          m.colorWrite = !gone
         }
         for (const x of w.extras) x.visible = w.show > 0.5
       }
@@ -1845,6 +1959,7 @@ export class RoomStage {
   // or stands in always stays.
   private occlude(key: string, objs: THREE.Object3D[], chest: THREE.Vector3, feet: THREE.Vector3, far: number, dt: number) {
     const show = (v: boolean) => objs.forEach((o) => (o.visible = v))
+    if (this.cam === 'god') return show(true)
     this.occBox.makeEmpty()
     for (const o of objs) this.occBox.expandByObject(o)
     if (this.occBox.containsPoint(chest) || this.occBox.containsPoint(feet)) {
@@ -1873,7 +1988,7 @@ export class RoomStage {
   // from its wardrobe, and flat things flickered. Close up and through her
   // eyes it stays at 5 cm.
   private fitNear() {
-    const near = this.eyes ? 0.05 : THREE.MathUtils.clamp(this.camera.position.distanceTo(this.controls.target) * 0.03, 0.05, 0.6)
+    const near = this.eyes || this.cam === 'god' ? 0.05 : THREE.MathUtils.clamp(this.camera.position.distanceTo(this.controls.target) * 0.03, 0.05, 0.6)
     if (Math.abs(near - this.camera.near) < 0.01) return
     this.camera.near = near
     this.camera.updateProjectionMatrix()
@@ -1888,10 +2003,11 @@ export class RoomStage {
       this.applyScreens()
     }
     this.monitor.update(dt)
-    this.smart.update(dt, this.subject(), this.camera, this.controls.target)
+    if (this.cam === 'god') this.flyCamera(dt)
+    else this.smart.update(dt, this.subject(), this.camera, this.controls.target)
     if (this.eyes) this.throughHerEyes(dt)
     this.fadeWalls(dt)
-    if (!this.smart.driving && !this.eyes) {
+    if (!this.smart.driving && !this.eyes && this.cam !== 'god') {
       this.controls.update()
       this.smart.clampManual(this.camera)
     }
@@ -1899,10 +2015,100 @@ export class RoomStage {
     this.skyDome.follow(this.camera)
   }
 
+  // ---------- the free camera ----------
+
+  get freeCam() { return this.cam === 'god' }
+  setFreeCam(on: boolean) { this.setCam(on ? 'god' : 'third') }
+  camMode() { return this.cam }
+
+  // Third person is the smart camera, first person her eyes, god the free
+  // camera. (setView is the room/laptop view, a different thing.)
+  setCam(cam: 'third' | 'first' | 'god') {
+    if (cam === this.cam) return
+    const was = this.cam
+    this.cam = cam
+    this.applyEyes(cam === 'first')
+    const god = cam === 'god'
+    this.smart.frozen = god
+    if (god) {
+      // Start from where the camera is, looking the way it looks.
+      const e = new THREE.Euler().setFromQuaternion(this.camera.quaternion, 'YXZ')
+      this.fly.yaw = e.y
+      this.fly.pitch = e.x
+      this.fly.keys.clear()
+      this.camera.near = 0.05
+      this.camera.updateProjectionMatrix()
+    } else if (was === 'god') {
+      this.fly.drag = false
+      this.fly.keys.clear()
+      this.wake()
+    }
+    this.controls.enabled = !god && cam !== 'first' && this.view === 'room' && !this.smart.enabled
+    this.labels.domElement.style.display = god || cam === 'first' || this.view !== 'room' ? 'none' : ''
+    this.renderer.domElement.style.cursor = god ? 'grab' : ''
+    this.onCam(cam)
+  }
+
+  // Back from the free camera: the pieces that step aside are judged afresh.
+  private wake() {
+    this.occClear.clear()
+  }
+
+  private typing_(e: KeyboardEvent) {
+    const t = e.target as HTMLElement | null
+    return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)
+  }
+  private onEnter = () => { this.hover = true }
+  private onLeave = () => { this.hover = false }
+  private onBlur = () => { this.fly.keys.clear() }
+  private onKey = (e: KeyboardEvent) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || this.typing_(e) || this.view !== 'room' || this.host.clientWidth < 2) return
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key
+    if (k === 'f' && (this.hover || this.cam === 'god')) {
+      this.setCam(this.cam === 'god' ? 'third' : 'god')
+      return e.preventDefault()
+    }
+    if (this.cam !== 'god') return
+    if (k === 'Escape') return this.setCam('third')
+    if ('wasdqe '.includes(k) || k.startsWith('Arrow') || k === 'Shift') {
+      this.fly.keys.add(k)
+      e.preventDefault()
+    }
+  }
+  private onKeyUp = (e: KeyboardEvent) => {
+    this.fly.keys.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key)
+  }
+  // The mouse wheel sets how fast the free camera flies.
+  private onWheel = (e: WheelEvent) => {
+    if (this.cam !== 'god') return
+    e.preventDefault()
+    this.fly.speed = THREE.MathUtils.clamp(this.fly.speed * Math.exp(-e.deltaY * 0.002), 0.3, 20)
+  }
+
+  private flyCamera(dt: number) {
+    const f = this.fly, k = f.keys
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(f.pitch, f.yaw, 0, 'YXZ'))
+    this.camera.quaternion.copy(q)
+    const move = new THREE.Vector3(
+      (k.has('d') || k.has('ArrowRight') ? 1 : 0) - (k.has('a') || k.has('ArrowLeft') ? 1 : 0),
+      0,
+      (k.has('s') || k.has('ArrowDown') ? 1 : 0) - (k.has('w') || k.has('ArrowUp') ? 1 : 0),
+    )
+    if (move.lengthSq()) this.camera.position.addScaledVector(move.normalize().applyQuaternion(q), f.speed * dt)
+    const up = (k.has('e') || k.has(' ') ? 1 : 0) - (k.has('q') || k.has('Shift') ? 1 : 0)
+    this.camera.position.y += up * f.speed * dt
+    // The orbit target follows in front, so leaving picks up from here.
+    this.controls.target.copy(this.camera.position).addScaledVector(new THREE.Vector3(0, 0, -1).applyQuaternion(q), 3)
+  }
+
   // Through her eyes: the camera sits just in front of her face and turns with
   // her head, smoothed a little so her breathing and nods do not shake it.
   // Her head is folded away so it does not fill the picture.
   setEyes(on: boolean) {
+    this.setCam(on ? 'first' : this.cam === 'first' ? 'third' : this.cam)
+  }
+
+  private applyEyes(on: boolean) {
     if (on === this.eyes) return
     this.eyes = on
     this.controls.enabled = !on && this.view === 'room' && !this.smart.enabled
@@ -1991,14 +2197,21 @@ export class RoomStage {
   dispose() {
     this.disposed = true
     this.skyDome.dispose()
+    this.ao?.dispose()
     this.smart.dispose()
     this.monitor.dispose()
     cancelAnimationFrame(this.raf)
     this.resize.disconnect()
     const el = this.renderer.domElement
+    this.host.removeEventListener('pointerenter', this.onEnter)
+    this.host.removeEventListener('pointerleave', this.onLeave)
+    window.removeEventListener('keydown', this.onKey)
+    window.removeEventListener('keyup', this.onKeyUp)
+    window.removeEventListener('blur', this.onBlur)
     el.removeEventListener('pointerdown', this.onDown)
     el.removeEventListener('pointerup', this.onUp)
     el.removeEventListener('pointermove', this.onMove)
+    el.removeEventListener('wheel', this.onWheel)
     this.controls.dispose()
     this.dropFeed()
     this.dropTv()

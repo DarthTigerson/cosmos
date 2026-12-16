@@ -174,6 +174,15 @@ export function paintSky(tex: THREE.CanvasTexture, p: Phase, sky: SkyKind, cover
 // the sun and the moon are discs of their own, the sun crossing from the
 // east (+x) over the south (-z, where the sunlight comes in from) to the
 // west, the moon high in the south.
+// Where the sun is in the sky at this hour, as a unit vector from the room
+// (+x east, -z south, y up): the dome draws the disc here and the room's
+// light comes from here, so the two agree. The moon stands high in the south.
+export function sunAt(p: Phase, out = new THREE.Vector3()): THREE.Vector3 {
+  const k = Math.min(1, Math.max(0, (p.hour - (p.sun.rise - 1)) / (p.sun.set - p.sun.rise + 2.25)))
+  return out.set(Math.cos(Math.PI * k), 0.05 + Math.sin(Math.PI * k) * 0.75, -Math.sin(Math.PI * k) * 0.8).normalize()
+}
+export const MOON_DIR = new THREE.Vector3(0.35, 0.6, -0.72).normalize()
+
 export class SkyDome {
   readonly group = new THREE.Group()
   private tex = skyTexture()
@@ -215,7 +224,7 @@ export class SkyDome {
     }, 22)
     for (const o of [dome, this.sun, this.moon]) o.renderOrder = -1000
     this.group.add(dome, this.sun, this.moon)
-    this.place(this.moon, 0.35, 0.6, -0.72)
+    this.place(this.moon, MOON_DIR.x, MOON_DIR.y, MOON_DIR.z)
   }
 
   private place(o: THREE.Object3D, x: number, y: number, z: number) {
@@ -226,9 +235,9 @@ export class SkyDome {
     paintSky(this.tex, p, sky, cover, true)
     const dark = 1 - p.day
     ;(this.moon.material as THREE.SpriteMaterial).opacity = dark > 0.05 && (sky === 'clear' || sky === 'cloudy') ? dark * (1 - cover * 0.8) : 0
-    const k = Math.min(1, Math.max(0, (p.hour - (p.sun.rise - 1)) / (p.sun.set - p.sun.rise + 2.25)))
     ;(this.sun.material as THREE.SpriteMaterial).opacity = p.day > 0.05 && cover < 0.7 ? 1 - cover : 0
-    this.place(this.sun, Math.cos(Math.PI * k), 0.05 + Math.sin(Math.PI * k) * 0.75, -Math.sin(Math.PI * k) * 0.8)
+    const d = sunAt(p)
+    this.place(this.sun, d.x, d.y, d.z)
   }
 
   // Kept centred on the camera, so it is never reached.

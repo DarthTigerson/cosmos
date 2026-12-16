@@ -75,6 +75,8 @@ const ZOOM_KEY = 'cosmos.room.zoom'
 
 export class SmartCamera {
   enabled = true
+  // The free camera has the mouse: the follow camera takes no drag or wheel.
+  frozen = false
   // The follow camera: the user's look-around offsets and zoom (0 close
   // behind her, 1 high above the house), eased.
   private yawOff = 0
@@ -239,7 +241,7 @@ export class SmartCamera {
   // ---- looking around: drag and scroll ----
 
   private following() {
-    return this.enabled && this.shot !== 'laptop'
+    return this.enabled && !this.frozen && this.shot !== 'laptop'
   }
 
   private onDown = (e: PointerEvent) => {
