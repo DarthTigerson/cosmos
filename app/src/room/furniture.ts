@@ -49,6 +49,9 @@ export interface RoomBuilt {
   // What stands in the way on its floor besides the movable things.
   rounds: { x: number; z: number; r: number }[]
   blocks: { x0: number; x1: number; z0: number; z1: number }[]
+  // Its ceiling: hidden in the cutaway, shown when she looks through her own
+  // eyes, so looking up she sees the room's ceiling and not the sky.
+  ceiling: THREE.Mesh | null
 }
 
 export interface Built {
@@ -122,6 +125,7 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     floor: M(0xffffff, { map: woodTex, roughness: 0.62 }),
     wall: M(0xffffff, { map: wallTex, roughness: 0.95 }),
     trim: M(0xd9d2c2, { roughness: 0.5 }),
+    ceiling: M(0xeee8dc, { roughness: 0.95 }),
     oak: M(0x8a5a35, { roughness: 0.55 }),
     walnut: M(0x4a2f22, { roughness: 0.5 }),
     paint: M(0x2c3550, { roughness: 0.6 }),
@@ -349,6 +353,13 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     floor.position.set(W / 2, 0, D / 2)
     floor.receiveShadow = true
     room.group.add(floor)
+    const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(W, D), mat.ceiling)
+    ceiling.rotation.x = Math.PI / 2
+    ceiling.position.set(W / 2, ROOM_H, D / 2)
+    ceiling.receiveShadow = true
+    ceiling.visible = false
+    room.group.add(ceiling)
+    room.ceiling = ceiling
     box(W, 0.12, D, mat.walnut, W / 2, -0.061, D / 2, room.group, false)
     // The holes in each wall, as [from, to, bottom, top] along it.
     const holes: Record<'back' | 'front' | 'left' | 'right', [number, number, number, number][]> = { back: [], front: [], left: [], right: [] }
@@ -466,7 +477,7 @@ export function buildRoom(scene: THREE.Scene, first: RoomName = 'study'): Built 
     group.name = name
     group.visible = false
     scene.add(group)
-    rooms[name] = { def, group, walls: [], window: null, curtains: [], lamp: new THREE.Vector3(0.32, 1.55, 0.34), doors: {}, rounds: [], blocks: [] }
+    rooms[name] = { def, group, walls: [], window: null, curtains: [], lamp: new THREE.Vector3(0.32, 1.55, 0.34), doors: {}, rounds: [], blocks: [], ceiling: null }
     here = group
     buildShell(rooms[name])
   }
