@@ -69,7 +69,7 @@ func (r *buildRig) waitTalk(t *testing.T) {
 func newTalkRig(t *testing.T, answers ...string) (*buildRig, *fakeClaude) {
 	t.Helper()
 	r := newBuildRig(t, happyScript)
-	if _, err := r.b.startBuilding(context.Background(), "a site with a simple game"); err != nil {
+	if _, err := r.b.startBuilding(context.Background(), "a site with a simple game", 0); err != nil {
 		t.Fatal(err)
 	}
 	r.wait(t)

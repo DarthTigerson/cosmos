@@ -31,7 +31,9 @@ type StepCall struct {
 	From        string `json:"from,omitempty"`
 	To          string `json:"to,omitempty"`
 	ID          int64  `json:"id,omitempty"`
-	URL         string `json:"url,omitempty"`
+	// Hours is the time limit she gives a build; 0 is none.
+	Hours float64 `json:"hours,omitempty"`
+	URL   string  `json:"url,omitempty"`
 	// Args carries the arguments of a connected (MCP) tool, in the shape
 	// that tool asks for.
 	Args  json.RawMessage `json:"args,omitempty"`
@@ -39,7 +41,7 @@ type StepCall struct {
 	Items []string        `json:"items,omitempty"`
 }
 
-var toolNames = []string{"weather.now", "memory.search", "people.find", "calendar.list", "calendar.find", "calendar.add", "calendar.remove", "web.search", "web.read", "web.picture", "people.picture", "lists.add", "lists.show", "lists.done", "lists.remove", "podcasts.heard", "podcasts.listen", "podcasts.find", "books.read", "self.check", "room.go", "room.look", "room.move", "wardrobe.wear", "room.rest", "room.mug", "room.coffee", "tv.play", "tv.stop", "tv.find", "sleep.now", "workshop.build", "workshop.ask_claude", "workshop.screensaver", "workshop.show", "workshop.stop", "workshop.improve"}
+var toolNames = []string{"weather.now", "memory.search", "people.find", "calendar.list", "calendar.find", "calendar.add", "calendar.remove", "web.search", "web.read", "web.picture", "people.picture", "lists.add", "lists.show", "lists.done", "lists.remove", "podcasts.heard", "podcasts.listen", "podcasts.find", "books.read", "self.check", "room.go", "room.look", "room.move", "wardrobe.wear", "room.rest", "room.mug", "room.coffee", "tv.play", "tv.stop", "tv.find", "sleep.now", "workshop.build", "workshop.ask_claude", "workshop.screensaver", "workshop.show", "workshop.stop", "workshop.improve", "workshop.limit"}
 
 const toolHelp = `- weather.now: the weather now, today and tomorrow for a place, compared with her own log of recent days. Args: place (leave empty for the home location).
 - memory.search: look up what she remembers. Args: query.
@@ -64,9 +66,10 @@ const toolHelp = `- weather.now: the weather now, today and tomorrow for a place
 - tv.stop: turn off what is playing on her TV, when they ask her to stop it or turn it off. No args.
 - tv.find: list what the library has that matches, without playing it, when they ask what there is to watch or whether something is there. Args: query.
 - sleep.now: go to bed and sleep now, when they ask her to go to sleep or say goodnight and tell her to sleep. After this reply she walks to bed, sleeps, and stays asleep until they talk to her again. No args.
-- workshop.build: build something new for them (a web page, a small game, a tool, a 3D model) from nothing, in a sealed universe, on her computer, in the background. It takes a while: she says she has started and will show it in this chat when it is done. Use it when they ask her to build, make or code something. While a build is going, it also takes their fixes and changes for it: they go into that build, no new one starts. Args: brief (what to build, in their words, with what they said about how it should look and work).
+- workshop.build: build something new for them (a web page, a small game, a tool, a 3D model) from nothing, in a sealed universe, on her computer, in the background. It takes a while: she says she has started and will show it in this chat when it is done. Use it when they ask her to build, make or code something. While a build is going, it also takes their fixes and changes for it: they go into that build, no new one starts. Args: brief (what to build, in their words, with what they said about how it should look and work); hours (optional: a time limit she gives it, of her awake time, from 0.25 up to 168, a week; leave it out or 0 for no limit, so it goes until it is done).
 - workshop.ask_claude: ask Claude, the AI coding assistant they build Cosmos with, about the newest thing she built (Claude is not them). Only that build goes to Claude: its brief, files, screenshots and her summary, never her memories or anyone she knows. The answer comes later, in a conversation of its own called "With Claude" that they can read. Use it when they ask her to ask Claude, or to get Claude's view on her build. Args: query (her question to Claude about the build, in her own words).
-- workshop.improve: work more on her newest build: fix it, change it, take in what Claude or they said about it. It starts from that build's files, with Claude's review and their notes, so nothing is redone from scratch. Use it when they ask her to keep working on it, fix or change something in it, or take in feedback. Args: brief (what to change, with what Claude and they said); id (optional: the number of an earlier build to go back to and improve instead, when they say so).
+- workshop.improve: work more on her newest build: fix it, change it, take in what Claude or they said about it. It starts from that build's files, with Claude's review and their notes, so nothing is redone from scratch. Use it when they ask her to keep working on it, fix or change something in it, or take in feedback. Args: brief (what to change, with what Claude and they said); id (optional: the number of an earlier build to go back to and improve instead, when they say so); hours (optional: a time limit, as for workshop.build).
+- workshop.limit: set, change or take away the time limit on the build she has going, when they ask her to or when she wants to. Time already spent on it counts. Args: hours (from 0.25 up to 168, a week; 0 for no limit).
 - workshop.stop: stop the build she has going, when they ask her to stop or leave it. What is made so far is kept. No args.
 - workshop.show: show them the 3D models in her newest build (shapes JSON, OBJ or STL files): each is drawn from outside her universe and the picture goes under her reply, where they can click it to turn the model round in 3D. She sees the pictures as she writes. Use it when they ask to see, or for screenshots or pictures of, something 3D she built. No args.
 - workshop.screensaver: put the page from her newest build on her desk monitor as her screensaver, shown whenever nobody is using it. Only a page drawn on a canvas works. Use it when they ask her to use what she built as her screensaver, or when she wants to herself. No args.
@@ -212,13 +215,16 @@ func (b *Brain) runTool(ctx context.Context, c StepCall) (any, error) {
 		return b.selfCheck(ctx)
 
 	case "workshop.build":
-		return b.startBuilding(ctx, c.Brief)
+		return b.startBuilding(ctx, c.Brief, c.Hours)
 
 	case "workshop.screensaver":
 		return b.useAsScreensaver(ctx, c.ID)
 
 	case "workshop.improve":
-		return b.improveBuilding(ctx, c.Brief, c.ID)
+		return b.improveBuilding(ctx, c.Brief, c.ID, c.Hours)
+
+	case "workshop.limit":
+		return b.limitBuilding(c.Hours)
 
 	case "workshop.stop":
 		return b.stopBuilding()

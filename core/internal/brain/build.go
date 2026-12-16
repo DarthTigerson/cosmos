@@ -22,8 +22,10 @@ import (
 // empty universe, and a bounded loop of plan, write files, serve, look
 // at it, fix. When it ends she says so in the chat with a short summary,
 // the files and the screenshots. Nothing leaves the universe by itself;
-// only the user can copy files out. A build has no step or time limit: it
-// goes until she finishes it, she or the user stops it, or it is stuck.
+// only the user can copy files out. A build has no step limit, and a time
+// limit only when she gives it one (workshop.limit, up to a week): it goes
+// until she finishes it, she or the user stops it, its time is up, or it
+// is stuck.
 
 const (
 	buildKeepRuns  = 20 // builds remembered
@@ -48,12 +50,16 @@ type Build struct {
 	// From is the build this one improves, whose files it starts from.
 	From int64 `json:"from,omitempty"`
 	// Notes are what the user said about it while it was being built.
-	Notes      []BuildNote          `json:"notes,omitempty"`
-	Steps      []store.PracticeStep `json:"steps"`
-	StepCount  int                  `json:"step_count"`
-	MaxSteps   int                  `json:"max_steps,omitempty"` // only on builds from when there was a limit
-	StartedAt  time.Time            `json:"started_at"`
-	FinishedAt time.Time            `json:"finished_at"`
+	Notes     []BuildNote          `json:"notes,omitempty"`
+	Steps     []store.PracticeStep `json:"steps"`
+	StepCount int                  `json:"step_count"`
+	// LimitMin is the time limit she gave it, in minutes of her awake
+	// time; 0 is none. SpentSec is the awake time it has had so far.
+	LimitMin   int       `json:"limit_min,omitempty"`
+	SpentSec   int64     `json:"spent_sec,omitempty"`
+	MaxSteps   int       `json:"max_steps,omitempty"` // only on builds from when there was a limit
+	StartedAt  time.Time `json:"started_at"`
+	FinishedAt time.Time `json:"finished_at"`
 }
 
 // BuildNote is something the user said while a build was going, taken in
@@ -295,8 +301,38 @@ func (b *Brain) buildStart(ctx context.Context, brief string, from int64) (Build
 
 // launchBuild runs a build in the background. Callers hold the lock.
 func (b *Brain) launchBuild(ctx context.Context, run Build) {
-	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	runCtx, stop := context.WithCancelCause(context.WithoutCancel(ctx))
+	cancel := func() { stop(context.Canceled) }
 	b.build.active, b.build.cancel = run.ID, cancel
+	// Her limit, when she gave one, counts only the time she is awake:
+	// asleep, the build waits. It is read each tick, so she can change it.
+	go func() {
+		spent := time.Duration(run.SpentSec) * time.Second
+		saved := spent
+		for {
+			select {
+			case <-runCtx.Done():
+				return
+			case <-time.After(buildClockTick):
+			}
+			if b.S.Get("state") == "asleep" {
+				continue
+			}
+			spent += buildClockStep
+			var cur Build
+			if spent-saved >= time.Minute {
+				saved = spent
+				cur = b.updateBuild(run.ID, func(x *Build) { x.SpentSec = int64(spent / time.Second) })
+			} else {
+				cur, _ = b.BuildByID(run.ID)
+			}
+			if cur.LimitMin > 0 && spent >= time.Duration(cur.LimitMin)*time.Minute {
+				b.updateBuild(run.ID, func(x *Build) { x.SpentSec = int64(spent / time.Second) })
+				stop(context.DeadlineExceeded)
+				return
+			}
+		}
+	}()
 	b.Bus.Publish("build", map[string]any{"build": run.ID, "status": "running", "n": run.StepCount})
 	b.bg.Add(1)
 	go func() {
@@ -338,6 +374,9 @@ func (b *Brain) runBuild(ctx context.Context, run Build) {
 		status, msg = "failed", err.Error()
 		if ctx.Err() != nil {
 			status, msg = "cancelled", "stopped before it was finished"
+			if errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
+				msg = "it reached the time limit I gave it"
+			}
 		}
 	}
 	// The files so far, whatever happened: they are what there is to show.
@@ -429,11 +468,11 @@ func (b *Brain) buildWork(ctx context.Context, pr *practiceRunner, run Build) er
 
 How to work. Write the files: for a web page use plain index.html, style.css and script.js, so it works when opened from a folder. Make it good-looking: a clear layout, a considered colour palette, readable type, spacing, small transitions; and make it work. Serve it with "nohup python3 -m http.server 8000 > /tmp/serve.log 2>&1 &" followed by "sleep 1", then use screenshot on http://localhost:8000 and look at what it really looks like. Test logic you can run with node or python. When something looks or works wrong, fix it and look again. Write files with write_file, never with echo, printf or a heredoc in exec: shell quoting breaks on quotes and newlines. Use exec for short plain commands only. For a 3D model (an object, a piece of furniture, a figure), write it as a shapes JSON file: {"name": "...", "parts": [{"name": "...", "shape": "box|roundedBox|cylinder|cone|sphere", "size": [x, y, z], "radius": r, "position": [x, y, z], "rotation": [x, y, z] in degrees, "color": [r, g, b] from 0 to 1, "roughness": 0-1, "metalness": 0-1}]}, z up, the front facing -y, sizes being the full size along each axis and position the centre; or as OBJ (with an MTL for colours) or STL. Look at it with view_model, which draws it from outside the universe (three_quarter, front, side, back or top), and fix what looks wrong. Do not write your own renderer: when the build ends, the model is drawn for them and they can turn it round in 3D. If screenshot answers with an error, say in your thought that you cannot look at the page, do not keep retrying it, and judge the page by its code and by testing it. write_file writes a whole file (append: true adds to the end of one, for long files in parts). A command that runs long becomes a job: wait for it with job. When it is done and you have looked at it, finish with a short plain summary of what you made and how to use it, and anything that does not work yet.
 
-There is no limit on steps or time: take as many as it needs, and finish only when it is done and you have looked at it. This is step %d.
+%s Finish only when it is done and you have looked at it. This is step %d.
 
 Steps so far:
 %s%s
-Choose the next action.`, cfg.UserName, run.Brief, refNote, know, plan, n, practiceHistory(steps, "build"), b.buildNotesNote(cfg, run.ID))
+Choose the next action.`, cfg.UserName, run.Brief, refNote, know, plan, b.buildLimitNote(run.ID), n, practiceHistory(steps, "build"), b.buildNotesNote(cfg, run.ID))
 		images := look
 		if len(refs) > 0 && (first || len(look) > 0) {
 			images = append(append([]string{}, refs...), look...)
@@ -604,6 +643,63 @@ func (b *Brain) pictureURIs(ids []int64) []string {
 // buildErrorRun is how many steps in a row going wrong means the build
 // failed, even if she then said it was finished.
 const buildErrorRun = 5
+
+// A build's time limit is counted every buildClockTick, and may be up to
+// buildMaxLimit. buildClockStep is the time each tick counts (a test
+// makes it count faster).
+var buildClockTick, buildClockStep = 5 * time.Second, 5 * time.Second
+
+const buildMaxLimit = 7 * 24 * time.Hour
+
+// setBuildLimit gives a build a time limit of hours of her awake time, or
+// none for 0. It is kept within a quarter of an hour and a week.
+func (b *Brain) setBuildLimit(id int64, hours float64) Build {
+	m := 0
+	if hours > 0 {
+		d := time.Duration(hours * float64(time.Hour))
+		m = int(max(15*time.Minute, min(d, buildMaxLimit)) / time.Minute)
+	}
+	return b.updateBuild(id, func(x *Build) { x.LimitMin = m })
+}
+
+// buildLimitWords says a build's limit as she would.
+func buildLimitWords(x Build) string {
+	if x.LimitMin <= 0 {
+		return "It has no time limit: it goes until you finish it."
+	}
+	limit := time.Duration(x.LimitMin) * time.Minute
+	left := limit - time.Duration(x.SpentSec)*time.Second
+	return fmt.Sprintf("You gave it a time limit of %s of your awake time; about %s of it is left.", durationWords(limit), durationWords(max(0, left)))
+}
+
+func (b *Brain) buildLimitNote(id int64) string {
+	x, _ := b.BuildByID(id)
+	return buildLimitWords(x) + " There is no limit on steps."
+}
+
+// durationWords is a length of time in round words.
+func durationWords(d time.Duration) string {
+	switch {
+	case d >= 48*time.Hour:
+		return fmt.Sprintf("%.0f days", d.Hours()/24)
+	case d >= 2*time.Hour:
+		return fmt.Sprintf("%.0f hours", d.Hours())
+	case d >= time.Hour:
+		return fmt.Sprintf("%.1f hours", d.Hours())
+	default:
+		return fmt.Sprintf("%d minutes", int(d.Minutes()))
+	}
+}
+
+// limitBuilding is the workshop.limit tool.
+func (b *Brain) limitBuilding(hours float64) (any, error) {
+	id := b.BuildActive()
+	if id == 0 {
+		return map[string]any{"set": false, "note": "You have no build going, so there is nothing to give a limit. Say so plainly; a limit can be given when one starts."}, nil
+	}
+	x := b.setBuildLimit(id, hours)
+	return map[string]any{"set": true, "build_id": id, "limit": buildLimitWords(x)}, nil
+}
 
 // buildStuckRun is how many steps in a row going wrong stops a build: with
 // no limit, it is what keeps one that cannot get anywhere from going forever.
@@ -788,7 +884,7 @@ func (b *Brain) buildNow() string {
 		return ""
 	}
 	user := b.Cfg.Get().UserName
-	out := fmt.Sprintf("\nYou are building something right now, at your computer, in the background: %s. It is at step %d, with no limit on steps or time: it goes until you finish it.", clip(x.Brief, 200), x.StepCount)
+	out := fmt.Sprintf("\nYou are building something right now, at your computer, in the background: %s. It is at step %d. %s", clip(x.Brief, 200), x.StepCount, buildLimitWords(x))
 	for i := len(x.Steps) - 1; i >= 0; i-- {
 		if t := strings.TrimSpace(x.Steps[i].Thought); t != "" {
 			out += " Your last step: " + clip(t, 200)
@@ -798,18 +894,22 @@ func (b *Brain) buildNow() string {
 	if len(x.Notes) > 0 {
 		out += fmt.Sprintf(" %s's notes on it (%d) are part of it.", user, len(x.Notes))
 	}
-	return out + " When " + user + " asks for changes to it, they go into this build; when they ask you to stop it, stop it with workshop.stop. You will show it in this chat when it is done."
+	return out + " When " + user + " asks for changes to it, they go into this build; when they ask you to stop it, stop it with workshop.stop; you can set, change or take away its time limit with workshop.limit. You will show it in this chat when it is done."
 }
 
 // startBuilding is the workshop.build tool. While a build is going, what
 // they ask for goes into that one instead: fixes, changes, more detail.
-func (b *Brain) startBuilding(ctx context.Context, brief string) (any, error) {
+func (b *Brain) startBuilding(ctx context.Context, brief string, hours float64) (any, error) {
 	if b.BuildActive() != 0 {
 		if run, err := b.BuildNote(brief); err == nil {
+			if hours > 0 {
+				run = b.setBuildLimit(run.ID, hours)
+			}
 			return map[string]any{
 				"added_to_running_build": true,
 				"build_id":               run.ID,
 				"steps_so_far":           run.StepCount,
+				"limit":                  buildLimitWords(run),
 				"note":                   "You are already building it. What they said has gone into that build, which takes it in from its next step; no new build was started. Say plainly that you are working it in now, and that you will show it in this chat when it is done.",
 			}, nil
 		}
@@ -818,10 +918,12 @@ func (b *Brain) startBuilding(ctx context.Context, brief string) (any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("I cannot start building: %w", err)
 	}
+	run = b.setBuildLimit(run.ID, hours)
 	return map[string]any{
 		"started":  true,
 		"build_id": run.ID,
 		"brief":    run.Brief,
+		"limit":    buildLimitWords(run),
 		"note":     "The build has only just started and runs in the background; nothing is made yet. Say plainly that you have started and will show it in this chat when it is done. Do not describe what it will look like as if it existed.",
 	}, nil
 }

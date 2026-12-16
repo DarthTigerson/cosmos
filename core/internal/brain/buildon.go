@@ -25,10 +25,10 @@ const (
 
 // improveBuilding is the workshop.improve tool: the newest build, or the
 // one numbered id.
-func (b *Brain) improveBuilding(ctx context.Context, brief string, id int64) (any, error) {
+func (b *Brain) improveBuilding(ctx context.Context, brief string, id int64, hours float64) (any, error) {
 	if b.BuildActive() != 0 {
 		// Changes to what she is making now go into it.
-		return b.startBuilding(ctx, brief)
+		return b.startBuilding(ctx, brief, hours)
 	}
 	prev, ok := b.buildToShow(id)
 	if !ok {
@@ -44,11 +44,13 @@ func (b *Brain) improveBuilding(ctx context.Context, brief string, id int64) (an
 	if err != nil {
 		return nil, fmt.Errorf("I cannot start building: %w", err)
 	}
+	run = b.setBuildLimit(run.ID, hours)
 	return map[string]any{
 		"started":  true,
 		"build_id": run.ID,
 		"improves": prev.ID,
 		"brief":    run.Brief,
+		"limit":    buildLimitWords(run),
 		"note":     "You are working on what you built before: its files, Claude's review and what they said come with it. Say plainly that you have started on the changes and will show it in this chat when it is done. Do not describe it as finished.",
 	}, nil
 }

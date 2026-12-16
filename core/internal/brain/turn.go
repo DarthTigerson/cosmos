@@ -223,6 +223,7 @@ func (b *Brain) routeSystem(cfg config.Config) string {
 		`"can you show me screenshots of the model you made?" -> {"intent":"self","mode":"once","steps":[{"tool":"workshop.show"}]}`,
 		`"you can stop building for now" -> {"intent":"self","mode":"once","steps":[{"tool":"workshop.stop"}]}`,
 		`"keep working on it, the chin is still too short" -> {"intent":"self","mode":"once","steps":[{"tool":"workshop.improve","brief":"make the chin taller, as Claude said"}]}`,
+		`"give yourself two days for it" -> {"intent":"self","mode":"once","steps":[{"tool":"workshop.limit","hours":48}]}`,
 		`"go back to build 3 and fix the colours there" -> {"intent":"self","mode":"once","steps":[{"tool":"workshop.improve","brief":"fix the colours","id":3}]}`,
 		`"ask Claude what he thinks of your screensaver" -> {"intent":"self","mode":"once","steps":[{"tool":"workshop.ask_claude","query":"I built a screensaver for my desk monitor. What would you improve?"}]}`,
 		`"go to sleep, goodnight" -> {"intent":"self","mode":"once","steps":[{"tool":"sleep.now"}]}`,

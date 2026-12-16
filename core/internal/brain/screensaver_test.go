@@ -10,7 +10,7 @@ import (
 
 func TestScreensaverComesFromHerNewestBuild(t *testing.T) {
 	r := newBuildRig(t, happyScript)
-	if _, err := r.b.startBuilding(context.Background(), "a clock"); err != nil {
+	if _, err := r.b.startBuilding(context.Background(), "a clock", 0); err != nil {
 		t.Fatal(err)
 	}
 	r.wait(t)

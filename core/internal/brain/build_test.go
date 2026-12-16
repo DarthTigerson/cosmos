@@ -68,7 +68,7 @@ var happyScript = []string{
 
 func TestBuildRunsInTheBackgroundAndPostsTheResult(t *testing.T) {
 	r := newBuildRig(t, happyScript)
-	reply, err := r.b.startBuilding(context.Background(), "a site with a simple game")
+	reply, err := r.b.startBuilding(context.Background(), "a site with a simple game", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestBuildRunsInTheBackgroundAndPostsTheResult(t *testing.T) {
 func TestBuildRefusesWhenTheUniverseIsNotReady(t *testing.T) {
 	r := newBuildRig(t, nil)
 	r.u.notReady = errors.New("the universe server is not connected; add it on the Connect screen")
-	_, err := r.b.startBuilding(context.Background(), "a page")
+	_, err := r.b.startBuilding(context.Background(), "a page", 0)
 	if err == nil || !strings.Contains(err.Error(), "not connected") {
 		t.Fatalf("err = %v", err)
 	}
@@ -457,13 +457,13 @@ func TestWhatHeSaysWhileSheBuildsGoesIntoTheBuild(t *testing.T) {
 		}
 		return buildHappy, nil
 	}
-	if _, err := r.b.startBuilding(context.Background(), "a yellow iMac"); err != nil {
+	if _, err := r.b.startBuilding(context.Background(), "a yellow iMac", 0); err != nil {
 		t.Fatal(err)
 	}
 	if first := <-step; strings.Contains(first, "While you were building") {
 		t.Fatal("nothing was said yet")
 	}
-	out, err := r.b.startBuilding(context.Background(), "the stand is wrong and the back logo should be flat")
+	out, err := r.b.startBuilding(context.Background(), "the stand is wrong and the back logo should be flat", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -516,6 +516,70 @@ func TestABuildPlansFirstWithWhatSheKnows(t *testing.T) {
 	if !strings.Contains(prompts[1], "Your plan (plan.md)") || !strings.Contains(prompts[1], "body: roundedBox size [54.7, 1.2, 41]") {
 		t.Fatalf("later steps should be shown the plan:\n%s", prompts[1])
 	}
+}
+
+func TestABuildStopsAtTheLimitSheGaveIt(t *testing.T) {
+	r := newBuildRig(t, nil)
+	defer func(tick, step time.Duration) { buildClockTick, buildClockStep = tick, step }(buildClockTick, buildClockStep)
+	buildClockTick, buildClockStep = time.Millisecond, time.Minute
+	release := make(chan struct{})
+	r.fake.Handlers["build"] = func(llm.Request) (string, error) {
+		<-release
+		return "", errors.New("stopped")
+	}
+	defer close(release)
+	if _, err := r.b.startBuilding(context.Background(), "a page", 2); err != nil {
+		t.Fatal(err)
+	}
+	x := r.b.Builds()[0]
+	r.b.S.Set("state", "asleep")
+	if x.LimitMin != 120 {
+		t.Fatalf("limit = %d", x.LimitMin)
+	}
+	// Asleep, none of it counts.
+	r.b.S.Set("state", "asleep")
+	time.Sleep(50 * time.Millisecond)
+	if r.b.BuildActive() == 0 {
+		t.Fatal("asleep, the build should wait")
+	}
+	r.b.S.Set("state", "awake")
+	r.wait(t)
+	if b := r.b.Builds()[0]; b.Status != "cancelled" || !strings.Contains(b.Error, "time limit") {
+		t.Fatalf("build = %+v", b)
+	}
+}
+
+func TestSheCanSetAndTakeAwayALimit(t *testing.T) {
+	r := newBuildRig(t, nil)
+	release := make(chan struct{})
+	r.fake.Handlers["build"] = func(llm.Request) (string, error) {
+		<-release
+		return buildHappy, nil
+	}
+	if _, err := r.b.startBuilding(context.Background(), "a page", 0); err != nil {
+		t.Fatal(err)
+	}
+	if x := r.b.Builds()[0]; x.LimitMin != 0 {
+		t.Fatalf("no limit was asked for: %d", x.LimitMin)
+	}
+	for _, c := range []struct {
+		hours float64
+		want  int
+	}{{24, 1440}, {1000, 7 * 24 * 60}, {0.01, 15}, {0, 0}} {
+		res, err := r.b.limitBuilding(c.hours)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if x := r.b.Builds()[0]; x.LimitMin != c.want {
+			t.Fatalf("hours %v: limit = %d, want %d (%v)", c.hours, x.LimitMin, c.want, res)
+		}
+	}
+	if !strings.Contains(r.b.buildNow(), "no time limit") {
+		t.Fatalf("room note = %s", r.b.buildNow())
+	}
+	r.b.BuildCancel()
+	close(release)
+	r.wait(t)
 }
 
 func TestSheKnowsWhatSheIsBuildingAndCanStopIt(t *testing.T) {
@@ -590,7 +654,7 @@ func TestImprovingABuildStartsFromItsFilesAndItsReview(t *testing.T) {
 		}
 		return `{"thought":"done","action":{"tool":"finish","summary":"Taller chin."}}`, nil
 	}
-	out, err := r.b.improveBuilding(context.Background(), "make the chin taller", 0)
+	out, err := r.b.improveBuilding(context.Background(), "make the chin taller", 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -605,7 +669,7 @@ func TestImprovingABuildStartsFromItsFilesAndItsReview(t *testing.T) {
 	if note := r.b.roomNote(); !strings.Contains(note, "build 1 (done)") || !strings.Contains(note, "build 2 (done)") || !strings.Contains(note, "Claude's review of build 1") {
 		t.Fatalf("she should know her builds and which one Claude reviewed:\n%s", note)
 	}
-	if _, err := r.b.improveBuilding(context.Background(), "go back to the first", 7); err == nil {
+	if _, err := r.b.improveBuilding(context.Background(), "go back to the first", 7, 0); err == nil {
 		t.Fatal("there is no build 7")
 	}
 	if !strings.Contains(prompt, "Do not start over") || !strings.Contains(prompt, "Chin too short by about 4 cm") || !strings.Contains(prompt, "A small catch-the-star game") {
@@ -632,7 +696,7 @@ func TestAnImprovedBuildKeepsTheReferencePictures(t *testing.T) {
 	// A second round that went another way, without the picture.
 	r.b.BuildStart(context.Background(), "a silver iMac")
 	r.wait(t)
-	if _, err := r.b.improveBuilding(context.Background(), "fix the chin", 0); err != nil {
+	if _, err := r.b.improveBuilding(context.Background(), "fix the chin", 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	r.wait(t)

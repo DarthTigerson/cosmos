@@ -142,7 +142,7 @@ func TestTheBuildAndClaudeGetHisReferencePicture(t *testing.T) {
 		}
 		return script[len(seen)-1], nil
 	}
-	if _, err := r.b.startBuilding(context.Background(), "a yellow iMac"); err != nil {
+	if _, err := r.b.startBuilding(context.Background(), "a yellow iMac", 0); err != nil {
 		t.Fatal(err)
 	}
 	r.wait(t)
