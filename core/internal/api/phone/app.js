@@ -57,6 +57,7 @@ const PEOPLEP = 'M9 5.5a3 3 0 1 1 0 6 3 3 0 0 1 0-6zM3.5 19a5.5 5.5 0 0 1 11 0z'
 const BOOKP = 'M5 4.5h10a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3z'
 const MICP = 'M12 3.5a3 3 0 0 1 3 3V11a3 3 0 0 1-6 0V6.5a3 3 0 0 1 3-3z'
 const icons = {
+  claude: { w: BUB, s: BUB, a: 'M9 11.5h7M9 14.5h4' },
   book: { w: BOOKP, s: BOOKP + 'M5 17a3 3 0 0 1 3-3h10', a: 'M9 8h5' },
   podcast: { w: MICP, s: MICP + 'M6 11a6 6 0 0 0 12 0M12 17v3.5', a: 'M9 20.5h6' },
   voice: { w: 'M4.5 9.5h3l4.5-4v13l-4.5-4h-3a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z', s: 'M4.5 9.5h3l4.5-4v13l-4.5-4h-3a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z', a: 'M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11' },
@@ -81,7 +82,7 @@ const icons = {
   video: { w: CAMV, s: CAMV, a: 'M15.5 10.5l5-3v9l-5-3' },
   phone: { w: HANDSET, s: HANDSET, a: 'M14.5 4a5.5 5.5 0 0 1 5.5 5.5' },
 }
-const iconSize = { book: 22, podcast: 22, voice: 22, people: 22, proposal: 22, list: 22, calendar: 22, memory: 22, home: 22, menu: 24, close: 22, camera: 22, send: 22, newc: 18, chat: 18, text: 16, conn: 18, bell: 18, remove: 22, awake: 15, asleep: 15, video: 24, phone: 22 }
+const iconSize = { claude: 22, book: 22, podcast: 22, voice: 22, people: 22, proposal: 22, list: 22, calendar: 22, memory: 22, home: 22, menu: 24, close: 22, camera: 22, send: 22, newc: 18, chat: 18, text: 16, conn: 18, bell: 18, remove: 22, awake: 15, asleep: 15, video: 24, phone: 22 }
 
 function icon(name, size = iconSize[name] || 20) {
   const i = icons[name]
@@ -172,8 +173,52 @@ $('pair-code').addEventListener('input', (e) => {
 
 // ---------- the thread ----------
 
+const TODAY = 'cosmos.phone.today'
+let stale = 0 // when the thread on screen was kept, if the Mac could not be reached
+
+// keepToday remembers the thread, so the app can show it with the Mac down.
+function keepToday(today) {
+  const messages = (today.messages || []).slice(-80).map((m) => ({ ...m, shots: undefined }))
+  store.set(TODAY, JSON.stringify({ at: Date.now(), state: today.state, session: today.session, messages }))
+}
+
+// showKept draws the thread as it was last seen, read-only and marked as from
+// before. It reports whether there was one.
+function showKept() {
+  let kept = null
+  try { kept = JSON.parse(store.get(TODAY) || 'null') } catch { kept = null }
+  if (!kept || !Array.isArray(kept.messages)) return false
+  setState(kept.state)
+  sessionId = kept.session ? kept.session.id : 0
+  messages = kept.messages
+  stale = kept.at
+  loaded = true
+  her.reachable = false
+  presence()
+  composerOff(true)
+  notice('stale', `Reading from ${when(new Date(kept.at).toISOString())}. The Mac is not answering.`)
+  render(true)
+  return true
+}
+
+// composerOff stops writing while the thread shown is not the live one.
+function composerOff(on) {
+  $('draft').disabled = on
+  $('camera').disabled = on || shots.length >= maxShots
+  $('send').disabled = on || sending
+  if (on) $('draft').placeholder = 'Waiting for the Mac…'
+  else $('draft').placeholder = `Message ${her.name}`
+}
+
 async function load() {
   const today = await api('/api/today')
+  keepToday(today)
+  if (stale) {
+    stale = 0
+    composerOff(false)
+    notices = notices.filter((n) => n.key !== 'stale')
+    drawnSig = ''
+  }
   setState(today.state)
   const was = sessionId
   sessionId = today.session ? today.session.id : 0
@@ -245,7 +290,7 @@ function setState(st) {
   document.querySelectorAll('.her-name').forEach((el) => { el.textContent = her.name })
   // The service worker names her even when the Mac cannot be reached.
   if ('caches' in self) caches.open('cosmos-phone').then((c) => c.put('/sw-name', new Response(her.name))).catch(() => {})
-  $('draft').placeholder = `Message ${her.name}`
+  if (!stale) $('draft').placeholder = `Message ${her.name}`
   presence()
 }
 
@@ -495,7 +540,7 @@ function listen() {
   stream.onopen = () => {
     retries = 0
     connected(true)
-    load().catch(() => {})
+    applyWanted().catch(() => {}).then(load).catch(() => {})
   }
   stream.onerror = () => {
     connected(false)
@@ -776,6 +821,11 @@ $('menu-open').addEventListener('click', openMenu)
 $('menu-close').addEventListener('click', closeMenu)
 $('scrim').addEventListener('click', closeMenu)
 
+// lastAt is when a conversation last had something in it; the core's empty time is year 1.
+function lastAt(s) {
+  return s.ended_at && !s.ended_at.startsWith('0001') ? s.ended_at : s.started_at
+}
+
 function whenLabel(at) {
   const label = dayLabel(at)
   return label === 'Today' ? clock(at) : label === 'Yesterday' ? 'Yesterday' : new Date(at).toLocaleDateString([], { day: 'numeric', month: 'short' })
@@ -786,7 +836,7 @@ async function loadSessions() {
   const list = $('sessions')
   sessionsError(null)
   list.replaceChildren()
-  const open = (data.open || []).slice().sort((a, b) => new Date(b.ended_at || b.started_at) - new Date(a.ended_at || a.started_at))
+  const open = (data.open || []).slice().sort((a, b) => new Date(lastAt(b)) - new Date(lastAt(a)))
   for (const s of open) {
     const at = s.ended_at && !s.ended_at.startsWith('0001') ? s.ended_at : s.started_at
     const row = el('button', 'session' + (s.id === data.current ? ' current' : '') + (unseen.has(s.id) ? ' unseen' : ''))
@@ -867,7 +917,10 @@ async function startWorker() {
     pushNote = 'This iPhone would not set up notifications for this page.'
   }
   navigator.serviceWorker.addEventListener('message', (e) => {
-    if (e.data && e.data.kind === 'open-session') openSession(e.data.session)
+    if (e.data && e.data.kind === 'open-session') {
+      wanted = String(e.data.session || 'latest')
+      applyWanted().then(load).catch(() => {})
+    }
   })
   navigator.serviceWorker.startMessages()
 }
@@ -932,30 +985,49 @@ $('push-switch').addEventListener('click', async () => {
   }
 })
 
-// openSession shows the conversation a notification was about.
-async function openSession(id) {
-  id = Number(id)
-  if (!id || !key) return
-  try {
-    if (id !== sessionId) await api(`/api/sessions/${id}/open`, { method: 'POST' })
-    closeMenu()
-    await load()
-  } catch { /* the thread stays as it was */ }
-}
-
 // ---------- starting ----------
 
 function start() {
   show('chat')
   keepKeyForWorker()
-  // Opened from a notification: go to that conversation first.
+  // Opened from a notification: go to that conversation first (when the Mac answers).
   const asked = new URLSearchParams(location.search).get('session')
-  if (asked) history.replaceState(null, '', '/')
-  const first = asked ? api(`/api/sessions/${Number(asked)}/open`, { method: 'POST' }).catch(() => {}) : Promise.resolve()
-  first.then(load).catch((err) => {
-    $('thread').replaceChildren(el('p', 'empty', sayErr(err)))
+  if (asked) {
+    history.replaceState(null, '', '/')
+    wanted = asked
+  }
+  applyWanted().then(load).catch((err) => {
+    // The Mac is not there: the last thread, marked as from before, else the reason.
+    her.reachable = false
+    if (!showKept()) $('thread').replaceChildren(el('p', 'empty', sayErr(err)))
+    presence()
   })
   listen()
+}
+
+// ---- opening the conversation a notification was about ----
+
+let wanted = '' // a session id, or 'latest' when the notification did not say
+
+// applyWanted opens it once the Mac answers; until then it stays wanted.
+async function applyWanted() {
+  if (!wanted || !key) return
+  let id = Number(wanted)
+  if (!id) {
+    // The notice the worker could not fetch may still be waiting for it here.
+    const n = await api('/api/notice').catch((err) => { if (unreachable(err)) throw err; return null })
+    id = n && n.session_id ? n.session_id : 0
+    if (!id) {
+      // Else the conversation she spoke in last.
+      const data = await api('/api/sessions')
+      const recent = ((data && data.open) || []).filter((x) => x.started_by !== 'claude' && x.messages > 0)
+        .sort((a, b) => new Date(lastAt(b)) - new Date(lastAt(a)))[0]
+      id = recent ? recent.id : 0
+    }
+  }
+  if (id && id !== sessionId) await api(`/api/sessions/${id}/open`, { method: 'POST' })
+  wanted = ''
+  closeMenu()
 }
 
 // Back from the background: the stream may have been cut meanwhile. Going
@@ -1461,6 +1533,7 @@ function agendaDay(at) {
 
 const sentence = (t) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : '')
 const sheets = {
+  claude: { title: 'Talks with Claude', draw: drawClaude, on: ['sessions', 'claude'] },
   books: { title: 'Books', draw: drawBooks, on: ['books'] },
   podcasts: { title: 'Podcasts', draw: drawPodcasts, on: ['podcasts'] },
   voice: { title: 'Her voice', draw: drawVoice, on: [] },
@@ -2321,4 +2394,50 @@ async function drawShow(f) {
   }
   nodes.push(ul)
   sheetPut('podcasts', nodes)
+}
+
+// ---- her talks with Claude ----
+
+// These are the conversations she started with Claude, among the open
+// sessions the phone is allowed to see; it reads them and cannot write in them.
+let talkOpen = 0
+
+async function drawClaude() {
+  const data = await api('/api/sessions')
+  if (sheetName !== 'claude') return
+  const talks = ((data && data.open) || []).filter((x) => x.started_by === 'claude')
+  if (talkOpen && talks.some((x) => x.id === talkOpen)) return drawTalk(talks.find((x) => x.id === talkOpen))
+  talkOpen = 0
+  $('sheet-sub').textContent = 'You can read these; they are between her and Claude'
+  const nodes = []
+  if (talks.length === 0) nodes.push(el('p', 'mind-none', `No open talks between ${her.name} and Claude. Older ones are closed when she sleeps, and only the Mac keeps them.`))
+  const ul = el('ul', 'shelf')
+  for (const x of talks) {
+    const row = el('button', 'book show')
+    row.type = 'button'
+    const t = el('div', 'tv-text')
+    const at = x.ended_at && !x.ended_at.startsWith('0001') ? x.ended_at : x.started_at
+    t.append(el('strong', '', x.title || dayLabel(x.started_at)), el('span', 'sub', `${whenLabel(at)} · ${x.messages} message${x.messages === 1 ? '' : 's'}`))
+    if (x.summary) t.append(el('span', 'line', x.summary))
+    row.append(t)
+    row.addEventListener('click', () => { talkOpen = x.id; refreshSheet() })
+    ul.append(row)
+  }
+  if (talks.length) nodes.push(ul)
+  sheetPut('claude', nodes)
+}
+
+async function drawTalk(x) {
+  const data = await api(`/api/sessions/${x.id}`)
+  if (sheetName !== 'claude') return
+  $('sheet-sub').textContent = x.title || dayLabel(x.started_at)
+  const back = el('button', 'more', '‹ Talks')
+  back.type = 'button'
+  back.addEventListener('click', () => { talkOpen = 0; refreshSheet() })
+  const thread = el('div', 'talk-thread')
+  for (const m of (data && data.messages) || []) {
+    if (m.kind === 'call') continue
+    thread.append(m.kind === 'user_msg' ? bubble(m) : herRow(bubble(m), false))
+  }
+  sheetPut('claude', [back, thread])
 }

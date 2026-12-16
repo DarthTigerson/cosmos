@@ -207,7 +207,7 @@ textarea::placeholder { color: var(--dim); }
   display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 15px; font-weight: 600;
 }
 .label { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); padding: 4px 28px 6px; }
-.sessions { flex: 1; min-height: 120px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 0 16px; }
+.sessions { flex: 1 0 auto; min-height: 120px; display: flex; flex-direction: column; gap: 2px; padding: 0 16px; }
 .session { text-align: left; padding: 10px 12px; border-radius: 12px; display: flex; gap: 10px; align-items: flex-start; color: var(--muted); }
 .session .ic { margin-top: 1px; }
 .session.current { background: var(--raised); color: var(--her); }
@@ -216,7 +216,7 @@ textarea::placeholder { color: var(--dim); }
 
 /* The ways into lists, what is coming up, memories and her home. */
 .tiles { margin: 0 16px 14px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.tile { height: 44px; padding: 0 12px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 500; text-align: left; }
+.tile { min-height: 44px; padding: 0 10px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); display: flex; align-items: center; gap: 8px; font-size: 13.5px; line-height: 1.2; font-weight: 500; text-align: left; }
 .tile:active { background: var(--raised); }
 .session .text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; color: var(--text); }
 .session .top { display: flex; justify-content: space-between; gap: 8px; font-size: 14.5px; font-weight: 500; }
@@ -673,3 +673,10 @@ img.gone { object-fit: contain; background: var(--raised); }
 .pill.live { color: var(--her); border-color: var(--her); }
 .pill.done { color: var(--ok); }
 .pill.failed { color: var(--danger); }
+
+.talk-thread { display: flex; flex-direction: column; gap: 10px; }
+.talk-thread .hers-row .gap { display: none; }
+.person .line, .book .line { font-size: 13.5px; color: var(--muted); line-height: 1.4; }
+
+/* In the menu everything keeps its height; the whole panel scrolls on a short screen. */
+.panel > .card, .panel > .tiles, .panel > .new, .panel > .label, .panel > .options, .panel > .panel-head { flex-shrink: 0; }
