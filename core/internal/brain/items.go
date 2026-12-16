@@ -226,6 +226,11 @@ func (b *Brain) placeItem(ctx context.Context, which, room, spot string, cm floa
 			return nil, fmt.Errorf("the %s has no place %q; its places are %s", r.Name, spot, strings.Join(ps, ", "))
 		}
 	}
+	if !surface {
+		if why := floorTooTight(room, spot, it.Size); why != "" {
+			return nil, errors.New(why)
+		}
+	}
 	if what := b.spotTaken(room, spot, surface, it.Model); what != "" {
 		return nil, fmt.Errorf("%s is already there; pick another spot", what)
 	}
@@ -278,4 +283,18 @@ func (b *Brain) itemsNote() string {
 		parts = append(parts, fmt.Sprintf("%s, %s (%.1f kg)", it.Name, itemWhere(it), it.Kg))
 	}
 	return "Things you made yourself, in your home: " + strings.Join(parts, "; ") + "."
+}
+
+// floorTooTight says why a floor place cannot take a thing of that size
+// without cutting off her way round her room ("" when it can). Found by
+// walking her paths round big things in the app (room/paths.ts).
+func floorTooTight(room, spot string, size [3]float64) string {
+	wide := math.Max(size[0], size[2])
+	switch {
+	case room == "study" && spot == "under-window" && wide > 0.6:
+		return "under the study window there is only room for something small; anything bigger keeps you from the window"
+	case room == "bedroom" && spot == "back-right" && wide > 1.2:
+		return fmt.Sprintf("the bedroom's back right corner takes things up to 1.2 m wide; at %.1f m it would cut the bed and the window off from the door", wide)
+	}
+	return ""
 }

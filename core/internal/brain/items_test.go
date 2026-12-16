@@ -52,3 +52,15 @@ func TestHerOwnThingsStandWhereSheCarriesThem(t *testing.T) {
 		t.Fatalf("printed from nothing: %v", err)
 	}
 }
+
+func TestABigThingMayNotCutOffHerWayRound(t *testing.T) {
+	if floorTooTight("study", "under-window", [3]float64{1.2, 1, 0.5}) == "" {
+		t.Fatal("a 1.2 m thing under the study window")
+	}
+	if floorTooTight("bedroom", "back-right", [3]float64{2, 1, 0.5}) == "" {
+		t.Fatal("a 2 m thing in the bedroom corner")
+	}
+	if floorTooTight("bedroom", "back-right", [3]float64{1, 1, 0.5}) != "" || floorTooTight("living", "back-left", [3]float64{2, 1, 1}) != "" {
+		t.Fatal("refused a place that fits")
+	}
+}
