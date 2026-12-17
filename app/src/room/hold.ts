@@ -51,6 +51,7 @@ export class MugArm {
   private pt = 0
   private nextSip: number
   private fromDesk = false
+  private wasCarrying = false
   private v = { s: new THREE.Vector3(), e: new THREE.Vector3(), h: new THREE.Vector3(), t: new THREE.Vector3(), a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3() }
   private q = { a: new THREE.Quaternion(), b: new THREE.Quaternion(), c: new THREE.Quaternion() }
   private m = { a: new THREE.Matrix4(), b: new THREE.Matrix4() }
@@ -76,6 +77,12 @@ export class MugArm {
 
   private wait() {
     return (this.reduced ? 50 : 25) + Math.random() * 30
+  }
+
+  // A sip now, when she says she takes one (a gesture from the core); the
+  // next frame starts it if the mug is at hand with coffee in it.
+  sipSoon() {
+    if (this.phase === 'none') this.nextSip = 0
   }
 
   get busy() {
@@ -105,6 +112,9 @@ export class MugArm {
     if (this.fromDesk ? !o.desk : !o.carry) {
       if (this.phase !== 'none') this.go('none', false)
     }
+    // Just handed a fresh mug: the first sip comes soon, not in half a minute.
+    if (o.carry && !this.wasCarrying && this.phase === 'none') this.nextSip = Math.min(this.nextSip, 4)
+    this.wasCarrying = o.carry
     const want = o.carry || this.fromDesk ? 1 : 0
     if (this.phase === 'reach') this.w = smooth(this.pt / REACH)
     else if (this.phase === 'back') this.w = 1 - smooth(this.pt / REACH)

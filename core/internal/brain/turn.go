@@ -952,6 +952,7 @@ func (b *Brain) writerParts(cfg config.Config, mood Mood, query string) (fixed, 
 		b.chairNote(),
 		"It is "+now.Format("Monday 2 January 2006, 15:04")+".",
 		b.roomNote(),
+		actingNote,
 	)
 	if wish := b.bookWish(query); wish != "" {
 		parts = append(parts, wish)
@@ -1920,7 +1921,7 @@ func (b *Brain) HandleMessage(ctx context.Context, text string) (Reply, error) {
 			var doing plan
 			t.step("act", "worker", func() (string, error) {
 				var err error
-				doing, err = b.route(ctx, cfg, text, recent, cfg.CompanionName+" wrote that she does this in her home: \""+act+"\". Plan only the room steps (room.go, room.mug, room.coffee, room.rest, room.book, room.move, wardrobe.wear, tv.play, tv.stop) that make it true, in order. A gesture or a look (raising an eyebrow, smiling, a sip from a mug in her hand) needs no step: give no steps.")
+				doing, err = b.route(ctx, cfg, text, recent, cfg.CompanionName+" wrote that she does this in her home: \""+act+"\". Plan only the room steps (room.go, room.mug, room.coffee, room.rest, room.book, room.move, wardrobe.wear, tv.play, tv.stop) that make it true, in order. Going to the kitchen for a coffee, filling or making one is room.coffee (she walks to the machine and comes back holding it); picking up the mug is room.mug place hand, putting it down is room.mug with where; walking to something or sitting down at her desk is room.go; lying down is room.rest. A gesture or a look (raising an eyebrow, smiling, a sip from the mug already in her hand) needs no step: give no steps.")
 				return doing.Intent, err
 			})
 			steps := []StepCall{}
@@ -1931,13 +1932,19 @@ func (b *Brain) HandleMessage(ctx context.Context, text string) (Reply, error) {
 			}
 			if len(steps) == 0 {
 				// A gesture: her body and face do it as the reply is shown.
+				// What they cannot show did not happen, so it is taken out.
+				shown := false
 				t.step("gesture", "worker", func() (string, error) {
-					b.gestureFor(ctx, cfg, act)
+					shown = b.gestureFor(ctx, cfg, act)
 					if g := b.lastGesture(); g != nil {
 						return strings.TrimSpace(g.Move + " " + g.Face), nil
 					}
 					return "", nil
 				})
+				if !shown {
+					draft = withoutAction(draft, act)
+					t.steps = append(t.steps, store.Step{Name: "verify", Tier: "code", OK: false, Note: "took out \"" + clip(act, 80) + "\": no room step does it and her body cannot show it"})
+				}
 				continue
 			}
 			done := b.execute(ctx, t, cfg, "once", plan{Intent: "room", Mode: "once", Steps: steps}, text, grounding)

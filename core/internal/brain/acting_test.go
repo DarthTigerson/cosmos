@@ -74,7 +74,7 @@ func TestAGestureSheWritesHerFaceDoes(t *testing.T) {
 		return `{"intent":"chat","mode":"once","steps":[]}`, nil
 	}
 	r.fake.Handlers["gesture"] = func(llm.Request) (string, error) {
-		return `{"move":"tilt_head","face":"raised_brow"}`, nil
+		return `{"shows_all":true,"move":"tilt_head","face":"raised_brow"}`, nil
 	}
 	if _, err := r.say("i ate the whole cake"); err != nil {
 		t.Fatal(err)
@@ -86,5 +86,25 @@ func TestAGestureSheWritesHerFaceDoes(t *testing.T) {
 	r.now = r.now.Add(time.Minute)
 	if r.b.HerRoom().Clarke.Gesture != nil {
 		t.Fatal("an old gesture is still shown")
+	}
+}
+
+func TestAnActionHerBodyCannotShowIsTakenOut(t *testing.T) {
+	r := newRig(t)
+	r.fake.Handlers["writer"] = func(llm.Request) (string, error) {
+		return "*walks over to the kitchen, picks up the mug, fills it at the machine, and brings it back to the desk*\n\nGood news then.", nil
+	}
+	r.fake.Handlers["route"] = func(llm.Request) (string, error) {
+		return `{"intent":"chat","mode":"once","steps":[]}`, nil
+	}
+	r.fake.Handlers["gesture"] = func(llm.Request) (string, error) {
+		return `{"shows_all":false,"move":"none","face":"none"}`, nil
+	}
+	reply, err := r.say("the server was the problem")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(reply.Text, "kitchen") || !strings.Contains(reply.Text, "Good news then.") {
+		t.Fatalf("reply: %q", reply.Text)
 	}
 }

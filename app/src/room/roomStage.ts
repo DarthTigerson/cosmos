@@ -1762,6 +1762,11 @@ export class RoomStage {
   // A gesture she wrote: her face and head (any posture), and her body when
   // she stands.
   gesture(move: string | undefined, face: string | undefined) {
+    if (move === 'sip') {
+      this.mugArm?.sipSoon()
+      this.fl.gesture(undefined, face)
+      return
+    }
     this.fl.gesture(move, face)
     if (move) this.behaviour?.gesture(move)
   }
