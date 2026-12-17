@@ -158,6 +158,25 @@ export class PhoneHold {
         }
         break
       case 'ear':
+        if (posture === 'bedsit') {
+          // Getting down: held a little off the head until she settles.
+          p.copy(Hd).addScaledVector(right, 0.25).addScaledVector(Y, 0.03)
+          n.copy(right).multiplyScalar(-1)
+          u.copy(Y)
+          break
+        }
+        if (posture === 'lie') {
+          // On her side: the phone on the ear that is uppermost, her hand
+          // reaching across in front of her face. Head axes from the head bone.
+          const hq = head.getWorldQuaternion(new THREE.Quaternion())
+          const side = new THREE.Vector3(-1, 0, 0).applyQuaternion(hq)
+          if (side.dot(right) < 0) side.negate()
+          if (side.y < 0) side.negate()
+          p.copy(Hd).addScaledVector(side, 0.105).addScaledVector(new THREE.Vector3(0, 0.03, 0).applyQuaternion(hq), 1)
+          n.copy(side).multiplyScalar(-1)
+          u.set(0, 1, 0).applyQuaternion(hq)
+          break
+        }
         p.copy(Hd).addScaledVector(right, 0.1).addScaledVector(Y, 0.03).addScaledVector(fwd, 0.01)
         n.copy(right).multiplyScalar(-1).addScaledVector(fwd, 0.2)
         u.copy(Y).addScaledVector(fwd, 0.2)
