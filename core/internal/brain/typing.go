@@ -1,12 +1,20 @@
 package brain
 
-import "cosmos/core/internal/store"
+import (
+	"time"
+
+	"cosmos/core/internal/store"
+)
 
 // Writing back. A typed reply is typed somewhere in her home: at her
 // keyboard when she is at her desk, otherwise on her phone, wherever she
 // is. Either way it takes her hands, so a mug in her hand is put down on
 // the nearest surface first (where there is none, the nearest in the next
 // room). A spoken reply on a call needs no typing.
+
+// typingStays is how long a place she went to holds once she writes from
+// it.
+const typingStays = 20 * time.Minute
 
 // typeSurface is where her mug goes when she needs her hands, by the room
 // she is in.
@@ -24,6 +32,11 @@ var typeSurface = map[string]string{
 // takes up her keyboard or her phone.
 func (b *Brain) startTyping() {
 	b.typing.Add(1)
+	// Talking keeps her where she went: she answers on her phone there, and
+	// the place she chose does not run out under her mid-conversation.
+	if went := b.roomChoice(herAtKey); went != "" {
+		b.setRoomChoice(herAtKey, went, typingStays)
+	}
 	if b.mug().Spot != "hand" {
 		return
 	}

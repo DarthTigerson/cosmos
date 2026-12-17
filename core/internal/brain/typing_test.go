@@ -3,6 +3,7 @@ package brain
 import (
 	"context"
 	"testing"
+	"time"
 
 	"cosmos/core/internal/llm"
 )
@@ -29,5 +30,18 @@ func TestShePutsHerMugDownToTypeAReply(t *testing.T) {
 	}
 	if v := r.b.HerRoom(); v.Clarke.Phone != "" || v.Clarke.Typing {
 		t.Fatalf("still typing after: %+v", v.Clarke)
+	}
+}
+
+func TestTalkingKeepsHerWhereSheWent(t *testing.T) {
+	r := newRig(t)
+	r.b.setRoomChoice(herAtKey, "printer", time.Minute)
+	r.now = r.now.Add(50 * time.Second)
+	r.b.startTyping()
+	defer r.b.stopTyping()
+	r.now = r.now.Add(5 * time.Minute)
+	v := r.b.HerRoom()
+	if v.Clarke.At != "printer" || v.Clarke.Phone != "typing" {
+		t.Fatalf("at %s, phone %q: she should answer from the printer on her phone", v.Clarke.At, v.Clarke.Phone)
 	}
 }
