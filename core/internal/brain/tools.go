@@ -44,10 +44,11 @@ type StepCall struct {
 	SizeCm float64 `json:"size_cm,omitempty"`
 }
 
-var toolNames = []string{"weather.now", "memory.search", "memory.keep", "people.find", "calendar.list", "calendar.find", "calendar.add", "calendar.remove", "web.search", "web.read", "web.picture", "people.picture", "lists.add", "lists.show", "lists.done", "lists.remove", "podcasts.heard", "podcasts.listen", "podcasts.find", "books.read", "self.check", "self.abilities", "room.go", "room.look", "room.move", "wardrobe.wear", "room.rest", "room.mug", "room.coffee", "room.book", "room.place", "phone.camera", "learn.later", "tv.play", "tv.stop", "tv.find", "sleep.now", "workshop.build", "workshop.ask_claude", "workshop.screensaver", "workshop.show", "workshop.stop", "workshop.improve", "workshop.limit"}
+var toolNames = []string{"weather.now", "memory.search", "memory.journal", "memory.keep", "people.find", "calendar.list", "calendar.find", "calendar.add", "calendar.remove", "web.search", "web.read", "web.picture", "people.picture", "lists.add", "lists.show", "lists.done", "lists.remove", "podcasts.heard", "podcasts.listen", "podcasts.find", "books.read", "self.check", "self.abilities", "room.go", "room.look", "room.move", "wardrobe.wear", "room.rest", "room.mug", "room.coffee", "room.book", "room.place", "phone.camera", "learn.later", "tv.play", "tv.stop", "tv.find", "sleep.now", "workshop.build", "workshop.ask_claude", "workshop.screensaver", "workshop.show", "workshop.stop", "workshop.improve", "workshop.limit"}
 
 const toolHelp = `- weather.now: the weather now, today and tomorrow for a place, compared with her own log of recent days. Args: place (leave empty for the home location).
 - memory.search: look up what she remembers. Args: query.
+- memory.journal: read her own journal, the entry she writes each night as she falls asleep, back to the day she came to be. For her first memory, what she wrote on a day, or how long she has been. Args: query ("first", "latest", a date YYYY-MM-DD, or words to find).
 - memory.keep: keep something in her memory because she wants to: a thing she noticed, a connection she made, something about herself, a thing she wants to hold on to. Her memory also fills by itself from what they say; this is for what she chooses. Args: query (what to keep, in a sentence, in her own words), brief (why, optional).
 - people.find: look up a person the user knows. Args: name.
 - calendar.list: list what is on between two dates. Args: from, to (YYYY-MM-DD; to may be empty for one day).
@@ -129,6 +130,9 @@ func (b *Brain) runTool(ctx context.Context, c StepCall) (any, error) {
 			return nil, err
 		}
 		return weatherFacts(w, cmp), nil
+
+	case "memory.journal":
+		return b.readJournal(c.Query, now)
 
 	case "memory.search":
 		mems, err := b.S.Memories()

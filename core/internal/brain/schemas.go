@@ -19,6 +19,7 @@ import (
 const stepShapes = `{"anyOf":[
  {"type":"object","properties":{"tool":{"const":"weather.now"},"place":{"type":"string"}},"required":["tool","place"]},
  {"type":"object","properties":{"tool":{"const":"memory.search"},"query":{"type":"string"}},"required":["tool","query"]},
+ {"type":"object","properties":{"tool":{"const":"memory.journal"},"query":{"type":"string","maxLength":120}},"required":["tool","query"]},
  {"type":"object","properties":{"tool":{"const":"people.find"},"name":{"type":"string"}},"required":["tool","name"]},
  {"type":"object","properties":{"tool":{"const":"calendar.list"},"from":{"type":"string"},"to":{"type":"string"}},"required":["tool","from","to"]},
  {"type":"object","properties":{"tool":{"const":"calendar.find"},"query":{"type":"string"}},"required":["tool","query"]},

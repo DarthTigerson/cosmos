@@ -441,6 +441,11 @@ func (b *Brain) deliver(ctx context.Context, cfg config.Config, i store.Intentio
 	}
 	now := b.Now()
 	about := map[string]any{"intention_id": i.ID, "kind": i.Kind, "reason": i.Reason}
+	if i.Kind == "kept" {
+		// Her own earlier reply is no reason to show; what she said she
+		// would do is.
+		about["reason"] = "Kept her word: " + i.Text
+	}
 	// A picture goes with it: the face she is asking about, or one from a
 	// page she read up on.
 	if i.ImageID != 0 && i.Kind == "face" {

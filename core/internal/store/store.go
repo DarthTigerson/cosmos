@@ -1273,3 +1273,14 @@ func (s *Store) SetPrompt(role, text string, now time.Time) error {
 	_, err := s.db.Exec(`INSERT INTO prompts(role,text,updated_at) VALUES(?,?,?) ON CONFLICT(role) DO UPDATE SET text=excluded.text, updated_at=excluded.updated_at`, role, text, ms(now))
 	return err
 }
+
+// FirstEventAt is when the first thing of all happened: the day she came
+// to be. Zero when nothing has.
+func (s *Store) FirstEventAt() time.Time {
+	var at sql.NullInt64
+	s.db.QueryRow(`SELECT MIN(at) FROM events`).Scan(&at)
+	if !at.Valid {
+		return time.Time{}
+	}
+	return fromMs(at.Int64)
+}
