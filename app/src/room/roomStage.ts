@@ -2091,7 +2091,7 @@ export class RoomStage {
     this.life?.apply(dt, headTurn, watch, mood, { head: this.fl.head, neck: this.fl.neck })
     this.holdMug(dt)
     this.bookRest(dt)
-    if (body) this.phone?.update(dt, this.phoneUse(), body.yaw, body.posture)
+    if (body) this.phone?.update(dt, this.phoneUse(), body.yaw, body.posture, !this.mugArm?.grip)
     this.items.mugAt(this.mugDrawn)
     this.fl.step(dt, !!beh?.asleep)
     if (this.vrm?.expressionManager) this.fl.express(this.vrm.expressionManager, dt)
