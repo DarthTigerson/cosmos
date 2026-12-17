@@ -2,11 +2,13 @@ package brain
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"cosmos/core/internal/llm"
+	"cosmos/core/internal/store"
 )
 
 func TestSheKeepsHerWordAfterTheTalk(t *testing.T) {
@@ -65,5 +67,26 @@ func TestNoPromiseNoTask(t *testing.T) {
 	}
 	if !promises("Give me a minute, I'll check.") {
 		t.Fatal("that is a promise")
+	}
+}
+
+func TestAPromiseSheCouldNotStartWaitsAndIsNotToldAsDone(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	now := r.b.Now()
+	r.b.S.AddIntention(store.Intention{Kind: "promise", Text: "check my printer", Reason: "Let me check.", Importance: 4,
+		TriggerAt: now, ExpiresAt: now.Add(promiseLife), CreatedAt: now})
+	r.fake.Handlers["route"] = func(llm.Request) (string, error) { return "", errors.New("model away") }
+	r.b.keepPromises(ctx, r.b.Cfg.Get(), now)
+	open, _ := r.b.S.Intentions("open")
+	var again bool
+	for _, i := range open {
+		if i.Kind == "kept" {
+			t.Fatalf("told as done: %+v", i)
+		}
+		again = again || (i.Kind == "promise" && i.TriggerAt.After(now))
+	}
+	if !again {
+		t.Fatalf("not tried again later: %+v", open)
 	}
 }

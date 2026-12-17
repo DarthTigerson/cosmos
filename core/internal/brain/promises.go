@@ -23,6 +23,8 @@ const (
 	promiseDelay = 2 * time.Minute
 	// A promise not kept within this is let go.
 	promiseLife = 24 * time.Hour
+	// When she could not get on with it, she tries again after this.
+	promiseRetry = 15 * time.Minute
 )
 
 var promiseSchema = json.RawMessage(`{"type":"object","properties":{
@@ -106,11 +108,22 @@ func (b *Brain) keepPromise(ctx context.Context, cfg config.Config, i store.Inte
 	recent, _ := b.S.RecentEvents(6, "user_msg", "nova_msg", "initiative")
 	t := &trace{b: b}
 	var p plan
-	t.step("route", "worker", func() (string, error) {
+	if err := t.step("route", "worker", func() (string, error) {
 		var err error
 		p, err = b.route(ctx, cfg, text, recent, "This is not a message from "+cfg.UserName+": it is something "+cfg.CompanionName+" said she would do, and is now doing herself. Plan the tool steps that do it.")
 		return p.Intent, err
-	})
+	}); err != nil {
+		// Nothing was done, so nothing is told: she tries again a little
+		// later, until the promise runs out.
+		b.Log.Printf("promise: %v", err)
+		now := b.Now()
+		b.S.SetIntentionStatus(i.ID, "done", now)
+		if next := now.Add(promiseRetry); next.Before(i.ExpiresAt) {
+			i.ID, i.TriggerAt, i.Status = 0, next, ""
+			b.S.AddIntention(i)
+		}
+		return
+	}
 	facts := b.execute(ctx, t, cfg, b.planningMode(cfg, p), p, text, "")
 	b.S.AddRun(store.Run{At: b.Now(), Request: clip("kept her word: "+i.Text, 300), Intent: p.Intent, Steps: t.steps, Millis: time.Since(started).Milliseconds()})
 	now := b.Now()
