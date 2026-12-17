@@ -1911,6 +1911,36 @@ func (b *Brain) HandleMessage(ctx context.Context, text string) (Reply, error) {
 			t.steps = append(t.steps, store.Step{Name: "verify", Tier: "code", OK: false, Note: "the reply says something will be put in the calendar, but nothing was"})
 		}
 	}
+	// She wrote that she does something in her home: it is done with her
+	// tools, or taken out of what she says.
+	if err == nil {
+		for _, act := range stageActions(draft) {
+			var doing plan
+			t.step("act", "worker", func() (string, error) {
+				var err error
+				doing, err = b.route(ctx, cfg, text, recent, cfg.CompanionName+" wrote that she does this in her home: \""+act+"\". Plan only the room steps (room.go, room.mug, room.coffee, room.rest, room.book, room.move, wardrobe.wear, tv.play, tv.stop) that make it true, in order. A gesture or a look (raising an eyebrow, smiling, a sip from a mug in her hand) needs no step: give no steps.")
+				return doing.Intent, err
+			})
+			steps := []StepCall{}
+			for _, c := range doing.Steps {
+				if actTool(c.Tool) {
+					steps = append(steps, c)
+				}
+			}
+			if len(steps) == 0 {
+				continue
+			}
+			done := b.execute(ctx, t, cfg, "once", plan{Intent: "room", Mode: "once", Steps: steps}, text, grounding)
+			facts = append(facts, done...)
+			for _, f := range done {
+				if f.Error != "" {
+					draft = withoutAction(draft, act)
+					t.steps = append(t.steps, store.Step{Name: "verify", Tier: "code", OK: false, Note: "took out \"" + clip(act, 80) + "\": " + clip(f.Error, 120)})
+					break
+				}
+			}
+		}
+	}
 	if ctx.Err() != nil {
 		return interrupted(t, started, p.Intent)
 	}
