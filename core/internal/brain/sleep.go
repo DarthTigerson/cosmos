@@ -180,6 +180,7 @@ func (b *Brain) sleepLocked(ctx context.Context) (SleepReport, error) {
 
 	b.S.Set("state", "asleep")
 	b.Bus.Publish("state", "asleep")
+	b.leaveChair()
 	// The waking models make room for the sleeper before it loads.
 	if b.Rest != nil {
 		if err := b.Rest(ctx, true); err != nil {

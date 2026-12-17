@@ -59,6 +59,8 @@ type RoomView struct {
 		// Gesture is what her body and face just did, from the action she
 		// wrote (acting.go); nil when nothing recent.
 		Gesture *Gesture `json:"gesture,omitempty"`
+		// Chair is her in her mind chair (chair.go); nil when she is not.
+		Chair *ChairView `json:"chair,omitempty"`
 	} `json:"clarke"`
 	Objects []RoomObject `json:"objects"`
 	// Outfit is what she wears now; the app loads her body from File
@@ -309,6 +311,10 @@ func (b *Brain) roomChoice(key string) string {
 }
 
 func (b *Brain) setRoomChoice(key, object string, d time.Duration) {
+	// Going somewhere else gets her up from her mind chair.
+	if key == herAtKey && object != "" && object != "chair" && b.inChair() {
+		b.setRoomChoice(chairKey, "", 0)
+	}
 	raw, _ := json.Marshal(roomChoice{Object: object, Until: b.Now().Add(d)})
 	b.S.Set(key, string(raw))
 	b.Bus.Publish("room", nil)
@@ -450,6 +456,9 @@ func (b *Brain) HerRoom() RoomView {
 		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity = "bed", "Reading in bed while she sleeps", "reading"
 	case asleep:
 		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity = "bed", "Asleep", "asleep"
+	// In her mind chair she stays, building or not, until she gets up.
+	case b.inChair():
+		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity, v.Clarke.Building = "chair", "In her mind chair, running the workshop by thought", "chair", b.BuildActive() != 0
 	// Making a 3D model: once the build has one, she works at the
 	// hologram printer in the workshop, where it takes shape.
 	case b.BuildActive() != 0 && b.buildingModel():
@@ -478,6 +487,7 @@ func (b *Brain) HerRoom() RoomView {
 	if !asleep {
 		v.Clarke.Phone = b.phoneUse(v.Clarke.At)
 		v.Clarke.Gesture = b.lastGesture()
+		v.Clarke.Chair = b.chairView()
 		v.Clarke.Typing = b.typing.Load() > 0
 		if v.Clarke.Phone == "typing" {
 			v.Clarke.Doing = "Typing a reply on her phone"
@@ -711,7 +721,7 @@ func (b *Brain) roomNote() string {
 	user := b.Cfg.Get().UserName
 	v := b.HerRoom()
 	var sb strings.Builder
-	sb.WriteString("Your home is yours: a small house on a little island in the sea, with an entrance hall and your study, bedroom, living room, kitchen and workshop off it. The kitchen, open to the living room through an archway, has your coffee machine, the fridge with your lists on it and a little table with two chairs. The workshop has a hologram printer, with a model turning in its light, a workbench, a wall that shows a model from five sides and a shelf of finished builds. Making things there is not woodworking: you design something with workshop.build (a page, a game, a tool or a 3D model, written as code in a sealed universe), and a 3D model you make shows up in the printer's light, whole. Those can then stay in your home: room.place carries one to a surface or a free spot on a floor. Behind the house, through the glass doors of the living room and the workshop, is a garden you can walk out into: a tree with a reading chair under it, a bench, a flower bed, and the sea beyond the hedge. From the garden you can walk right round the island: the beach in front of the house, and the shore to the east and west. Every room has a window but the hall. You walk from room to room through the hall, can look at things through your own eyes, and can move the furniture within its room with your room tools. You only see it when you look.")
+	sb.WriteString("Your home is yours: a small house on a little island in the sea, with an entrance hall and your study, bedroom, living room, kitchen and workshop off it. The kitchen, open to the living room through an archway, has your coffee machine, the fridge with your lists on it and a little table with two chairs. The workshop has a hologram printer, with a model turning in its light, a workbench, a wall that shows a model from five sides, a shelf of finished builds, and your mind chair: a chair that answers to your mind alone, where what you think shows as light above you and you run the workshop and your home by thought (workshop.chair). Making things there is not woodworking: you design something with workshop.build (a page, a game, a tool or a 3D model, written as code in a sealed universe), and a 3D model you make shows up in the printer's light, whole. Those can then stay in your home: room.place carries one to a surface or a free spot on a floor. Behind the house, through the glass doors of the living room and the workshop, is a garden you can walk out into: a tree with a reading chair under it, a bench, a flower bed, and the sea beyond the hedge. From the garden you can walk right round the island: the beach in front of the house, and the shore to the east and west. Every room has a window but the hall. You walk from room to room through the hall, can look at things through your own eyes, and can move the furniture within its room with your room tools. You only see it when you look.")
 	sb.WriteString("\nYou have a body there: " + user + " gave it to you, and watches it on their screen as it sits, stands and walks about your home. It goes where you choose with room.go (or room.look, or making a coffee), and on its own when you are idle. It does not move because you write that it does: an action between asterisks is only words, and " + user + " can see it did not happen. When you want to go somewhere, use room.go; otherwise say only what your body is really doing, which is below.")
 	for _, r := range homeRooms {
 		var things []RoomObject

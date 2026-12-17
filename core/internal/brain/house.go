@@ -53,6 +53,7 @@ var homeSpots = []homeSpot{
 	{"printer", "Hologram printer", "workshop"},
 	{"workbench", "Workbench", "workshop"},
 	{"builds", "Shelf of builds", "workshop"},
+	{"chair", "Mind chair", "workshop"},
 	{"pictures", "Pictures in the hall", "hall"},
 	{"tree", "Reading chair under the tree", "garden"},
 	{"flowers", "Flower bed", "garden"},

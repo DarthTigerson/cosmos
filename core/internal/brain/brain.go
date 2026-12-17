@@ -28,6 +28,8 @@ type Brain struct {
 	call callState
 	// gesture is the last thing her body and face did from what she wrote.
 	gesture gestureState
+	// chair is the last thing she reached for from her mind chair.
+	chair chairState
 
 	S       *store.Store
 	L       llm.Client

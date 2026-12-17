@@ -44,7 +44,7 @@ type StepCall struct {
 	SizeCm float64 `json:"size_cm,omitempty"`
 }
 
-var toolNames = []string{"weather.now", "memory.search", "memory.journal", "memory.keep", "people.find", "calendar.list", "calendar.find", "calendar.add", "calendar.remove", "web.search", "web.read", "web.picture", "people.picture", "lists.add", "lists.show", "lists.done", "lists.remove", "podcasts.heard", "podcasts.listen", "podcasts.find", "books.read", "self.check", "self.abilities", "room.go", "room.look", "room.move", "wardrobe.wear", "room.rest", "room.mug", "room.coffee", "room.book", "room.place", "phone.camera", "learn.later", "tv.play", "tv.stop", "tv.find", "sleep.now", "workshop.build", "workshop.ask_claude", "workshop.screensaver", "workshop.show", "workshop.stop", "workshop.improve", "workshop.limit"}
+var toolNames = []string{"weather.now", "memory.search", "memory.journal", "memory.keep", "people.find", "calendar.list", "calendar.find", "calendar.add", "calendar.remove", "web.search", "web.read", "web.picture", "people.picture", "lists.add", "lists.show", "lists.done", "lists.remove", "podcasts.heard", "podcasts.listen", "podcasts.find", "books.read", "self.check", "self.abilities", "room.go", "room.look", "room.move", "wardrobe.wear", "room.rest", "room.mug", "room.coffee", "room.book", "room.place", "phone.camera", "learn.later", "tv.play", "tv.stop", "tv.find", "sleep.now", "workshop.build", "workshop.chair", "workshop.ask_claude", "workshop.screensaver", "workshop.show", "workshop.stop", "workshop.improve", "workshop.limit"}
 
 const toolHelp = `- weather.now: the weather now, today and tomorrow for a place, compared with her own log of recent days. Args: place (leave empty for the home location).
 - memory.search: look up what she remembers. Args: query.
@@ -65,7 +65,7 @@ const toolHelp = `- weather.now: the weather now, today and tomorrow for a place
 - podcasts.listen: queue an older episode of a show she follows, when they ask her to listen to it. Args: query (words from the episode's title, or its date).
 - self.check: how she herself has been running today: which of her models are up, which of her tools failed and why, how often her replies needed fixing, how slow her voice is, and what moved her mood. Use it when they ask whether she is okay, what went wrong, why something did not work, or about her logs or how she is running. Not for small talk about her feelings. No args.
 - self.abilities: what she can and cannot do: every tool she has, in plain words, and what she has no way to do yet. Use it when they ask what she can do, tell her she can do something new, or she is not sure she can. No args.
-- room.go: walk over to something in her home, through the hall if it is in another room. Args: name (computer, tv, bookshelf, radio, window, mirror, bed, wardrobe or door; or a built-in spot: coffee or fridge in the kitchen, printer, workbench or builds in the workshop, pictures in the hall, tree, flowers or sea in the garden, or beach, east or west round the island).
+- room.go: walk over to something in her home, through the hall if it is in another room. Args: name (computer, tv, bookshelf, radio, window, mirror, bed, wardrobe or door; or a built-in spot: coffee or fridge in the kitchen, printer, workbench, builds or her mind chair (chair) in the workshop, pictures in the hall, tree, flowers or sea in the garden, or beach, east or west round the island).
 - room.look: look at something in her home through her own eyes, and see it; she walks to its room first if she is not in it. Use it when they ask her to look at, or what she sees in, her home or something in it. Args: name (as for room.go).
 - room.rest: lie down on her bed for a while, awake, and keep talking from there. Use it when they ask her to lie down or rest without sleeping. No args.
 - tv.play: put something on her TV from the Jellyfin library of films and shows, and watch it. Use it when they ask her to put something on, play or watch a film, show or episode. Args: query (the title, or a few words of it; leave empty for "put something on" to pick any).
@@ -76,6 +76,7 @@ const toolHelp = `- weather.now: the weather now, today and tomorrow for a place
 - workshop.ask_claude: ask Claude, the AI coding assistant they build Cosmos with, about the newest thing she built (Claude is not them). Only that build goes to Claude: its brief, files, screenshots and her summary, never her memories or anyone she knows. The answer comes later, in a conversation of its own called "With Claude" that they can read. Use it when they ask her to ask Claude, or to get Claude's view on her build. Args: query (her question to Claude about the build, in her own words).
 - workshop.improve: work more on her newest build: fix it, change it, take in what Claude or they said about it. It starts from that build's files, with Claude's review and their notes, so nothing is redone from scratch. Use it when they ask her to keep working on it, fix or change something in it, or take in feedback. Args: brief (what to change, with what Claude and they said); id (optional: the number of an earlier build to go back to and improve instead, when they say so); hours (optional: a time limit, as for workshop.build).
 - workshop.limit: set, change or take away the time limit on the build she has going, when they ask her to or when she wants to. Time already spent on it counts. Args: hours (from 0.25 up to 168, a week; 0 for no limit).
+- workshop.chair: sit in her mind chair in the workshop, or get up from it. The chair answers to her mind alone: sitting in it, what she thinks shows as light above her, and she runs the workshop and the things of her home by thought, without walking to them. For when she wants to work that way, or is asked to. Args: place ("sit" or "leave").
 - workshop.stop: stop the build she has going, when they ask her to stop or leave it. What is made so far is kept. No args.
 - workshop.show: show them the 3D models in her newest build (shapes JSON, OBJ or STL files): each is drawn from outside her universe and the picture goes under her reply, where they can click it to turn the model round in 3D. She sees the pictures as she writes. Use it when they ask to see, or for screenshots or pictures of, something 3D she built. No args.
 - workshop.screensaver: put the page from her newest build on her desk monitor as her screensaver, shown whenever nobody is using it. Only a page drawn on a canvas works. Use it when they ask her to use what she built as her screensaver, or when she wants to herself. No args.
@@ -122,6 +123,8 @@ func calendarView(c store.CalendarItem) map[string]any {
 
 func (b *Brain) runTool(ctx context.Context, c StepCall) (any, error) {
 	now := b.Now()
+	// From her mind chair, what a tool works on is reached by thought.
+	b.chairReach(reachFor(c))
 	loc := now.Location()
 	switch c.Tool {
 	case "weather.now":
@@ -244,6 +247,9 @@ func (b *Brain) runTool(ctx context.Context, c StepCall) (any, error) {
 
 	case "workshop.stop":
 		return b.stopBuilding()
+
+	case "workshop.chair":
+		return b.mindChair(c.Place)
 
 	case "workshop.show":
 		return b.showModels(ctx, c.ID)
