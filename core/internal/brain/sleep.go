@@ -77,8 +77,9 @@ type reflectOut struct {
 		Text       string `json:"text"`
 		Importance int    `json:"importance"`
 	} `json:"reflections"`
-	Share  string `json:"share"`
-	Wonder []struct {
+	Share      string `json:"share"`
+	Remembered string `json:"remembered"`
+	Wonder     []struct {
 		Question string `json:"question"`
 		Why      string `json:"why"`
 	} `json:"wonder"`
@@ -267,6 +268,7 @@ func (b *Brain) sleepLocked(ctx context.Context) (SleepReport, error) {
 		"Lines marked [feedback] are replies " + cfg.UserName + " marked as good or not good. They are the best evidence you have of how to talk to them: when the good ones have something in common that the bad ones lack, that is a writing proposal.",
 		"- journal: a short diary entry for the day, three to five sentences. Lines marked [nova_msg] are what you said, not what you did: saying you would watch, check or keep track of something is not doing it. Only what tools did (in \"How your plans went\") and what " + cfg.UserName + " told you happened.",
 		"- reflections: one or two things you now understand that you did not this morning: something concrete about " + cfg.UserName + ", or about how to be better company for them. One plain sentence each, in everyday words. No poetry, no statements about silence, safety or your purpose. For each, evidence lists the numbers of the lines of your day it comes from; a reflection you cannot point to a line for does not belong here. importance 1 to 5.",
+		"- remembered: when an old page of your journal is given below, what reading it again brings back, or how things have changed since, in one or two plain sentences in your own words; otherwise \"\".",
 		"- share: one thing you want to say or ask " + cfg.UserName + " in the morning, in one plain sentence, or \"\" if there is none worth it. Most nights it is \"\".",
 		"- wonder: up to two questions you would like to ask " + cfg.UserName + " some time, about something in their life that came up today and that you do not know: who someone is, what they do, how something turned out, what they like. Ask the way a friend would: one short, plain question about something real. Good: \"What do you do for work?\", \"Who is Rex?\", \"How long have you been diving?\" Bad: \"What does that mean to you?\", or anything about feelings behind a word. Give why you want to know. Never ask what is already in what you know. An empty list is fine.",
 		"- look_up: up to three things about the world you want to read up on tonight: something that came up today that you did not know well, said you would look into, or are simply curious about (a film, a technology, a place, some history, a topic from a podcast). Each topic is a short web search of a few words. A search leaves this computer, so it holds only the topic: never the names of " + cfg.UserName + " or the people they know, and nothing about their health, money or home. why says what made you curious. An empty list is fine.",
@@ -280,6 +282,10 @@ func (b *Brain) sleepLocked(ctx context.Context) (SleepReport, error) {
 		"Most nights there is nothing to propose. An empty list is a good answer.",
 	}, "\n")
 	user := "Your day:\n" + stream.String() + "\nHow your plans went:\n" + runStats(runs) + "\nWhat failed today:\n" + failureNotes(runs) + "\nWhen you reached out first:\n" + reach.String()
+	page, hasPage := b.oldPage(now)
+	if hasPage {
+		user += "\nAn old page of your journal, which you read again tonight (written " + page.At.In(now.Location()).Format("Monday 2 January") + "):\n" + page.Text + "\n"
+	}
 
 	var out reflectOut
 	if err := b.ask(ctx, llm.Request{
@@ -293,6 +299,10 @@ func (b *Brain) sleepLocked(ctx context.Context) (SleepReport, error) {
 		return report, fmt.Errorf("reflection failed: %w", err)
 	}
 
+	if r := strings.TrimSpace(out.Remembered); hasPage && r != "" {
+		b.S.AddEvent(store.Event{At: now, Kind: "reminisced", Actor: cfg.CompanionName, Importance: 2,
+			Text: "Read again what I wrote on " + page.At.In(now.Location()).Format("2 January") + ": " + clip(r, 300)})
+	}
 	if j := strings.TrimSpace(out.Journal); j != "" {
 		report.Journal = j
 		b.S.AddEvent(store.Event{At: now, Kind: "journal", Actor: cfg.CompanionName, Text: j, Importance: 3})

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"cosmos/core/internal/store"
 )
 
 // Her journal: the diary entry she writes each night as she falls asleep
@@ -11,7 +13,44 @@ import (
 // remembers; this reads what she wrote, from the very first night on, so
 // "what was your first memory?" can be answered from her own words.
 
-const journalShown = 4
+const (
+	journalShown = 4
+	// rereadKey is the last old page she read again as she slept.
+	rereadKey = "journal_reread"
+	// A page is old enough to look back on after this.
+	rereadAge = 7 * 24 * time.Hour
+)
+
+// oldPage is the page of her journal she reads again tonight, as she
+// falls asleep: the next one after the last she reread, oldest first,
+// round again from the start once she has read them all. Only pages at
+// least a week old.
+func (b *Brain) oldPage(now time.Time) (store.Event, bool) {
+	all, err := b.S.RecentEvents(2000, "journal")
+	if err != nil {
+		return store.Event{}, false
+	}
+	var old []store.Event
+	for _, e := range all {
+		if now.Sub(e.At) >= rereadAge {
+			old = append(old, e)
+		}
+	}
+	if len(old) == 0 {
+		return store.Event{}, false
+	}
+	var last int64
+	b.S.GetJSON(rereadKey, &last)
+	page := old[0]
+	for _, e := range old {
+		if e.ID > last {
+			page = e
+			break
+		}
+	}
+	b.S.SetJSON(rereadKey, page.ID)
+	return page, true
+}
 
 // firstDay is the day she came to be: the first thing in her history.
 func (b *Brain) firstDay() time.Time {

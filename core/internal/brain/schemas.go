@@ -194,6 +194,7 @@ var reflectSchema = json.RawMessage(`{"type":"object","properties":{
    "importance":{"type":"integer"}},
   "required":["evidence","text","importance"]}},
  "share":{"type":"string"},
+ "remembered":{"type":"string","maxLength":300},
  "wonder":{"type":"array","maxItems":2,"items":{"type":"object","properties":{
    "question":{"type":"string","maxLength":160},
    "why":{"type":"string","maxLength":160}},

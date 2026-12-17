@@ -42,3 +42,26 @@ func TestHerJournalGoesBackToHerFirstNight(t *testing.T) {
 		t.Fatalf("age note: %q", n)
 	}
 }
+
+func TestAsleepSheReadsAnOldPageAgainInTurn(t *testing.T) {
+	r := newRig(t)
+	now := r.b.Now()
+	for _, d := range []struct {
+		days int
+		text string
+	}{{20, "oldest"}, {15, "middle"}, {10, "newer"}, {2, "too new"}} {
+		r.b.S.AddEvent(store.Event{At: now.Add(-time.Duration(d.days) * 24 * time.Hour), Kind: "journal", Text: d.text})
+	}
+	var got []string
+	for k := 0; k < 4; k++ {
+		p, ok := r.b.oldPage(now)
+		if !ok {
+			t.Fatal("no page")
+		}
+		got = append(got, p.Text)
+	}
+	// Oldest first, never one under a week old, then round again.
+	if want := "oldest,middle,newer,oldest"; strings.Join(got, ",") != want {
+		t.Fatalf("read %v, want %s", got, want)
+	}
+}
