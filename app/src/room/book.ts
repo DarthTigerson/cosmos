@@ -21,10 +21,11 @@ const IN_HAND: { clip: RegExp; at: THREE.Vector3; turn: THREE.Euler }[] = [
   { clip: /./, at: BOOK_AT, turn: BOOK_TURN },
 ]
 
-// Lying to read, the open book stands this far in front of her face along
-// where she looks (tipped down); it slides sideways (a few
-// centimetres at most) toward her right hand, so the hand is on its right page.
+// Lying to read, the open book rests on the mattress: a point this far along
+// where she looks, dropped onto the bed's top, tipped up toward her eyes by
+// OPEN_TILT, its two halves in a shallow V of OPEN_ANGLE each.
 const OPEN_AHEAD = 0.3
+const OPEN_TILT = 0.52
 const OPEN_ANGLE = 0.3
 
 const W = 0.105
@@ -35,12 +36,52 @@ export interface BookPose {
   // The clip she plays, and whether she lies reading with the book open.
   clip: string
   open: boolean
-  // Her head, which way she faces, and her right hand, in the world.
-  head: THREE.Vector3
-  hand: THREE.Vector3
-  // Which way her face looks.
-  gaze: THREE.Vector3
-  yaw: number
+}
+
+// Where the open book lies, and where her right hand goes: on the outer edge
+// of the right page. across is the book's width toward her right, n its pages'
+// normal (toward her eyes, tipped up), away its length along the page.
+export class OpenBook {
+  readonly pos = new THREE.Vector3()
+  readonly quat = new THREE.Quaternion()
+  readonly across = new THREE.Vector3(1, 0, 0)
+  readonly n = new THREE.Vector3(0, 1, 0)
+  private placed = false
+
+  // surfaceY: the height of the bed's top at a point.
+  update(dt: number, head: THREE.Vector3, gaze: THREE.Vector3, surfaceY: (x: number, z: number) => number) {
+    // Along her gaze, dropped onto the mattress.
+    const look = gaze.clone().setY(0)
+    if (look.lengthSq() < 1e-4) look.set(0, 0, 1)
+    look.normalize()
+    const want = head.clone().addScaledVector(look, OPEN_AHEAD)
+    want.y = surfaceY(want.x, want.z) + 0.012
+    // Tipped up toward her: the horizontal way back to her head, and up.
+    const h = look.clone().negate()
+    const n = new THREE.Vector3(0, Math.cos(OPEN_TILT), 0).addScaledVector(h, Math.sin(OPEN_TILT)).normalize()
+    const across = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), h).normalize()
+    const up = new THREE.Vector3().crossVectors(n, across).normalize()
+    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(across, up, n))
+    if (!this.placed) {
+      this.pos.copy(want)
+      this.quat.copy(q)
+      this.placed = true
+    }
+    const k = 1 - Math.exp(-dt * 5)
+    this.pos.lerp(want, k)
+    this.quat.slerp(q, k)
+    this.across.set(1, 0, 0).applyQuaternion(this.quat)
+    this.n.set(0, 0, 1).applyQuaternion(this.quat)
+  }
+
+  reset() {
+    this.placed = false
+  }
+
+  // The outer edge of the right page, a little in from it, on its surface.
+  edge(into = new THREE.Vector3()) {
+    return into.copy(this.pos).addScaledVector(this.across, W * Math.cos(OPEN_ANGLE) * 0.85).addScaledVector(this.n, 0.014)
+  }
 }
 
 export class BookProp {
@@ -48,9 +89,7 @@ export class BookProp {
   private holder = new THREE.Group()
   // The open book is in the room, not in her hand.
   readonly open = new THREE.Group()
-  private openAt = new THREE.Vector3()
-  private openQ = new THREE.Quaternion()
-  private placed = false
+  readonly anchor = new OpenBook()
   private front: THREE.MeshStandardMaterial
   private owned: { dispose(): void }[] = []
   private hand: THREE.Object3D | null = null
@@ -133,8 +172,12 @@ export class BookProp {
     this.holder.visible = !open && this.shown > 0
     this.holder.scale.setScalar(Math.max(0.001, this.shown))
     this.open.scale.setScalar(Math.max(0.001, this.shown))
-    if (open) return this.rest(dt, pose)
-    this.placed = false
+    if (open) {
+      this.open.position.copy(this.anchor.pos)
+      this.open.quaternion.copy(this.anchor.quat)
+      return
+    }
+    this.anchor.reset()
     if (!this.holder.visible || !this.hand || !this.normal) return
     const row = IN_HAND.find((r) => r.clip.test(pose.clip)) ?? IN_HAND[IN_HAND.length - 1]
     if (row.turn !== this.turnFor) {
@@ -152,34 +195,6 @@ export class BookProp {
   }
 
   private turnFor: THREE.Euler = BOOK_TURN
-
-  // Lying to read: open in front of her face, below her eyes, its pages
-  // toward them, anchored to her body, not to the hand, and shifted a little
-  // toward her right hand so the hand rests on the edge of the page.
-  private rest(dt: number, pose: BookPose) {
-    // Along her gaze, tipped down so it falls on the mattress and not in the air.
-    const look = pose.gaze.clone().addScaledVector(new THREE.Vector3(0, -1, 0), 0.8).normalize()
-    const want = pose.head.clone().addScaledVector(look, OPEN_AHEAD)
-    // Pages face back at her eyes, the spine across (horizontal), tipped up.
-    const toEyes = pose.head.clone().sub(want).normalize()
-    const across = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), toEyes).normalize()
-    const up = new THREE.Vector3().crossVectors(toEyes, across).normalize()
-    // The right page's outer edge is about W cos(angle) from the spine.
-    const edge = W * Math.cos(OPEN_ANGLE)
-    const off = Math.max(-0.06, Math.min(0.06, pose.hand.clone().sub(want).dot(across) - edge))
-    want.addScaledVector(across, off)
-    const wantQ = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(across, up, toEyes))
-    if (!this.placed) {
-      this.openAt.copy(want)
-      this.openQ.copy(wantQ)
-      this.placed = true
-    }
-    const k = 1 - Math.exp(-dt * 6)
-    this.openAt.lerp(want, k)
-    this.openQ.slerp(wantQ, k)
-    this.open.position.copy(this.openAt)
-    this.open.quaternion.copy(this.openQ)
-  }
 
   dispose() {
     this.holder.removeFromParent()

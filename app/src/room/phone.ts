@@ -14,12 +14,15 @@ import type { VRM, VRMHumanBoneName } from '@pixiv/three-vrm'
 //   ear      a call without video: against her right ear
 //   selfie   a video call from her face: held out in front of her, the screen
 //            toward her
+//   book     no phone: the same arm rests her hand, palm down and fingers
+//            toward the spine, on the right page of the open book (set by
+//            the stage in `rest`)
 //   world    a video call showing what she looks at: held out the same way,
 //            its camera (the back one) looking where she faces
 //
 // The phone's local axes: width x, height y (up), the screen along +z.
 
-export type PhoneUse = 'typing' | 'ear' | 'selfie' | 'world' | ''
+export type PhoneUse = 'typing' | 'ear' | 'selfie' | 'world' | 'book' | ''
 
 const W = 0.07
 const H = 0.15
@@ -43,6 +46,9 @@ export class PhoneHold {
   readonly quat = new THREE.Quaternion()
   // How much of the pose it has, 0 to 1.
   w = 0
+  // For 'book': where the hand goes (the page's edge), the fingers' way
+  // (toward the spine) and the palm's (into the page).
+  rest: { p: THREE.Vector3; u: THREE.Vector3; n: THREE.Vector3 } | null = null
   private screen: THREE.MeshStandardMaterial
   private owned: { dispose(): void }[] = []
   private saved = new Map<THREE.Object3D, THREE.Quaternion>()
@@ -140,6 +146,13 @@ export class PhoneHold {
         n.copy(fwd).multiplyScalar(-0.55).addScaledVector(Y, 0.85)
         u.copy(fwd).multiplyScalar(0.85).addScaledVector(Y, 0.5)
         break
+      case 'book':
+        if (this.rest) {
+          p.copy(this.rest.p)
+          u.copy(this.rest.u)
+          n.copy(this.rest.n)
+        }
+        break
       case 'ear':
         p.copy(Hd).addScaledVector(right, 0.1).addScaledVector(Y, 0.03).addScaledVector(fwd, 0.01)
         n.copy(right).multiplyScalar(-1).addScaledVector(fwd, 0.2)
@@ -192,7 +205,7 @@ export class PhoneHold {
     this.quat.copy(this.curQ)
     this.group.position.copy(this.pos)
     this.group.quaternion.copy(this.quat)
-    this.group.visible = this.w > 0.08
+    this.group.visible = this.w > 0.08 && this.use !== 'book'
     this.screen.emissiveIntensity = this.lit * (0.85 + 0.15 * Math.sin(this.t * 1.7))
   }
 

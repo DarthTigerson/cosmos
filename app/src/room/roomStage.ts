@@ -1463,12 +1463,22 @@ export class RoomStage {
       // From the side of the bed toward the room, by the pillow end, above the
       // mattress; aimed at her head (lower, so her face is in the
       // upper third of the picture), never at the middle of the bed.
-      bedCam: {
-        pos: new THREE.Vector3(side * 1.55, 1.3, 1.0).applyMatrix4(bed.matrixWorld),
-        target: head.clone().add(new THREE.Vector3(0, -0.45, 0)),
-      },
+      bedCam: this.bedShot(bed, side, head),
 
     }
+  }
+
+  // The camera by the bed. Lying to read she faces the pillow end, so no
+  // spot at the bedside sees the book past her; the camera goes up over the
+  // bed on the room side and looks down at her face and the open pages.
+  // Otherwise it keeps the foot-side view aimed at her head.
+  private bedShot(bed: THREE.Object3D, side: number, head: THREE.Vector3) {
+    const usual = { pos: new THREE.Vector3(side * 1.55, 1.3, 1.0).applyMatrix4(bed.matrixWorld), target: head.clone().add(new THREE.Vector3(0, -0.45, 0)) }
+    if (!this.bookResting || !this.book) return usual
+    const book = this.book.anchor.pos
+    const local = bed.worldToLocal(book.clone())
+    const pos = bed.localToWorld(new THREE.Vector3(local.x + side * 0.7, local.y + 1.1, local.z + 0.15))
+    return { pos, target: head.clone().add(book).multiplyScalar(0.5).add(new THREE.Vector3(0, -0.05, 0)) }
   }
 
   // The stream itself belongs to sight.ts; only the picture is let go.
@@ -1601,6 +1611,10 @@ export class RoomStage {
   }
 
   private phoneUse(): PhoneUse {
+    return this.phoneBase() || (this.bookResting ? 'book' : '')
+  }
+
+  private phoneBase(): PhoneUse {
     if (this.phoneWant === 'call' || this.call) {
       if (!this.call?.video) return 'ear'
       return this.call.camera === 'world' ? 'world' : 'selfie'
@@ -2034,7 +2048,7 @@ export class RoomStage {
       const head = this.vrm.humanoid?.getRawBoneNode('head')
       const hp = head ? head.getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(px, 0.8, pz)
       const hand = this.vrm.humanoid?.getRawBoneNode('rightHand')
-      eyes = this.book?.visible && hand ? hand.getWorldPosition(new THREE.Vector3()) : hp.add(new THREE.Vector3(0, 1.2, 0))
+      eyes = this.bookResting && this.book ? this.book.anchor.pos.clone() : this.book?.visible && hand ? hand.getWorldPosition(new THREE.Vector3()) : hp.add(new THREE.Vector3(0, 1.2, 0))
     }
     this.gaze.position.set(
       ease(this.gaze.position.x, eyes.x + this.saccades.x, 18, dt),
@@ -2069,6 +2083,7 @@ export class RoomStage {
     if (!body) fig.rotation.y = this.yaw + this.modelYaw
     this.life?.apply(dt, headTurn, watch, mood, { head: this.fl.head, neck: this.fl.neck })
     this.holdMug(dt)
+    this.bookRest(dt)
     if (body) this.phone?.update(dt, this.phoneUse(), body.yaw)
     this.items.mugAt(this.mugDrawn)
     this.fl.step(dt, !!beh?.asleep)
@@ -2087,23 +2102,52 @@ export class RoomStage {
     this.callTick(now)
   }
 
+  // Which way her face looks, turned to agree with her body (VRM 0 and 1 face
+  // opposite ways), as through her eyes; with her heading mixed in, so a face
+  // turned up to the ceiling still has a way.
+  private herGaze() {
+    const gaze = new THREE.Vector3(0, 0, 1)
+    const y = this.body?.yaw ?? this.yaw
+    const hb = this.vrm?.humanoid?.getRawBoneNode('head')
+    if (hb) {
+      gaze.applyQuaternion(hb.getWorldQuaternion(new THREE.Quaternion()))
+      if (gaze.x * Math.sin(y) + gaze.z * Math.cos(y) < 0) gaze.negate()
+    }
+    return gaze.add(new THREE.Vector3(Math.sin(y), 0, Math.cos(y)).multiplyScalar(0.6))
+  }
+
+  // The top of the bed (the quilt, a pillow) under a point.
+  private bedTop(x: number, z: number) {
+    this.bedRay.set(new THREE.Vector3(x, 1.6, z), new THREE.Vector3(0, -1, 0))
+    const hit = this.bedRay.intersectObject(this.built.groups.bed, true)[0]
+    return hit ? hit.point.y : 0.66
+  }
+  private bedRay = new THREE.Raycaster()
+  private bookResting = false
+
+  // Lying to read, the open book lies on the mattress ahead of her and her
+  // right arm reaches to rest the hand on its page. Before the phone's arm moves.
+  private bookRest(dt: number) {
+    const book = this.book, ph = this.phone, body = this.body
+    this.bookResting = !!book && !!ph && !this.phoneBase() && this.bookWant && body?.posture === 'lie' && body.clip === 'lie-read'
+    if (!this.bookResting || !book || !ph) {
+      if (ph) ph.rest = null
+      return
+    }
+    const head = this.vrm?.humanoid?.getRawBoneNode('head')?.getWorldPosition(new THREE.Vector3()) ?? new THREE.Vector3()
+    const a = book.anchor
+    a.update(dt, head, this.herGaze(), (x, z) => this.bedTop(x, z))
+    ph.rest = { p: a.edge(), u: a.across.clone().negate(), n: a.n.clone().negate() }
+  }
+
   // The book: in hand, or open on the bed while she lies reading. A phone in
   // her right hand sends it away until the phone is put away.
   private updateBook(dt: number) {
     const book = this.book
     if (!book) return
-    book.show(this.bookWant && !this.phoneUse())
-    const bone = (n: 'head' | 'rightHand') => this.vrm?.humanoid?.getRawBoneNode(n)?.getWorldPosition(new THREE.Vector3()) ?? new THREE.Vector3()
+    book.show(this.bookWant && !this.phoneBase())
     const clip = this.body?.clip ?? ''
-    const hb = this.vrm?.humanoid?.getRawBoneNode('head')
-    // The face's forward, turned to agree with her body (VRM 0 and 1 face opposite ways), as through her eyes.
-    const gaze = new THREE.Vector3(0, 0, 1)
-    if (hb) {
-      gaze.applyQuaternion(hb.getWorldQuaternion(new THREE.Quaternion()))
-      const y = this.body?.yaw ?? this.yaw
-      if (gaze.x * Math.sin(y) + gaze.z * Math.cos(y) < 0) gaze.negate()
-    }
-    book.update(dt, { gaze, clip, open: this.body?.posture === 'lie' && clip === 'lie-read', head: bone('head'), hand: bone('rightHand'), yaw: this.body?.yaw ?? this.yaw })
+    book.update(dt, { clip, open: this.body?.posture === 'lie' && clip === 'lie-read' })
   }
 
   // The picture: through the occlusion pass when there is one.
@@ -2420,6 +2464,8 @@ export class RoomStage {
     if (this.looking && this.looking !== this.at && this.built.groups[this.looking]) return { aim: this.liveLook(this.looking), fov: 55 }
     if (p === 'chair') return frame(this.built.deskScreen.getWorldPosition(new THREE.Vector3()), 0.58, 0.34, 0.8)
     const hand = this.vrm?.humanoid?.getRawBoneNode('rightHand')
+    // Lying with the book open on the bed: its pages fill the view.
+    if (this.bookResting && this.book) return frame(this.book.anchor.pos.clone().addScaledVector(this.book.anchor.n, 0.01), 0.24, 0.17, 0.85)
     if (this.book?.visible && hand) return { aim: hand.getWorldPosition(new THREE.Vector3()), fov: 50 }
     return null
   }
