@@ -111,7 +111,7 @@ export class PhoneHold {
   }
 
   // After the clip and Life, before vrm.update.
-  update(dt: number, use: PhoneUse, yaw: number) {
+  update(dt: number, use: PhoneUse, yaw: number, posture = 'stand') {
     this.t += dt
     this.use = use || this.use
     const B = this.bones
@@ -139,10 +139,14 @@ export class PhoneHold {
     // The pose wanted: where the phone's middle is, which way its top and its
     // screen point.
     const p = new THREE.Vector3(), u = new THREE.Vector3(), n = new THREE.Vector3()
+    const reclined = posture === 'lie' || posture === 'bedsit'
     const wob = use === 'typing' && !this.reduced ? Math.sin(this.t * 9) * 0.004 : 0
     switch (this.use) {
       case 'typing':
-        p.copy(S).addScaledVector(fwd, 0.27).addScaledVector(right, 0.04).addScaledVector(Y, -0.14)
+        // Reclined, her thighs rise in front of her: the phone is held higher
+        // and nearer her face, over her chest, not over her lap.
+        if (reclined) p.copy(S).addScaledVector(fwd, 0.2).addScaledVector(right, 0.04).addScaledVector(Y, 0.14)
+        else p.copy(S).addScaledVector(fwd, 0.32).addScaledVector(right, 0.04).addScaledVector(Y, -0.14)
         n.copy(fwd).multiplyScalar(-0.55).addScaledVector(Y, 0.85)
         u.copy(fwd).multiplyScalar(0.85).addScaledVector(Y, 0.5)
         break

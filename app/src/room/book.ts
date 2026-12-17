@@ -17,7 +17,9 @@ export const BOOK_TURN = new THREE.Euler(Math.PI / 2, 0, Math.PI / 2 + 0.3)
 // pattern matches the clip playing is used, and the last row is the rest.
 // (Lying to read the book is open and rests in front of her instead.)
 const IN_HAND: { clip: RegExp; at: THREE.Vector3; turn: THREE.Euler }[] = [
-  { clip: /^sit/, at: new THREE.Vector3(-0.055, -0.05, 0.02), turn: new THREE.Euler(Math.PI / 2, 0, Math.PI / 2 + 0.15) },
+  // Walking the arm swings the book against her hip: a little out and forward.
+  { clip: /^walk/, at: new THREE.Vector3(-0.075, -0.03, 0.04), turn: BOOK_TURN },
+  { clip: /^sit/, at: new THREE.Vector3(-0.055, -0.045, 0.02), turn: new THREE.Euler(Math.PI / 2, 0, Math.PI / 2 + 0.15) },
   { clip: /./, at: BOOK_AT, turn: BOOK_TURN },
 ]
 

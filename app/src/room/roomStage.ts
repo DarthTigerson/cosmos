@@ -2084,7 +2084,7 @@ export class RoomStage {
     this.life?.apply(dt, headTurn, watch, mood, { head: this.fl.head, neck: this.fl.neck })
     this.holdMug(dt)
     this.bookRest(dt)
-    if (body) this.phone?.update(dt, this.phoneUse(), body.yaw)
+    if (body) this.phone?.update(dt, this.phoneUse(), body.yaw, body.posture)
     this.items.mugAt(this.mugDrawn)
     this.fl.step(dt, !!beh?.asleep)
     if (this.vrm?.expressionManager) this.fl.express(this.vrm.expressionManager, dt)
@@ -2145,8 +2145,11 @@ export class RoomStage {
   private updateBook(dt: number) {
     const book = this.book
     if (!book) return
-    book.show(this.bookWant && !this.phoneBase())
     const clip = this.body?.clip ?? ''
+    // Lying or getting down to lie, the closed book is on the bed, not in her
+    // hand (in hand it sank into her chest and thigh); she takes it up open.
+    const down = this.body?.posture === 'lie' || this.body?.posture === 'bedsit'
+    book.show(this.bookWant && !this.phoneBase() && (!down || clip === 'lie-read') && !/^(sit-down|lie-down)/.test(clip))
     book.update(dt, { clip, open: this.body?.posture === 'lie' && clip === 'lie-read' })
   }
 
