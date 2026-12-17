@@ -24,7 +24,7 @@ const OBJECTS: { id: RoomId; name: string; ability: string }[] = [
   { id: 'bed', name: 'Bed', ability: 'Sleep + journal' },
   { id: 'door', name: 'Door', ability: 'Conversation' },
 ]
-const ACTIVITIES: RoomActivity[] = ['idle', 'talking', 'reading', 'resting', 'asleep']
+const ACTIVITIES: RoomActivity[] = ['idle', 'talking', 'reading', 'resting', 'asleep', 'watching', 'building', 'chair']
 
 const host = document.getElementById('host')!
 const stage = new RoomStage(host, OBJECTS)

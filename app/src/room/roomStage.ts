@@ -1122,7 +1122,7 @@ export class RoomStage {
       VRMUtils.deepDispose(vrm.scene)
       return null
     }
-    void bank.warm([...first, ...this.clipsFor('idle'), ...this.clipsFor('talking'), ...this.clipsFor('resting'), ...this.clipsFor('asleep'), ...(Object.keys(SPECS) as ClipName[])])
+    void bank.warm([...first, ...this.clipsFor('idle'), ...this.clipsFor('talking'), ...this.clipsFor('resting'), ...this.clipsFor('asleep'), ...this.clipsFor('chair'), ...this.clipsFor('building'), ...(Object.keys(SPECS) as ClipName[])])
     return { vrm, bank }
   }
 

@@ -727,8 +727,8 @@ export class Behaviour {
       this.nextOuting = rand(30, 60)
       this.onOuting = true
       if (Math.random() < 0.7) {
-        // The wall is on the left of the workshop, across from the printer.
-        const to = { x: spot.pos.x - 0.9, z: spot.pos.z - 1.55 }
+        // The wall of views is on the left wall of the workshop (x 0), in its frame.
+        const to = { x: 0.8, z: 3.3 }
         b.run([
           { k: 'walk', to, yaw: -Math.PI / 2, ry: 0 },
           { k: 'loop', clip: 'idle-female', secs: rand(3, 6), ry: 0, yaw: -Math.PI / 2 },
