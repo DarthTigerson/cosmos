@@ -178,6 +178,15 @@ func (s *Server) phoneHandler() http.Handler {
 	mux.HandleFunc("GET /api/podcasts/feeds/{id}/art", s.phoneAuth(s.feedArt))
 	mux.HandleFunc("GET /api/podcasts/feeds/{id}/episodes", s.phoneAuth(s.feedEpisodes))
 	mux.HandleFunc("POST /api/podcasts/episodes/{id}/listen", s.phoneAuth(s.listenToEpisode))
+	// Her talks with Claude, read-only, open and closed alike; Claude's own
+	// conversation id stays on the Mac.
+	mux.HandleFunc("GET /api/claude", s.phoneAuth(func(w http.ResponseWriter, r *http.Request) {
+		talks := s.B.ClaudeTalks()
+		for i := range talks {
+			talks[i].Conversation = ""
+		}
+		writeJSON(w, 200, map[string]any{"available": s.B.Claude != nil, "talks": talks})
+	}))
 	s.watchForPushes()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
