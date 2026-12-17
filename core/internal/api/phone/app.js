@@ -2398,27 +2398,32 @@ async function drawShow(f) {
 
 // ---- her talks with Claude ----
 
-// These are the conversations she started with Claude, among the open
-// sessions the phone is allowed to see; it reads them and cannot write in them.
+// The conversations she has had with Claude about what she built, newest
+// first, closed ones too. The phone reads them and cannot write in them.
 let talkOpen = 0
+const talkWords = { talking: 'talking now', done: 'finished', failed: 'did not work' }
 
 async function drawClaude() {
-  const data = await api('/api/sessions')
+  const data = await api('/api/claude')
   if (sheetName !== 'claude') return
-  const talks = ((data && data.open) || []).filter((x) => x.started_by === 'claude')
-  if (talkOpen && talks.some((x) => x.id === talkOpen)) return drawTalk(talks.find((x) => x.id === talkOpen))
+  const talks = (data && data.talks) || []
+  const open = talkOpen ? talks.find((x) => x.id === talkOpen) : null
+  if (open) return drawTalk(open)
   talkOpen = 0
-  $('sheet-sub').textContent = 'You can read these; they are between her and Claude'
+  $('sheet-sub').textContent = 'Between her and Claude. You can read them here.'
   const nodes = []
-  if (talks.length === 0) nodes.push(el('p', 'mind-none', `No open talks between ${her.name} and Claude. Older ones are closed when she sleeps, and only the Mac keeps them.`))
+  if (talks.length === 0) {
+    nodes.push(el('p', 'mind-none', data && data.available === false ? 'Claude is not set up on the Mac, so she has no talks with it.' : `${her.name} has not talked with Claude yet.`))
+  }
   const ul = el('ul', 'shelf')
   for (const x of talks) {
     const row = el('button', 'book show')
     row.type = 'button'
     const t = el('div', 'tv-text')
-    const at = x.ended_at && !x.ended_at.startsWith('0001') ? x.ended_at : x.started_at
-    t.append(el('strong', '', x.title || dayLabel(x.started_at)), el('span', 'sub', `${whenLabel(at)} · ${x.messages} message${x.messages === 1 ? '' : 's'}`))
-    if (x.summary) t.append(el('span', 'line', x.summary))
+    t.append(el('strong', '', x.title || 'A talk with Claude'))
+    t.append(el('span', 'pill ' + (x.status === 'talking' ? 'live' : x.status), x.status === 'failed' && x.error ? x.error : talkWords[x.status] || x.status))
+    const lines = (x.lines || []).length
+    t.append(el('span', 'sub', `${talkDates(x)} · ${lines} line${lines === 1 ? '' : 's'}`))
     row.append(t)
     row.addEventListener('click', () => { talkOpen = x.id; refreshSheet() })
     ul.append(row)
@@ -2427,17 +2432,25 @@ async function drawClaude() {
   sheetPut('claude', nodes)
 }
 
-async function drawTalk(x) {
-  const data = await api(`/api/sessions/${x.id}`)
-  if (sheetName !== 'claude') return
-  $('sheet-sub').textContent = x.title || dayLabel(x.started_at)
+// talkDates: when it began, and when it ended if it has.
+function talkDates(x) {
+  const began = whenLabel(x.started_at)
+  const ended = x.ended_at && new Date(x.ended_at).getFullYear() > 2000 && x.status !== 'talking' ? whenLabel(x.ended_at) : ''
+  return ended && ended !== began ? `${began} to ${ended}` : began
+}
+
+function drawTalk(x) {
+  $('sheet-sub').textContent = x.title || 'A talk with Claude'
   const back = el('button', 'more', '‹ Talks')
   back.type = 'button'
   back.addEventListener('click', () => { talkOpen = 0; refreshSheet() })
   const thread = el('div', 'talk-thread')
-  for (const m of (data && data.messages) || []) {
-    if (m.kind === 'call') continue
-    thread.append(m.kind === 'user_msg' ? bubble(m) : herRow(bubble(m), false))
+  for (const l of x.lines || []) {
+    // Her side sits on the left as in the chat; Claude's lines carry its name and colour.
+    thread.append(herRow(bubble({ kind: 'claude_talk', text: l.text, at: l.at, meta: { who: l.who } }), false))
   }
-  sheetPut('claude', [back, thread])
+  if (x.waiting) thread.append(el('p', 'mind-none', `${x.waiting === 'claude' ? 'Claude' : her.name} is writing…`))
+  const nodes = [back, el('p', 'sub', `${talkWords[x.status] || x.status} · ${talkDates(x)}`), thread]
+  if (x.shared && x.shared.length) nodes.push(section('What went to Claude', listOf(x.shared.map((f) => ({ text: f })), '')))
+  sheetPut('claude', nodes)
 }
