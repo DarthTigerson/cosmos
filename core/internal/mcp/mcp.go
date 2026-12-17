@@ -382,6 +382,29 @@ func (m *Manager) Refresh(ctx context.Context, name string) error {
 	return c.list(ctx)
 }
 
+// Reconnect stops a running server and starts it again with the same
+// settings: a server that came up before its own backend was ready can
+// keep offering no tools on its first connection.
+func (m *Manager) Reconnect(ctx context.Context, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c := m.clients[name]
+	if c == nil {
+		return fmt.Errorf("the %s server is not running", name)
+	}
+	cfg := c.cfg
+	c.stop()
+	delete(m.clients, name)
+	n, err := start(ctx, cfg)
+	if err != nil {
+		m.errs[name] = err.Error()
+		return err
+	}
+	delete(m.errs, name)
+	m.clients[name] = n
+	return nil
+}
+
 // Image is a picture a tool returned, base64 as the server sent it.
 type Image struct {
 	Data     string `json:"data"`

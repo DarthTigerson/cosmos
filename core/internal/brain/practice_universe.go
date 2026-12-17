@@ -126,7 +126,16 @@ func (u *MCPUniverse) Ready() error {
 			return fmt.Errorf("the %s server would not list its tools: %w", name, err)
 		}
 		if len(u.M.Status(name).Tools) == 0 {
-			return fmt.Errorf("the %s server is connected but offers no tools yet", name)
+			// Asking again on the same connection is not enough after the
+			// computer restarts: connect afresh, as restarting the core did.
+			rctx, rcancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer rcancel()
+			if err := u.M.Reconnect(rctx, name); err != nil {
+				return fmt.Errorf("the %s server offered no tools and would not reconnect: %w", name, err)
+			}
+			if len(u.M.Status(name).Tools) == 0 {
+				return fmt.Errorf("the %s server is connected but offers no tools yet", name)
+			}
 		}
 	}
 	return nil
