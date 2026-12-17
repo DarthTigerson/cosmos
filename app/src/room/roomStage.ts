@@ -8,7 +8,7 @@ import { ease, type Face, FaceLayer, type Mouth } from '../avatar/stage'
 import type { Seen } from '../avatar/sight'
 import { type Built, buildRoom, frameShift, houseFrame } from './furniture'
 import { type Island, buildIsland } from './island'
-import { ROOM_H, BUILT, DEFAULT_PLACE, FIXED, HOUSE, PLAN, ROOMS, doorTo, homeOf, insideDoor, roomOf, route, type RoomName } from './house'
+import { ROOM_H, BUILT, DEFAULT_PLACE, FIXED, FOOT, PLAN, ROOMS, doorTo, homeOf, insideDoor, roomOf, route, type RoomName } from './house'
 import { Life, Saccades } from './life'
 import { Behaviour, type Inputs, type World } from './behaviour'
 import { Body } from './body'
@@ -23,6 +23,9 @@ import { Navigator, type Pt, type Rect } from './paths'
 import type { CallState, Grip, HomeItem, RoomActivity, ShelfBook, Sun, TVNow } from '../types'
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js'
 import { HomeItems, type ModelLoader } from './items'
+import { Hologram, ViewsWall } from './workshop'
+import { MindChair, RECLINE } from './mindchair'
+import { Arm } from './phone'
 import { PhoneHold, type PhoneUse } from './phone'
 import { ARMCHAIR, type Place, frameOf, sideOf, spotOf } from './places'
 import { type Outside, MOON_DIR, SkyDome, type SkyKind, coverOf, paintSky, phaseAt, sunAt } from './weather'
@@ -37,7 +40,7 @@ import { AoPipeline } from './ao'
 
 export type RoomId = 'computer' | 'tv' | 'bookshelf' | 'radio' | 'window' | 'mirror' | 'bed' | 'door' | 'wardrobe'
   // Built in, not moved about (house.ts FIXED).
-  | 'coffee' | 'fridge' | 'printer' | 'workbench' | 'builds' | 'pictures' | 'tree' | 'flowers' | 'sea' | 'beach' | 'east' | 'west'
+  | 'coffee' | 'fridge' | 'printer' | 'chair' | 'workbench' | 'builds' | 'pictures' | 'tree' | 'flowers' | 'sea' | 'beach' | 'east' | 'west'
 
 export interface RoomLabel {
   id: RoomId
@@ -106,6 +109,18 @@ export class RoomStage {
   // the app sets (the lab sets none: it puts its own in).
   loadModel: ModelLoader | null = null
   private items: HomeItems
+  // The workshop's hologram and wall of views (workshop.ts), and how the app
+  // fetches one of her pictures as an address the wall can draw.
+  private hologram: Hologram
+  // The mind chair alive (mindchair.ts), her arms on its pads, and the last
+  // reach it answered.
+  private mindChair: MindChair
+  private mindL: Arm | null = null
+  private mindR: Arm | null = null
+  private reachKey = ''
+  private wall: ViewsWall
+  loadPicture: ((id: number) => Promise<string | null>) | null = null
+  private shopKey = ''
   // Her phone (phone.ts) and what it is doing; the call she is on.
   private phone: PhoneHold | null = null
   private phoneWant: 'typing' | 'call' | '' = ''
@@ -262,6 +277,10 @@ export class RoomStage {
     this.scene.add(this.bounce)
     this.items = new HomeItems(this.built, () => this.loadModel)
     this.items.onFloor = () => this.rebuildNav()
+    this.renderer.localClippingEnabled = true
+    this.hologram = new Hologram(this.built.holo, [...this.built.holo.children])
+    this.wall = new ViewsWall(this.built.views)
+    this.mindChair = new MindChair(this.built.mind, this.scene, this.reduced)
     if (!this.reduced) this.ao = new AoPipeline(this.renderer)
     // The sky is a dome round the camera (SkyDome); below its rim, the haze
     // over the sea, whose colour follows the sky (applyWeather).
@@ -711,12 +730,16 @@ export class RoomStage {
 
   // ---------- her ----------
 
+  private screenData: MonitorData | null = null
+
   setAt(id: RoomId) {
     if (id === this.at) return
+    const wasPrinter = id === 'printer' || this.at === 'printer'
     this.at = id
     this.inputs.at = id
     this.behaviour?.set({ at: id })
     this.placeAt(id, false)
+    if (wasPrinter && this.screenData) this.setScreen(this.screenData)
   }
 
   // What the core says she has turned to; null is back to what she is at.
@@ -857,7 +880,8 @@ export class RoomStage {
       const g = PLAN[this.built.current], isl = this.island
       const dx = -g.x, dz = -g.z
       const b = isl.bounds
-      rects.push({ x0: dx, x1: HOUSE.w + dx, z0: dz, z1: HOUSE.d + dz })
+      // The house is two blocks (the workshop wing sticks out east): solid.
+      for (const f of FOOT) rects.push({ x0: f.x0 + dx, x1: f.x1 + dx, z0: f.z0 + dz, z1: f.z1 + dz })
       const all = [...rounds, ...isl.bushes.map((u) => ({ x: u.x + dx, z: u.z + dz, r: u.r }))]
       this.nav.set(rects, all, b.x1 - b.x0, b.z1 - b.z0, { ox: b.x0 + dx, oz: b.z0 + dz, cell: 0.2, area: (q) => isl.ground(q.x - dx, q.z - dz) })
     } else this.nav.set(rects, rounds, w, d)
@@ -984,6 +1008,7 @@ export class RoomStage {
       // armchair it is, even crowded.
       armchair: (t) => (this.armOk || roomOf('bed', this.built.current) !== roomOf('tv', this.built.current) ? this.armPose(t, false) : null),
       armchairNow: (t) => this.armPose(t, true),
+      mind: () => this.mindPose(),
       lieNow: () => this.bedPose(0.4, true).lie,
       bed: (t) => this.bedPose(t, false),
       bedNow: (t) => this.bedPose(t, true),
@@ -1184,6 +1209,9 @@ export class RoomStage {
     this.phone?.dispose()
     this.phone = new PhoneHold(vrm, this.scene)
     this.phone.reduced = this.reduced
+    const mroot = vrm.humanoid?.normalizedHumanBonesRoot ?? null
+    this.mindL = new Arm(vrm, 'left', mroot)
+    this.mindR = new Arm(vrm, 'right', mroot)
     this.mugDrawn = ''
     this.scene.add(vrm.scene)
     this.scene.remove(this.stand)
@@ -1204,6 +1232,8 @@ export class RoomStage {
       case 'talking': return ['sit-idle', 'idle-female', 'sit-down', 'stand-up', 'typing', 'sit-to-type', 'type-to-sit', 'sit-talk', 'sit-think']
       case 'asleep': return ['sleep', 'idle-female', 'sit-down', 'lie-down', 'stand-up']
       case 'resting': return ['lie-idle', 'idle-female', 'sit-down', 'lie-down', 'stand-up', 'lie-nod', 'lie-talk']
+      case 'chair': return ['sit-idle', 'idle-female', 'sit-down', 'stand-up', 'walk']
+      case 'building': return ['thinking', 'idle-female', 'look-around', 'walk', 'sit-down', 'stand-up']
       case 'reading': return ['lie-read', 'idle-female', 'sit-down', 'lie-down', 'stand-up', 'lie-idle', 'lie-nod']
       default: return ['idle-female', 'happy-idle', 'sit-down', 'stand-up', 'sit-idle']
     }
@@ -1225,6 +1255,10 @@ export class RoomStage {
 
   // What her desk monitor shows: the chat or her tools (monitor.ts).
   setScreen(data: MonitorData) {
+    this.screenData = data
+    // A 3D model is made at the printer, not at the desk: the monitor stays on
+    // the chat (or her tools) while she is there.
+    if (this.at === 'printer' && data.build) data = { ...data, build: undefined }
     this.monitor.set(data)
     const building = !!data.build && !data.build.ended
     if (building !== this.building) {
@@ -1451,8 +1485,12 @@ export class RoomStage {
       pos: screen.localToWorld(new THREE.Vector3(0, 0.2, 0.06)),
       target: head.clone().sub(new THREE.Vector3(0, 0.06, 0)),
     }
+    const mind = this.mindChair.lit > 0.05 ? this.built.mind.holo.getWorldPosition(new THREE.Vector3()) : null
+    const holo = this.at === 'printer' && posture === 'stand' && this.built.current === 'workshop' ? this.built.holo.getWorldPosition(new THREE.Vector3()) : null
     return {
       head,
+      holo,
+      mind,
       screen: screenAt,
       laptopCam,
       yaw: body ? body.yaw : this.yaw,
@@ -1593,6 +1631,89 @@ export class RoomStage {
     return canvas.toDataURL('image/jpeg', 0.82)
   }
 
+  // ---------- her mind chair ----------
+
+  // Where the seat is (the middle of the pan), which way it faces, where she
+  // stands to step in and the way she faces going out; in the room's frame.
+  private mindPose() {
+    const m = this.built.mind
+    m.group.updateMatrixWorld(true)
+    const seat = m.group.localToWorld(new THREE.Vector3(0, 0, -0.02))
+    const stand = m.group.localToWorld(new THREE.Vector3(0, 0, 0.95))
+    const yaw = Math.PI / 2
+    return { seat: { x: seat.x, z: seat.z }, yaw, stand: { x: stand.x, z: stand.z }, out: Math.atan2(stand.x - seat.x, stand.z - seat.z) }
+  }
+
+  // Whether she sits in it, settled: the seat may tip back.
+  private mindSeated() {
+    const b = this.body
+    return !!b && this.inputs.activity === 'chair' && this.behaviour?.mindSeat === true && b.posture === 'armchair' && b.clip === 'sit-idle'
+  }
+
+  // She tips back with the seat: about its hinge, as one.
+  private tiltFigure() {
+    const k = this.mindChair.tilt
+    if (k < 0.001) return
+    const m = this.built.mind
+    m.group.updateMatrixWorld(true)
+    const fig = this.figure()
+    const hinge = m.group.localToWorld(m.hinge.clone())
+    const axis = new THREE.Vector3(1, 0, 0).transformDirection(m.group.matrixWorld)
+    const q = new THREE.Quaternion().setFromAxisAngle(axis, -RECLINE * k * k * (3 - 2 * k))
+    fig.position.sub(hinge).applyQuaternion(q).add(hinge)
+    fig.quaternion.premultiply(q)
+    fig.updateMatrixWorld(true)
+  }
+
+  // Her palms lie flat on the glowing pads: a two-bone reach to each, the hand
+  // turned flat, the fingers a little curled.
+  private mindArms() {
+    const L = this.mindL, R = this.mindR
+    if (!L || !R || !L.ok || !R.ok) return
+    const w = this.mindChair.lit > 0.05 && this.mindChair.tilt > 0 ? Math.min(1, this.mindChair.tilt * 2) : this.mindSeated() ? 0.3 : 0
+    if (w <= 0.001 || (this.phone?.w ?? 0) > 0.05) return
+    const m = this.built.mind
+    m.seat.updateMatrixWorld(true)
+    const fwd = new THREE.Vector3(0, 0, 1).transformDirection(m.seat.matrixWorld)
+    const down = new THREE.Vector3(0, -1, 0)
+    const side = new THREE.Vector3(1, 0, 0).transformDirection(m.group.matrixWorld) // her left
+    for (const [arm, pad, out] of [[L, m.pads[0], side.clone()], [R, m.pads[1], side.clone().negate()]] as const) {
+      arm.save()
+      arm.w = w
+      const at = pad.getWorldPosition(new THREE.Vector3())
+      arm.reach(at.addScaledVector(down, -0.035).addScaledVector(fwd, -0.05), fwd, out)
+      arm.turn(fwd, down)
+      arm.curl(0.2)
+    }
+  }
+
+  // The thing she reached for by thought: where it is, in the world (the whole
+  // house is drawn in the room's frame, so a thing in another room is simply
+  // there, through the walls).
+  private thingPoint(id: string): THREE.Vector3 | null {
+    const f = FIXED[id]
+    if (f) {
+      const r = this.built.rooms[f.room]
+      return r ? r.group.localToWorld(new THREE.Vector3(...f.look)) : null
+    }
+    const g = this.built.groups[id]
+    if (!g) return null
+    g.updateWorldMatrix(true, true)
+    return new THREE.Box3().setFromObject(g).getCenter(new THREE.Vector3())
+  }
+
+  // What the core says of her in the chair: the step she thinks of, and a
+  // thing she just reached for (a pulse of light goes there once).
+  setChair(c: { thought?: string; reach?: string; reach_at?: string } | undefined) {
+    this.mindChair.setThought(c?.thought ?? '')
+    const key = c?.reach ? `${c.reach}|${c.reach_at}` : ''
+    if (key && key !== this.reachKey && c?.reach) {
+      const p = this.thingPoint(c.reach)
+      if (p) this.mindChair.pulse(p)
+    }
+    this.reachKey = key
+  }
+
   // ---------- her things, her phone, the call ----------
 
   // The things she made and put in her home (HOME-9).
@@ -1603,6 +1724,39 @@ export class RoomStage {
   // For the lab: a thing with its model already in hand.
   injectItem(it: HomeItem, m: import('../types').Model3D) {
     this.items.inject(it, m)
+  }
+
+  // What the workshop shows: the model in the printer's light, its pictures on
+  // the wall (the core's workshop view; undefined when no build made a model).
+  setWorkshop(w: { model: number; pictures: number[]; active: boolean } | undefined) {
+    const key = `${w?.model ?? ''}|${(w?.pictures ?? []).join(',')}`
+    if (key !== this.shopKey) {
+      const was = this.shopKey.split('|')
+      this.shopKey = key
+      if (was[0] !== String(w?.model ?? '')) this.hologram.set(w ? w.model : null, this.loadModel)
+      if (was[1] !== (w?.pictures ?? []).join(',')) this.wall.set(w?.pictures ?? [], this.loadPicture)
+    }
+    this.hologram.setActive(!!w?.active)
+    // In the chair the model shows above her while she builds, else her thoughts' shape.
+    this.mindChair.setBuilding(!!w?.active)
+    this.mindChair.model.setActive(!!w?.active)
+    const mk = w?.active ? w.model : null
+    if (mk !== this.mindModel) {
+      this.mindModel = mk
+      this.mindChair.model.set(mk, this.loadModel)
+    }
+  }
+  private mindModel: number | null = null
+
+  // For the lab: a model and pictures already in hand.
+  injectWorkshop(m: import('../types').Model3D, urls: string[], active: boolean) {
+    this.hologram.show(m)
+    this.hologram.setActive(active)
+    this.mindChair.setBuilding(active)
+    this.mindChair.model.show(m)
+    this.mindChair.model.setActive(active)
+    let n = 0
+    this.wall.set(urls.map(() => ++n), async (id) => urls[id - 1])
   }
 
   // What her phone is doing in her hand: typing a reply, on a call, or put away.
@@ -1994,6 +2148,7 @@ export class RoomStage {
     // The model on the workshop's printer turns slowly in its light.
     b.holo.rotation.y += dt * (this.reduced ? 0.15 : 0.5)
     b.holo.position.y = 1.3 + (this.reduced ? 0 : Math.sin(t * 1.3) * 0.03)
+    this.hologram.update(dt, this.reduced)
     if (!this.reduced) {
       // Curtains lean in the wind a little.
       const wind = Math.min(1, (this.outside?.wind_kph ?? 0) / 50)
@@ -2080,20 +2235,27 @@ export class RoomStage {
     const mood = {
       drift: lying ? 0.2 : headClip || watching ? 0.35 : 1,
       breath: beh?.asleep ? 0.55 : 1,
-      closed: beh?.asleep ? 1 : 0,
+      closed: beh?.asleep ? 1 : this.mindChair.lit > 0.5 ? 0.85 : 0,
     }
     this.phone?.restore()
+    this.mindL?.restore()
+    this.mindR?.restore()
     this.life?.restore()
     this.mugArm?.restore()
     beh?.update(dt)
+    this.mindChair.update(dt, this.mindSeated(), !!this.inputs.building || this.inputs.activity === 'chair')
+    const figNow = this.figure()
+    figNow.rotation.x = figNow.rotation.z = 0
     body?.update(dt)
+    this.tiltFigure()
     if (!body) fig.rotation.y = this.yaw + this.modelYaw
     this.life?.apply(dt, headTurn, watch, mood, { head: this.fl.head, neck: this.fl.neck })
     this.holdMug(dt)
+    this.mindArms()
     this.bookRest(dt)
     if (body) this.phone?.update(dt, this.phoneUse(), body.yaw, body.posture, !this.mugArm?.grip)
     this.items.mugAt(this.mugDrawn)
-    this.fl.step(dt, !!beh?.asleep)
+    this.fl.step(dt, !!beh?.asleep || this.mindChair.tilt > 0.6)
     if (this.vrm?.expressionManager) this.fl.express(this.vrm.expressionManager, dt)
     this.vrm?.update(dt)
     this.updateBook(dt)
@@ -2504,6 +2666,8 @@ export class RoomStage {
     this.book?.dispose()
     this.phone?.dispose()
     this.items.dispose()
+    this.hologram.dispose()
+    this.mindChair.dispose()
     this.stopCall()
     this.mug.dispose()
     this.ornament.dispose()

@@ -287,6 +287,34 @@ function lampModel(): Model3D {
 }
 const item = (over: Partial<HomeItem>): HomeItem => ({ model: 1, name: 'lamp', file: 'lamp.json', room: 'study', spot: 'desk', surface: true, size_m: [0.26, 0.48, 0.26], scale: 1, kg: 1, grip: 'hand', at: '', ...over })
 
+// A made-up bookshelf of boxes (z up, as a CAD model comes) for the workshop,
+// and five made-up pictures of it for the wall of views.
+function shelfModel(): Model3D {
+  const box = (w: number, d: number, h: number, x: number, y: number, z: number, color: string) => {
+    const g = new THREE.BoxGeometry(w, d, h)
+    g.translate(x, y, z)
+    return { color, roughness: 0.6, positions: Array.from(g.getAttribute('position').array), indices: Array.from(g.index!.array) }
+  }
+  const parts = [box(0.04, 0.3, 1.8, -0.4, 0, 0.9, '#8a5a35'), box(0.04, 0.3, 1.8, 0.4, 0, 0.9, '#8a5a35'), box(0.84, 0.3, 0.04, 0, 0, 1.8, '#8a5a35')]
+  for (let i = 0; i < 5; i++) parts.push(box(0.8, 0.28, 0.03, 0, 0, 0.02 + i * 0.44, '#a9744a'))
+  return { name: 'bookshelf', up: 'z', parts }
+}
+function viewPictures(): string[] {
+  return [0, 1, 2, 3, 4].map((i) => {
+    const c = document.createElement('canvas')
+    c.width = 240
+    c.height = 280
+    const g = c.getContext('2d')!
+    g.fillStyle = `hsl(${200 + i * 20} 40% 22%)`
+    g.fillRect(0, 0, 240, 280)
+    g.fillStyle = '#c99a62'
+    g.fillRect(70 - i * 6, 30, 100 + i * 12, 220)
+    g.fillStyle = '#7a5230'
+    for (let k = 0; k < 5; k++) g.fillRect(70 - i * 6, 60 + k * 44, 100 + i * 12, 6)
+    return c.toDataURL('image/png')
+  })
+}
+
 declare global {
   interface Window { __lab: unknown }
 }
@@ -315,6 +343,9 @@ window.__lab = {
   stage,
   // Things she made: a lamp on a surface, a big one on a floor place.
   lampModel,
+  workshop: (active = true) => stage.injectWorkshop(shelfModel(), viewPictures(), active),
+  chair: (c: { thought?: string; reach?: string; reach_at?: string } | undefined) => stage.setChair(c),
+  workshopOff: () => stage.setWorkshop(undefined),
   addLamp: (over: Partial<HomeItem> = {}, size = 1) => stage.injectItem(item({ ...over, scale: size }), lampModel()),
   setPhone: (p: 'typing' | 'call' | '') => stage.setPhone(p),
   setCall: (c: { video: boolean; camera: 'selfie' | 'world'; at?: string } | null) => stage.setCall(c ? { ...c, since: new Date().toISOString() } : null),

@@ -98,6 +98,16 @@ export function HerRoom({ attending, typing = false, thinking = false, replying 
     // The things she made fetch their models from the core; on a video call
     // her phone's picture goes to the core and to the corner of her room.
     s.loadModel = (id) => api<Model3D>(`/api/images/${id}/model`)
+    // Her pictures for the wall of views come as blob URLs, so drawing them
+    // does not taint the wall's canvas.
+    s.loadPicture = async (id) => {
+      try {
+        const res = await fetch(await assetUrl(`/api/images/${id}`))
+        return res.ok ? URL.createObjectURL(await res.blob()) : null
+      } catch {
+        return null
+      }
+    }
     s.postFrame = async (jpeg) => {
       const res = await fetch(await assetUrl('/api/call/frame'), { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: jpeg })
       if (!res.ok) throw new Error(`the core answered ${res.status}`)
@@ -137,11 +147,28 @@ export function HerRoom({ attending, typing = false, thinking = false, replying 
   useEffect(() => {
     if (screen) stage.current?.setScreen(screen)
   })
-  // She types at her keyboard whenever the core says she writes a reply
-  // (on her phone she does not: the phone is in her hand then).
-  const writes = replying || (live?.clarke.typing === true && live.clarke.phone !== 'typing')
+  // She types at her keyboard only when her core does not have her on her
+  // phone. The UI's `replying` turns on a moment before the core's room event
+  // says phone = 'typing', so away from the desk it waits 1.5 s for that
+  // answer before sending her there (HOME-10).
+  const coreTyping = live?.clarke.typing === true
+  const atDesk = live?.clarke.at === 'computer'
+  const wants = (replying || coreTyping) && live?.clarke.phone !== 'typing'
+  const [waited, setWaited] = useState(false)
+  useEffect(() => {
+    setWaited(false)
+    if (!wants || coreTyping || atDesk) return
+    const t = window.setTimeout(() => setWaited(true), 1500)
+    return () => window.clearTimeout(t)
+  }, [wants, coreTyping, atDesk])
+  const writes = wants && (coreTyping || atDesk || waited)
   useEffect(() => stage.current?.setReplying(writes), [writes])
   useEffect(() => stage.current?.setItems(live?.items), [live?.items])
+  useEffect(() => stage.current?.setChair(live?.clarke.chair), [live?.clarke.chair?.thought, live?.clarke.chair?.reach, live?.clarke.chair?.reach_at, live?.clarke.chair])
+  const shop = live?.workshop
+  const shopKey = shop ? `${shop.model}|${shop.pictures.join(',')}|${shop.active}` : ''
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => stage.current?.setWorkshop(shop), [shopKey])
   useEffect(() => stage.current?.setPhone(live?.clarke.phone), [live?.clarke.phone])
   // Each gesture once, when it arrives.
   const gesture = live?.clarke.gesture

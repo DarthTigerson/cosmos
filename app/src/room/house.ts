@@ -50,6 +50,8 @@ export interface RoomDef {
   w: number
   d: number
   window: WindowDef | null
+  // A second window or glass door in the same wall, when it has two.
+  window2?: WindowDef
   doors: Doorway[]
   // Where the movable things in this room can stand.
   places: Record<string, Place>
@@ -163,12 +165,16 @@ export const ROOMS: Record<RoomName, RoomDef> = {
   workshop: {
     name: 'workshop',
     title: 'Workshop',
-    w: 4,
+    w: 7,
     d: 6,
-    window: { x0: 1.0, x1: 3.2, y0: 0.06, y1: 2.15, glassDoor: true },
+    // Two glass doors to the garden in the back wall (the wing sticks out
+    // east of the main block, so its back wall faces the garden's east end).
+    window: { x0: 1.1, x1: 3.1, y0: 0.06, y1: 2.15, glassDoor: true },
+    window2: { x0: 4.4, x1: 6.4, y0: 0.06, y1: 2.15, glassDoor: true },
     doors: [
       { side: 'left', at: 5.0, width: 0.92, to: 'hall' },
       { side: 'back', at: 2.1, width: 2.0, to: 'garden', glass: true },
+      { side: 'back', at: 5.4, width: 2.0, to: 'garden', glass: true },
     ],
     places: {},
     objects: {},
@@ -178,13 +184,14 @@ export const ROOMS: Record<RoomName, RoomDef> = {
   garden: {
     name: 'garden',
     title: 'Garden',
-    w: 14,
+    w: 17,
     d: 7,
     window: null,
     open: true,
     doors: [
       { side: 'front', at: 2.8, width: 1.4, to: 'living', glass: true },
       { side: 'front', at: 12.1, width: 2.0, to: 'workshop', glass: true },
+      { side: 'front', at: 15.4, width: 2.0, to: 'workshop', glass: true },
     ],
     places: {},
     objects: {},
@@ -196,9 +203,11 @@ export const ROOMS: Record<RoomName, RoomDef> = {
 export const FIXED: Record<string, { room: RoomName; stand: [number, number]; look: [number, number, number] }> = {
   coffee: { room: 'kitchen', stand: [1.75, 0.95], look: [1.75, 1.05, 0.3] },
   fridge: { room: 'kitchen', stand: [3.45, 1.45], look: [3.45, 1.3, 0.75] },
-  printer: { room: 'workshop', stand: [1.9, 3.85], look: [1.9, 1.35, 2.9] },
-  workbench: { room: 'workshop', stand: [2.85, 2.9], look: [3.6, 0.95, 2.9] },
-  builds: { room: 'workshop', stand: [2.15, 4.9], look: [2.15, 1.2, 5.75] },
+  printer: { room: 'workshop', stand: [4.0, 3.85], look: [4.0, 1.35, 2.9] },
+  workbench: { room: 'workshop', stand: [5.7, 2.65], look: [6.6, 0.95, 2.65] },
+  builds: { room: 'workshop', stand: [3.65, 4.9], look: [3.65, 1.2, 5.75] },
+  // Her mind chair (chair.ts): she stands beside it, as at any spot, and sits in it for the activity 'chair'.
+  chair: { room: 'workshop', stand: [2.55, 2.0], look: [1.6, 0.9, 2.0] },
   pictures: { room: 'hall', stand: [3.1, 3.9], look: [3.98, 1.6, 3.9] },
   tree: { room: 'garden', stand: [5.1, 1.5], look: [6.5, 1.4, -6] },
   flowers: { room: 'garden', stand: [12.1, 2.25], look: [12.1, 0.3, 1.1] },
@@ -273,14 +282,23 @@ export function insideDoor(room: RoomDef, o: Opening, inset = 0.55): { x: number
 // fitting together even where a room is a little bigger inside than on the
 // plan.
 export const HOUSE = { w: 14, d: 10 }
+// The house is not one rectangle: the main block (HOUSE) and, east of it, the
+// workshop wing, 3 m further east and 6 m deep along the garden side.
+export const WING = { x0: HOUSE.w, x1: 17, z0: 0, z1: 6 }
+export const FOOT: { x0: number; x1: number; z0: number; z1: number }[] = [
+  { x0: 0, x1: HOUSE.w, z0: 0, z1: HOUSE.d },
+  WING,
+]
+// Whether a point on the plan is inside the house (grown by m).
+export const inHouse = (x: number, z: number, m = 0) => FOOT.some((r) => x > r.x0 - m && x < r.x1 + m && z > r.z0 - m && z < r.z1 + m)
 export const PLAN: Record<RoomName, { x: number; z: number; w: number; d: number; faces: 'street' | 'garden' }> = {
   living: { x: 0, z: 0, w: 6, d: 5, faces: 'garden' },
   kitchen: { x: 6, z: 0, w: 4, d: 4, faces: 'garden' },
-  workshop: { x: 10, z: 0, w: 4, d: 6, faces: 'garden' },
+  workshop: { x: 10, z: 0, w: 7, d: 6, faces: 'garden' },
   hall: { x: 6, z: 4, w: 4, d: 6, faces: 'street' },
   study: { x: 0, z: 5, w: 6, d: 5, faces: 'street' },
   bedroom: { x: 10, z: 6, w: 4, d: 4, faces: 'street' },
-  garden: { x: 0, z: -7, w: 14, d: 7, faces: 'garden' },
+  garden: { x: 0, z: -7, w: 17, d: 7, faces: 'garden' },
 }
 
 // A point of a room's own frame on the plan, and a heading on the plan

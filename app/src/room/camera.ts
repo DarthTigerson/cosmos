@@ -30,7 +30,7 @@ import * as THREE from 'three'
 // fadeWalls), as in The Sims. Moving between rooms shifts it with her
 // (shift), so the picture never jumps.
 
-export type ShotName = 'walk' | 'desk' | 'bed' | 'window' | 'mirror' | 'idle' | 'laptop' | 'watch'
+export type ShotName = 'walk' | 'desk' | 'bed' | 'window' | 'mirror' | 'idle' | 'laptop' | 'watch' | 'printer' | 'mind'
 
 export interface Subject {
   head: THREE.Vector3
@@ -39,6 +39,10 @@ export interface Subject {
   posture: 'stand' | 'chair' | 'armchair' | 'bedsit' | 'lie'
   // The middle of the TV's screen, in the world.
   tv: THREE.Vector3
+  // The hologram over the workshop's printer, in the world, while she stands at the printer.
+  holo: THREE.Vector3 | null
+  // The hologram over her mind chair, while she sits in it.
+  mind: THREE.Vector3 | null
   // Standing at the window or the mirror.
   place: 'window' | 'mirror' | null
   // The side of the bed, from where her whole body shows.
@@ -348,9 +352,11 @@ export class SmartCamera {
   private choose(s: Subject, dt: number) {
     let want: ShotName
     if (s.posture === 'chair') want = this.mode === 'laptop' ? 'laptop' : 'desk'
+    else if (s.mind && s.posture === 'armchair') want = 'mind'
     else if (s.posture === 'armchair') want = 'watch'
     else if (s.posture === 'lie' || s.posture === 'bedsit') want = 'bed'
     else if (s.speed > 0.25) want = 'walk'
+    else if (s.holo) want = 'printer'
     else want = s.place ?? 'idle'
     if (want === this.cand) this.candFor += dt
     else {
@@ -391,6 +397,25 @@ export class SmartCamera {
         target.copy(s.laptopCam.target)
         ignore = this.chair
         break
+      case 'mind': {
+        // From the front and a little to the side, above: her tipped back in the
+        // chair, and the hologram over her, in one picture.
+        const holo = s.mind ?? head
+        pos.copy(head).addScaledVector(fwd, 2.6).addScaledVector(right, 1.0)
+        pos.y = head.y + 0.55
+        target.copy(head).add(holo).multiplyScalar(0.5)
+        break
+      }
+      case 'printer': {
+        // From behind her, to the side toward the wall of views, a little above:
+        // her and the hologram she faces, between them in the picture.
+        const holo = s.holo ?? head
+        pos.copy(head).addScaledVector(fwd, -0.9).addScaledVector(right, -1.1)
+        pos.y = head.y + 0.2
+        target.copy(head).add(holo).multiplyScalar(0.5)
+        target.y = Math.min(target.y, head.y - 0.05)
+        break
+      }
       case 'walk':
         pos.copy(head).addScaledVector(fwd, -1.6).addScaledVector(right, 0.3)
         pos.y = 1.5 + (head.y - 1.4) * 0.3

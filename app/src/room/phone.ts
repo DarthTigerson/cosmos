@@ -52,7 +52,7 @@ type Side = 'left' | 'right'
 
 // One arm and its hand: a two-bone reach, the hand turned, the fingers curled
 // round, the thumb aimed. Every bone it moves is put back before the clip moves on.
-class Arm {
+export class Arm {
   readonly bones: Record<string, THREE.Object3D | undefined> = {}
   private saved = new Map<THREE.Object3D, THREE.Quaternion>()
   private restFinger = new THREE.Vector3()

@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { HOUSE } from './house'
+import { HOUSE, WING, inHouse } from './house'
 import { canvasTex, seeded } from './textures'
 import { makeRain, makeSnow, type Falling } from './weather'
 
@@ -11,13 +11,14 @@ import { makeRain, makeSnow, type Falling } from './weather'
 // to the street), as the house is, and turned with it to the room she is in.
 
 // The garden (the plan's): 7 m deep behind the house, the whole width of it.
-const GARDEN = { x0: 0, x1: HOUSE.w, z0: -7, z1: 0 }
+const GARDEN = { x0: 0, x1: WING.x1, z0: -7, z1: 0 }
 // The middle of the house and garden, and how far the lawn and the sand
 // reach from it.
-const CX = HOUSE.w / 2
+const CX = WING.x1 / 2
 const CZ = (GARDEN.z0 + HOUSE.d) / 2
-const LAWN = { rx: 14, rz: 13.5 }
-const SAND = { rx: 17.5, rz: 16.5 }
+// Wider than before: the workshop wing reaches 3 m further east.
+const LAWN = { rx: 15.5, rz: 13.5 }
+const SAND = { rx: 19, rz: 16.5 }
 // The lawn is just under the floors; the sea a little below the sand.
 const LAWN_Y = -0.01
 const SEA_Y = -0.45
@@ -93,7 +94,7 @@ export function buildIsland(): Island {
   group.add(lawn)
 
   // Clear of the house and its garden (and a step round them).
-  const nearHouse = (x: number, z: number, m: number) => x > -m && x < HOUSE.w + m && z > GARDEN.z0 - m && z < HOUSE.d + m
+  const nearHouse = (x: number, z: number, m: number) => inHouse(x, z, m) || (x > -m && x < GARDEN.x1 + m && z > GARDEN.z0 - m && z < 0 + m)
   const onRing = (rx: number, rz: number, k: number) => {
     const a = rnd() * Math.PI * 2
     return { x: CX + Math.cos(a) * rx * k, z: CZ + Math.sin(a) * rz * k }
@@ -338,14 +339,17 @@ export function buildIsland(): Island {
   const hedge = M(0x3f6e3a, { flatShading: true })
   block(6.5, 0.7, 0.45, hedge, 3.0, LAWN_Y + 0.35, -7.2)
   block(6.5, 0.7, 0.45, hedge, 11.0, LAWN_Y + 0.35, -7.2)
+  block(3.2, 0.7, 0.45, hedge, 15.9, LAWN_Y + 0.35, -7.2)
 
   // Rain or snow: four strips round the house, so none falls in a room.
   let falling: Falling[] = []
   const strips = [
-    { x0: -10, x1: HOUSE.w + 10, z0: -16, z1: -0.3 },
+    { x0: -10, x1: WING.x1 + 10, z0: -16, z1: -0.3 },
     { x0: -10, x1: HOUSE.w + 10, z0: HOUSE.d + 0.3, z1: HOUSE.d + 10 },
     { x0: -10, x1: -0.3, z0: -0.3, z1: HOUSE.d + 0.3 },
-    { x0: HOUSE.w + 0.3, x1: HOUSE.w + 10, z0: -0.3, z1: HOUSE.d + 0.3 },
+    // East of the main block: round the wing, and the corner south of it.
+    { x0: WING.x1 + 0.3, x1: WING.x1 + 10, z0: -0.3, z1: WING.z1 + 0.3 },
+    { x0: HOUSE.w + 0.3, x1: WING.x1 + 10, z0: WING.z1 + 0.3, z1: HOUSE.d + 0.3 },
   ]
   const area = strips.reduce((a, s) => a + (s.x1 - s.x0) * (s.z1 - s.z0), 0)
   const fall = (kind: 'rain' | 'snow' | '', count: number, wind: number, slow: number) => {
@@ -373,7 +377,7 @@ export function buildIsland(): Island {
     bushes: bushAt,
     bounds: { x0: CX - WALK.rx, x1: CX + WALK.rx, z0: CZ - WALK.rz, z1: CZ + WALK.rz },
     ground(x, z) {
-      return ((x - CX) / WALK.rx) ** 2 + ((z - CZ) / WALK.rz) ** 2 < 1 && !(x > -0.02 && x < HOUSE.w + 0.02 && z > -0.02 && z < HOUSE.d + 0.02)
+      return ((x - CX) / WALK.rx) ** 2 + ((z - CZ) / WALK.rz) ** 2 < 1 && !inHouse(x, z, 0.02)
     },
     update(dt, t) {
       // Ripples drift downwind, faster and rougher as it blows, rougher

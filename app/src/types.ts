@@ -719,7 +719,7 @@ export interface RoomObject {
 
 export type Grip = 'carry' | 'lift' | 'drag'
 
-export type RoomActivity = 'asleep' | 'reading' | 'talking' | 'idle' | 'resting' | 'watching'
+export type RoomActivity = 'asleep' | 'reading' | 'talking' | 'idle' | 'resting' | 'watching' | 'building' | 'chair'
 
 export interface ShelfBook {
   id: number
@@ -834,6 +834,9 @@ export interface RoomView {
     typing?: boolean
     // What her body and face just did from an action she wrote.
     gesture?: { move?: string; face?: string; at: string }
+    // In the mind chair: the step she thinks of, and a thing she just reached
+    // for by thought (a pulse of light goes to it).
+    chair?: { thought?: string; reach?: string; reach_at?: string }
   }
   // What she wears, from her wardrobe: file is the model the app loads.
   outfit?: { id: string; name: string; file: string }
@@ -871,5 +874,9 @@ export interface RoomView {
   claude?: '' | 'claude' | 'her'
   // The things she made and put in her home.
   items?: HomeItem[]
+  // The workshop: the 3D model in the printer's light (the picture id it is
+  // kept under) and the newest pictures of it, oldest first; active while she
+  // makes it. Missing when no build has made a model.
+  workshop?: { build: number; model: number; pictures: number[]; active: boolean }
   call?: CallState
 }

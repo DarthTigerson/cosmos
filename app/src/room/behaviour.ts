@@ -70,6 +70,9 @@ export interface World {
   // room there and she watches from the bed instead) and where it is this moment.
   armchair: (travel: number) => { seat: Pt; yaw: number; stand: Pt; out: number } | null
   armchairNow: (travel: number) => { seat: Pt; yaw: number; stand: Pt; out: number }
+  // Her mind chair in the workshop (furniture.ts): where its seat is, which way it faces,
+  // where she stands to step in and the way she faces going out.
+  mind: (travel: number) => { seat: Pt; yaw: number; stand: Pt; out: number }
   lieNow: () => Pt
   // Her home (house.ts): the room she is in, the room a thing is in, the
   // next room on the way to another, where she stands to go through the door
@@ -92,6 +95,8 @@ export const BED_TOP = 0.68
 const SIT_HIP = 0.11
 // The top of the armchair's seat cushion (furniture.ts builds it to this).
 export const ARMCHAIR_SEAT = ARMCHAIR.seat
+// The top of the mind chair's seat (furniture.ts mindChair builds it to this).
+export const MIND_SEAT = 0.58
 const rand = (a: number, b: number) => a + Math.random() * (b - a)
 
 export class Behaviour {
@@ -158,9 +163,15 @@ export class Behaviour {
   private goal(): { key: string; posture: Posture } {
     const a = this.activity()
     if (a === 'talking') return { key: 'chair', posture: 'chair' }
+    // In her mind chair she stays, upright to begin with and then tipped back,
+    // until the activity changes.
+    if (a === 'chair') return { key: 'mindchair', posture: 'armchair' }
     if (a === 'watching') return this.world.armchair(0.4) ? { key: 'watchchair', posture: 'armchair' } : { key: 'watchbed', posture: 'bedsit' }
     if (a === 'asleep' || a === 'resting') return { key: 'bed', posture: 'lie' }
     if (a === 'reading') return { key: this.shelfVisited ? 'bed' : 'shelf', posture: this.shelfVisited ? 'lie' : 'stand' }
+    // Making a 3D model: she stands at her hologram printer (the core puts her
+    // there), not at the bench.
+    if (a === 'building') return { key: 'stand', posture: 'stand' }
     // She thinks anywhere, but writes at her computer: to it for a reply, and
     // a while after, for the next.
     if (this.inp.replying || this.clockT < this.wroteUntil) return { key: 'chair', posture: 'chair' }
@@ -196,6 +207,7 @@ export class Behaviour {
     if (key === 'chair') return 'computer'
     if (key === 'bed' || key === 'watchbed') return 'bed'
     if (key === 'watchchair') return 'tv'
+    if (key === 'mindchair') return 'chair'
     if (key === 'shelf') return 'bookshelf'
     if (key === 'work') return 'workbench'
     return this.inp.at
@@ -247,6 +259,27 @@ export class Behaviour {
     return ARMCHAIR_SEAT + SIT_HIP - (sd?.y1 ?? 0.476)
   }
 
+  // Her root height sitting in the mind chair: its seat is a little higher.
+  private sitYMind() {
+    const sd = this.body.bank.get('sit-down')
+    return MIND_SEAT + SIT_HIP - (sd?.y1 ?? 0.476)
+  }
+  // Whether she sits in the mind chair (and not the TV's armchair).
+  mindSeat = false
+
+  // Walks up to the mind chair, turns and sits into it.
+  private mindSteps(): Step[] {
+    const t = this.travelOf('sit-down', 0.4)
+    const c = this.world.mind(t)
+    const y = this.sitYMind()
+    return [
+      { k: 'walk', to: c.stand, yaw: c.out, ry: 0 },
+      { k: 'trans', clip: 'sit-down', from: () => this.body.here, to: () => ({ x: this.world.mind(t).seat.x, z: this.world.mind(t).seat.z, yaw: c.yaw }), swivel: [0.1, 0.6], ry: [0, y], posture: 'armchair' },
+      { k: 'call', fn: () => { this.mindSeat = true } },
+      { k: 'loop', clip: 'sit-idle', ry: y, yaw: c.yaw },
+    ]
+  }
+
   // Steps from where she is to standing, off the chair or the bed.
   private getUp(): Step[] {
     const b = this.body
@@ -263,6 +296,16 @@ export class Behaviour {
     }
     if (b.endPosture === 'lie' || b.endPosture === 'bedsit') {
       out.push({ k: 'trans', clip: 'stand-up', from: sitNow, follow: true, to: () => ({ x: this.world.bed(up).stand.x, z: this.world.bed(up).stand.z, yaw: this.world.bed(up).out }), ry: [this.sitYBed(), 0], posture: 'stand' })
+    } else if (b.endPosture === 'armchair' && this.mindSeat) {
+      // Out of the mind chair: it comes upright first, then she stands.
+      const c = () => this.world.mind(up)
+      out.push({ k: 'loop', clip: 'sit-idle', secs: 1.6, ry: this.sitYMind(), yaw: c().yaw })
+      out.push({
+        k: 'trans', clip: 'stand-up',
+        from: () => ({ x: c().seat.x, z: c().seat.z, yaw: c().yaw }), to: () => ({ x: c().stand.x, z: c().stand.z, yaw: c().out }),
+        follow: true, ry: [this.sitYMind(), 0], posture: 'stand',
+      })
+      this.mindSeat = false
     } else if (b.endPosture === 'armchair') {
       // Up out of the armchair, to where she stepped in: in front of it.
       const c = () => this.world.armchairNow(up)
@@ -462,9 +505,13 @@ export class Behaviour {
     if (b.posture === 'chair') b.snapRoot(this.world.seatNow())
     else if (b.posture === 'armchair') {
       // It slides with the TV: she goes with it and turns to keep facing it.
+      if (g.key === 'mindchair' || this.mindSeat) {
+        b.snapRoot(this.world.mind(0.4).seat)
+      } else {
       const a = this.world.armchairNow(0.4)
       b.snapRoot(a.seat)
       if (g.key === 'watchchair' && !b.locked && b.pending === 0 && Math.abs(wrap(a.yaw - b.yaw)) > 0.03) b.run([{ k: 'loop', clip: 'sit-idle', ry: this.sitYArm(), yaw: a.yaw, fade: 0.1 }])
+      }
     } else if (b.posture === 'lie') b.snapRoot(this.world.lieNow())
 
     // What she is going to is in another room: through the doors first.
@@ -504,6 +551,11 @@ export class Behaviour {
       const s = this.world.spot(this.anchor())
       b.place(s.pos.x, s.pos.z, s.face, 'stand')
       b.run([{ k: 'loop', clip: this.lastIdle, secs: rand(8, 14), ry: 0, yaw: s.face }])
+    } else if (g.key === 'mindchair') {
+      const a = this.world.mind(0.4)
+      b.place(a.seat.x, a.seat.z, a.yaw, 'armchair')
+      this.mindSeat = true
+      b.run([{ k: 'loop', clip: 'sit-idle', ry: this.sitYMind(), yaw: a.yaw }])
     } else if (g.key === 'watchchair') {
       const a = this.world.armchairNow(0.4)
       b.place(a.seat.x, a.seat.z, a.yaw, 'armchair')
@@ -564,8 +616,12 @@ export class Behaviour {
       // The book is already in her hand when she sits on the bed.
       if (this.activity() === 'reading') steps.splice(steps.length - 1, 0, { k: 'call', fn: () => this.onBook(true) })
       this.wavePending = false
+    } else if (g.key === 'mindchair') {
+      if (b.endPosture === 'armchair' && this.mindSeat) { this.rest = ''; return }
+      steps = [...this.getUp(), ...this.mindSteps()]
+      this.wavePending = false
     } else if (g.key === 'watchchair') {
-      if (b.endPosture === 'armchair') { this.rest = ''; return }
+      if (b.endPosture === 'armchair' && !this.mindSeat) { this.rest = ''; return }
       steps = [...this.getUp(), ...this.armSteps()]
       this.wavePending = false
     } else if (g.key === 'watchbed') {
@@ -661,9 +717,32 @@ export class Behaviour {
     // Watching the TV she stays where she is.
     if (this.activity() === 'watching') this.nextOuting = rand(30, 90)
     this.nextOuting -= dt
+    const building = this.activity() === 'building'
     // An idle chunk is on: let it run, until time for an outing.
     if (b.busy && this.nextOuting > 0) return
     const spot = this.world.spot(this.anchor())
+    if (this.nextOuting <= 0 && building) {
+      // Making a model: every half minute or so she steps to the wall of
+      // views for a few seconds and comes back; now and then she only looks about.
+      this.nextOuting = rand(30, 60)
+      this.onOuting = true
+      if (Math.random() < 0.7) {
+        // The wall is on the left of the workshop, across from the printer.
+        const to = { x: spot.pos.x - 0.9, z: spot.pos.z - 1.55 }
+        b.run([
+          { k: 'walk', to, yaw: -Math.PI / 2, ry: 0 },
+          { k: 'loop', clip: 'idle-female', secs: rand(3, 6), ry: 0, yaw: -Math.PI / 2 },
+          { k: 'walk', to: spot.pos, yaw: spot.face, ry: 0 },
+          { k: 'call', fn: () => { this.onOuting = false } },
+          { k: 'loop', clip: 'thinking', secs: rand(8, 14), ry: 0, yaw: spot.face },
+        ])
+        this.state = 'outing views'
+      } else {
+        b.run([...this.outing('look'), { k: 'call', fn: () => { this.onOuting = false } }, { k: 'loop', clip: 'thinking', secs: rand(8, 14), ry: 0, yaw: spot.face }])
+        this.state = 'outing look'
+      }
+      return
+    }
     if (this.nextOuting <= 0) {
       this.nextOuting = rand(30, 90)
       const evening = this.world.hour() >= 20 || this.world.hour() < 6
@@ -685,7 +764,8 @@ export class Behaviour {
       return
     }
     // Between outings: mostly standing, the idle changing now and then.
-    this.lastIdle = this.lastIdle === 'idle-female' ? 'happy-idle' : 'idle-female'
+    // At the printer she mostly thinks, with the odd idle between.
+    this.lastIdle = building ? (Math.random() < 0.7 ? 'thinking' : 'idle-female') : this.lastIdle === 'idle-female' ? 'happy-idle' : 'idle-female'
     b.append([{ k: 'loop', clip: this.lastIdle, secs: rand(9, 18), ry: 0, yaw: spot.face, fade: 0.8 }])
   }
 

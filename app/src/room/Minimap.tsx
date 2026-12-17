@@ -79,7 +79,13 @@ export function Minimap({ stage }: { stage: RoomStage | null }) {
             })}
             {BUILT.map((r) => {
               const w = ROOMS[r].window
-              return w && <line key={`w-${r}`} className="window" {...wallBit(r, 'back', w.x0, w.x1)} />
+              const w2 = ROOMS[r].window2
+              return (
+                <g key={`w-${r}`}>
+                  {w && <line className="window" {...wallBit(r, 'back', w.x0, w.x1)} />}
+                  {w2 && <line className="window" {...wallBit(r, 'back', w2.x0, w2.x1)} />}
+                </g>
+              )
             })}
             {BUILT.flatMap((r) => ROOMS[r].doors.filter((d) => !d.shut && !d.glass && !ROOMS[r].open).map((d) => <line key={`d-${r}-${d.to}`} className="door" {...wallBit(r, d.side, d.at - d.width / 2, d.at + d.width / 2)} />))}
             {ROOMS.hall.frontDoor && (() => {
