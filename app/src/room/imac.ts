@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 
 // Her desk computer: a yellow 24-inch iMac (the thin flat one), with its
 // matching keyboard and mouse. The screen itself is made by furniture.ts (a
@@ -44,7 +45,7 @@ export function buildIMac(d: THREE.Group) {
 
   // The keyboard, its top at y 0.779 where her hands land: a thin cream-
   // yellow body and white keys, 5 rows of 14.
-  put(new THREE.BoxGeometry(0.42, 0.014, 0.13), std(0xe9cb68), 0, 0.768, 0.16)
+  put(new RoundedBoxGeometry(0.42, 0.014, 0.13, 2, 0.006), std(0xe9cb68), 0, 0.768, 0.16)
   const key = new THREE.BoxGeometry(1, 1, 1)
   const keys = new THREE.InstancedMesh(key, std(0xfbf9f2, 0.5), 14 * 5)
   keys.castShadow = true
@@ -68,7 +69,7 @@ export function buildIMac(d: THREE.Group) {
   d.add(keys)
 
   // The mouse: a low cream shell with a flat base, where her right hand rests.
-  const shell = new THREE.SphereGeometry(1, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2)
+  const shell = new THREE.SphereGeometry(1, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2)
   const mouse = put(shell, std(0xf3ecd0, 0.35), 0.3, 0.7625, 0.17)
   mouse.scale.set(0.029, 0.0105, 0.057)
 }

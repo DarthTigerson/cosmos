@@ -24,11 +24,12 @@ import type { CallState, Grip, HomeItem, RoomActivity, ShelfBook, Sun, TVNow } f
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js'
 import { HomeItems, type ModelLoader } from './items'
 import { Hologram, ViewsWall } from './workshop'
+import { poseDoor } from './atlantisDoor'
 import { MindChair, RECLINE } from './mindchair'
 import { Arm } from './phone'
 import { PhoneHold, type PhoneUse } from './phone'
 import { ARMCHAIR, type Place, frameOf, sideOf, spotOf } from './places'
-import { type Outside, MOON_DIR, SkyDome, type SkyKind, coverOf, paintSky, phaseAt, sunAt } from './weather'
+import { type Outside, MOON_DIR, SkyDome, type SkyKind, coverOf, phaseAt, sunAt } from './weather'
 import { AoPipeline } from './ao'
 
 // The room is a small home of her abilities: every object is something she
@@ -253,6 +254,7 @@ export class RoomStage {
 
   constructor(private host: HTMLElement, items: RoomLabel[]) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'low-power', stencil: true })
+    this.renderer.localClippingEnabled = true
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
@@ -535,15 +537,11 @@ export class RoomStage {
   private doors(dt: number) {
     const fig = this.figure()
     const at = new THREE.Vector3()
-    for (const leaf of [...Object.values(this.built.rooms.hall.doors), ...this.built.glassLeaves]) {
-      const u = leaf?.userData
-      if (!leaf || u?.shut === undefined) continue
-      leaf.parent!.getWorldPosition(at)
+    for (const door of this.built.automaticDoors) {
+      door.frame.getWorldPosition(at)
       const near = Math.hypot(at.x - fig.position.x, at.z - fig.position.z) < 1.9
-      u.open = this.reduced ? (near ? 1 : 0) : move(u.open, near ? 1 : 0, dt / 0.55)
-      const k = u.open * u.open * (3 - 2 * u.open)
-      if (u.axis === 'x') leaf.position.x = u.shut + u.slide * k
-      else leaf.position.z = u.shut + u.slide * k
+      const target = near ? 1 : 0
+      if (door.travel !== target) poseDoor(door, this.reduced ? target : move(door.travel, target, dt / 0.55))
     }
   }
 
@@ -1638,9 +1636,10 @@ export class RoomStage {
   private mindPose() {
     const m = this.built.mind
     m.group.updateMatrixWorld(true)
-    const seat = m.group.localToWorld(new THREE.Vector3(0, 0, -0.02))
+    const seat = m.group.localToWorld(m.seatAt.clone())
     const stand = m.group.localToWorld(new THREE.Vector3(0, 0, 0.95))
-    const yaw = Math.PI / 2
+    const facing = m.group.getWorldDirection(new THREE.Vector3())
+    const yaw = Math.atan2(facing.x, facing.z)
     return { seat: { x: seat.x, z: seat.z }, yaw, stand: { x: stand.x, z: stand.z }, out: Math.atan2(stand.x - seat.x, stand.z - seat.z) }
   }
 
@@ -1675,7 +1674,7 @@ export class RoomStage {
     const m = this.built.mind
     m.seat.updateMatrixWorld(true)
     const fwd = new THREE.Vector3(0, 0, 1).transformDirection(m.seat.matrixWorld)
-    const down = new THREE.Vector3(0, -1, 0)
+    const down = new THREE.Vector3(0, -1, 0).transformDirection(m.seat.matrixWorld)
     const side = new THREE.Vector3(1, 0, 0).transformDirection(m.group.matrixWorld) // her left
     for (const [arm, pad, out] of [[L, m.pads[0], side.clone()], [R, m.pads[1], side.clone().negate()]] as const) {
       arm.save()
@@ -1971,7 +1970,6 @@ export class RoomStage {
     const key = `${Math.round(day * 40)}|${Math.round(warm * 20)}|${kind}|${Math.round(c * 10)}|${Math.round(p.hour * 4)}`
     if (key !== this.skyKey) {
       this.skyKey = key
-      paintSky(b.skyTex, { day, warm, hour: p.hour, sun: p.sun }, kind, c)
       this.skyDome.paint({ day, warm, hour: p.hour, sun: p.sun }, kind, c)
     }
     this.island.wind(this.outside?.wind_kph ?? 0, this.outside?.gust_kph ?? 0, this.outside?.wind_deg ?? 0)
@@ -2016,6 +2014,7 @@ export class RoomStage {
     const grey = new THREE.Color(0x161b2c).lerp(new THREE.Color(0x8f98a6), day)
     const haze = new THREE.Color(0x2a3260).lerp(new THREE.Color(0xcfe3f2), day).lerp(new THREE.Color(0xf0a070), warm * 0.6).lerp(grey, c * 0.7)
     if (kind === 'fog') haze.lerp(new THREE.Color(0x262b3b).lerp(new THREE.Color(0xc9ced6), day), 0.9)
+    this.skyDome.update(this.reduced ? 0 : dt, this.outside?.wind_kph ?? 0, this.outside?.wind_deg ?? 0, haze, flash)
     haze.lerp(new THREE.Color(0xffffff), flash * 0.5)
     ;(this.scene.fog as THREE.Fog).color.copy(haze)
     // How far one can see at home sets how thick the haze is.

@@ -153,7 +153,10 @@ export class MindChair {
     // The seat tips back over about 1.5 s with her on it, and comes upright again.
     const rate = dt / 1.5
     this.tilt = seated ? Math.min(1, this.tilt + rate) : Math.max(0, this.tilt - rate)
-    this.m.seat.rotation.x = -RECLINE * smooth(this.tilt)
+    const travel = smooth(this.tilt)
+    this.m.seat.rotation.x = -RECLINE * travel
+    this.m.footrest.rotation.x = -0.60 * travel
+    this.m.headrest.position.y = 0.69 + 0.065 * travel
     // The light comes up in about a second once she sits, and goes when she gets up.
     this.lit = seated ? Math.min(1, this.lit + dt * fade) : Math.max(0, this.lit - dt * fade)
     const pulse = this.reduced || !thinking ? 0 : 0.5 + 0.5 * Math.sin(this.t * 2.2)

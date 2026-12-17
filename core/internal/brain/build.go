@@ -356,6 +356,7 @@ var buildSchema = json.RawMessage(`{"type":"object","properties":{
  {"type":"object","properties":{"tool":{"const":"exec"},"command":{"type":"string","maxLength":600}},"required":["tool","command"]},
  {"type":"object","properties":{"tool":{"const":"write_file"},"path":{"type":"string","maxLength":200},"append":{"type":"boolean"},"content":{"type":"string","maxLength":24000}},"required":["tool","path","append","content"]},
  {"type":"object","properties":{"tool":{"const":"screenshot"},"url":{"type":"string","maxLength":300},"width":{"type":"integer","minimum":200,"maximum":2400},"height":{"type":"integer","minimum":200,"maximum":2400},"full_page":{"type":"boolean"},"wait_ms":{"type":"integer","minimum":0,"maximum":10000}},"required":["tool","url","width","height","full_page","wait_ms"]},
+ {"type":"object","properties":{"tool":{"const":"open_three_workshop"}},"required":["tool"]},
  {"type":"object","properties":{"tool":{"const":"view_model"},"path":{"type":"string","maxLength":200},"view":{"enum":["three_quarter","front","side","back","top"]}},"required":["tool","path","view"]},
  {"type":"object","properties":{"tool":{"const":"job"},"job_id":{"type":"string","maxLength":80},"wait_seconds":{"type":"integer","minimum":1,"maximum":60}},"required":["tool","job_id","wait_seconds"]},
  {"type":"object","properties":{"tool":{"const":"kill_job"},"job_id":{"type":"string","maxLength":80}},"required":["tool","job_id"]},
@@ -467,7 +468,7 @@ func (b *Brain) buildWork(ctx context.Context, pr *practiceRunner, run Build) er
 
 %s
 
-How to work. Write the files: for a web page use plain index.html, style.css and script.js, so it works when opened from a folder. Make it good-looking: a clear layout, a considered colour palette, readable type, spacing, small transitions; and make it work. Serve it with "nohup python3 -m http.server 8000 > /tmp/serve.log 2>&1 &" followed by "sleep 1", then use screenshot on http://localhost:8000 and look at what it really looks like. Test logic you can run with node or python. When something looks or works wrong, fix it and look again. Write files with write_file, never with echo, printf or a heredoc in exec: shell quoting breaks on quotes and newlines. Use exec for short plain commands only. For a 3D model (an object, a piece of furniture, a figure), write it as a shapes JSON file: {"name": "...", "parts": [{"name": "...", "shape": "box|roundedBox|cylinder|cone|sphere", "size": [x, y, z], "radius": r, "position": [x, y, z], "rotation": [x, y, z] in degrees, "color": [r, g, b] from 0 to 1, "roughness": 0-1, "metalness": 0-1}]}, z up, the front facing -y, sizes being the full size along each axis and position the centre; or as OBJ (with an MTL for colours) or STL. Look at it with view_model, which draws it from outside the universe (three_quarter, front, side, back or top), and fix what looks wrong. Do not write your own renderer: when the build ends, the model is drawn for them and they can turn it round in 3D. If screenshot answers with an error, say in your thought that you cannot look at the page, do not keep retrying it, and judge the page by its code and by testing it. write_file writes a whole file (append: true adds to the end of one, for long files in parts). A command that runs long becomes a job: wait for it with job. When it is done and you have looked at it, finish with a short plain summary of what you made and how to use it, and anything that does not work yet.
+How to work. Write the files: for a web page use plain index.html, style.css and script.js, so it works when opened from a folder. Make it good-looking: a clear layout, a considered colour palette, readable type, spacing, small transitions; and make it work. Serve it with "nohup python3 -m http.server 8000 > /tmp/serve.log 2>&1 &" followed by "sleep 1", then use screenshot on http://localhost:8000 and look at what it really looks like. Test logic you can run with node or python. When something looks or works wrong, fix it and look again. Write files with write_file, never with echo, printf or a heredoc in exec: shell quoting breaks on quotes and newlines. Use exec for short plain commands only. For a reference-based prop, custom outline, animated object or Three.js request, use open_three_workshop. It supplies offline Three.js, a modelling lesson, a runnable example and a pose exporter. Use its Y-up convention. For a simple static 3D model you can also write a shapes JSON file: {"name": "...", "parts": [{"name": "...", "shape": "box|roundedBox|cylinder|cone|sphere", "size": [x, y, z], "radius": r, "position": [x, y, z], "rotation": [x, y, z] in degrees, "color": [r, g, b] from 0 to 1, "roughness": 0-1, "metalness": 0-1}]}, z up, the front facing -y, sizes being the full size along each axis and position the centre; or as OBJ (with an MTL for colours) or STL. Look at it with view_model, which draws it from outside the universe (three_quarter, front, side, back or top), and fix what looks wrong. For static models the viewer lets them turn the model around. For animation deliver a working Three.js page and use OBJ for pose previews. If screenshot answers with an error, say in your thought that you cannot look at the page, do not keep retrying it, and judge the page by its code and by testing it. write_file writes a whole file (append: true adds to the end of one, for long files in parts). A command that runs long becomes a job: wait for it with job. When it is done and you have looked at it, finish with a short plain summary of what you made and how to use it, and anything that does not work yet.
 
 %s Finish only when it is done and you have looked at it. This is step %d.
 
@@ -505,7 +506,9 @@ Choose the next action.`, cfg.UserName, run.Brief, refNote, know, plan, b.buildL
 		step.Args = args
 		var res outcome
 		var model *Model3D
-		if a.Tool == "view_model" {
+		if a.Tool == "open_three_workshop" {
+			res = pr.openThreeWorkshop(ctx)
+		} else if a.Tool == "view_model" {
 			text, shot, m := b.viewModel(ctx, run.Universe, a.Path, a.View)
 			model = m
 			res.text = text
@@ -954,7 +957,7 @@ func (b *Brain) buildPlan(ctx context.Context, universe string) string {
 	if err != nil || strings.TrimSpace(text) == "" {
 		return `Before anything else, plan. Your next action is write_file plan.md, and nothing is built until it exists. Use what you know (above) and the reference pictures. In it:
 - What it is and what matters most about it, in a sentence or two.
-- For a 3D model: every part, one line each: name, shape, size [x, y, z] in one unit (x width, y depth, z height; z up, the front facing -y), the centre position, its colour, and what it touches and where (for example "neck: top meets the back of the body at z 1.9"). Check that touching parts really meet: a part's top is its centre z plus half its height.
+- For a 3D model: every part, one line each: name, shape, size [x, y, z] in one unit (Three.js uses y up, shapes JSON uses z up with the front facing -y), the centre position, its colour, and what it touches and where (for example "neck: top meets the back of the body at z 1.9"). Check that touching parts really meet: an upright part’s top is its centre height plus half its height.
 - For a page, game or tool: the sections or screens, what each does, the files, and how you will test it.
 - The order you will build in, and for each part how you will check it (which view_model view, or which test), against the reference where there is one.
 Keep it short and concrete: numbers, not adjectives.`
@@ -975,7 +978,7 @@ const (
 // build3D says whether a brief asks for a 3D model.
 func build3D(brief string) bool {
 	t := " " + norm(brief) + " "
-	for _, w := range []string{" 3d ", " model ", " shapes ", " furniture ", " figure ", " sculpt", " mesh ", " stl ", " obj "} {
+	for _, w := range []string{" three js ", " threejs ", " 3d ", " model ", " shapes ", " furniture ", " figure ", " sculpt", " mesh ", " stl ", " obj "} {
 		if strings.Contains(t, w) {
 			return true
 		}

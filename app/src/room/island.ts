@@ -1,4 +1,6 @@
 import * as THREE from 'three'
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import { cushionGeometry } from './softGoods'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { HOUSE, WING, inHouse } from './house'
 import { canvasTex, seeded } from './textures'
@@ -101,8 +103,14 @@ export function buildIsland(): Island {
   }
 
   // Rocks along the shore.
-  const rockMat = keep(new THREE.MeshStandardMaterial({ color: 0x7d7a74, roughness: 0.9, flatShading: true }))
-  const rockGeo = keep(new THREE.DodecahedronGeometry(1, 0))
+  const rockMat = keep(new THREE.MeshStandardMaterial({ color: 0x7d7a74, roughness: 0.9 }))
+  const rockGeo = keep(new THREE.IcosahedronGeometry(1, 2))
+  const rockVertices = rockGeo.attributes.position
+  for (let i = 0; i < rockVertices.count; i++) {
+    const x = rockVertices.getX(i), y = rockVertices.getY(i), z = rockVertices.getZ(i)
+    const r = 1 + 0.09 * Math.sin(4 * x + 3 * z) + 0.06 * Math.cos(5 * y - 2 * x)
+    rockVertices.setXYZ(i, r * x, r * y, r * z)
+  }
   for (let i = 0; i < 14; i++) {
     const p = onRing(SAND.rx, SAND.rz, 0.93 + rnd() * 0.1)
     const r = new THREE.Mesh(rockGeo, rockMat)
@@ -130,7 +138,7 @@ export function buildIsland(): Island {
   const prnd = seeded(401)
   const tint = (lo: number, hi: number) => new THREE.Color().setHSL(0.24 + prnd() * 0.06, 0.4 + prnd() * 0.15, lo + prnd() * (hi - lo))
   const lobe = keep(new THREE.IcosahedronGeometry(1, 1))
-  const foliage = keep(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true }))
+  const foliage = keep(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 }))
   // A set of lobes drawn as one mesh: [x, y, z, radius, squash] in the group's frame.
   const clumps = (list: [number, number, number, number, number][], lo: number, hi: number) => {
     const mesh = new THREE.InstancedMesh(lobe, foliage, list.length)
@@ -183,7 +191,7 @@ export function buildIsland(): Island {
   // a crown of many lobes. Smaller trees (round and pine) stand about the lawn.
   const bark = M(0x5a3d2a, { roughness: 1 })
   const taper = (x: number, y: number, z: number, rTop: number, rBot: number, h: number, tiltX = 0, tiltZ = 0) => {
-    const m = add(new THREE.Mesh(keep(new THREE.CylinderGeometry(rTop, rBot, h, 8)), bark), x, y, z)
+    const m = add(new THREE.Mesh(keep(new THREE.CylinderGeometry(rTop, rBot, h, 16)), bark), x, y, z)
     m.rotation.set(tiltX, 0, tiltZ)
     return m
   }
@@ -217,12 +225,27 @@ export function buildIsland(): Island {
     clumps(list, 0.2, 0.34)
     bushAt.push({ x, z, r: 0.25 * size })
   }
+  // Offset each tier's tips and scallop the lower branches around the trunk.
+  const pineTier = (radius: number, height: number, tier: number) => {
+    const geo = new THREE.ConeGeometry(radius, height, 48, 5)
+    const pos = geo.attributes.position
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i)
+      const reach = Math.hypot(x, z) / radius
+      const a = Math.atan2(z, x) + tier
+      const branch = Math.cos(9 * a + 0.55 * Math.sin(3 * a))
+      const width = 1 - reach * (0.13 + 0.11 * branch)
+      pos.setXYZ(i, x * width, y + height * 0.08 * branch * reach ** 2, z * width)
+    }
+    geo.computeVertexNormals()
+    return geo
+  }
   const pine = (x: number, z: number, size: number) => {
     taper(x, LAWN_Y + size * 0.35, z, 0.04 * size, 0.09 * size, size * 0.7)
-    const needles = M(0x2f5a3a, { roughness: 1, flatShading: true })
+    const needles = M(0x2f5a3a, { roughness: 1 })
     for (let i = 0; i < 4; i++) {
       const r = size * (0.85 - i * 0.18)
-      add(new THREE.Mesh(keep(new THREE.ConeGeometry(r, size * 0.95, 9)), needles), x, LAWN_Y + size * (0.9 + i * 0.6), z)
+      add(new THREE.Mesh(keep(pineTier(r, size * 0.95, i)), needles), x, LAWN_Y + size * (0.9 + i * 0.6), z)
     }
     bushAt.push({ x, z, r: 0.25 * size })
   }
@@ -251,13 +274,24 @@ export function buildIsland(): Island {
       return m
     }
     put(new THREE.Mesh(keep(new THREE.BoxGeometry(0.6, 0.06, 0.6)), wood), 0, 0.38, 0)
-    put(new THREE.Mesh(keep(new THREE.BoxGeometry(0.56, 0.08, 0.56)), seat), 0, 0.45, 0.02)
-    put(new THREE.Mesh(keep(new THREE.BoxGeometry(0.6, 0.6, 0.06)), wood), 0, 0.7, -0.3).rotation.x = -0.25
+    put(new THREE.Mesh(keep(cushionGeometry(0.56, 0.08, 0.56)), seat), 0, 0.45, 0.02)
+    const slat = keep(new RoundedBoxGeometry(0.104, 0.64, 0.038, 2, 0.014))
+    for (let i = -2; i <= 2; i++) {
+      const rail = put(new THREE.Mesh(slat, wood), i * 0.115, 0.69 - Math.abs(i) * 0.015, -0.29)
+      rail.rotation.x = -0.22
+    }
+    const arm = keep(new RoundedBoxGeometry(0.055, 0.045, 0.52, 2, 0.012))
+    for (const x of [-0.28, 0.28]) {
+      put(new THREE.Mesh(arm, wood), x, 0.60, -0.018)
+      put(new THREE.Mesh(keep(new THREE.CylinderGeometry(0.017, 0.022, 0.22, 16)), wood), x, 0.49, 0.19)
+    }
     for (const [x, z] of [[-0.27, -0.27], [0.27, -0.27], [-0.27, 0.27], [0.27, 0.27]]) put(new THREE.Mesh(keep(new THREE.BoxGeometry(0.05, 0.38, 0.05)), wood), x, 0.19, z)
   }
   // A bench by the kitchen window.
-  block(1.5, 0.05, 0.42, wood, 7.8, LAWN_Y + 0.45, -1.4)
-  block(1.5, 0.35, 0.05, wood, 7.8, LAWN_Y + 0.7, -1.18)
+  const benchSlat = keep(new RoundedBoxGeometry(1.5, 0.05, 0.093, 2, 0.009))
+  for (let i = 0; i < 4; i++) add(new THREE.Mesh(benchSlat, wood), 7.8, LAWN_Y + 0.45, -1.56 + i * 0.106)
+  for (let i = 0; i < 3; i++) add(new THREE.Mesh(benchSlat, wood), 7.8, LAWN_Y + 0.58 + i * 0.105, -1.18).rotation.x = Math.PI / 2
+  for (const x of [7.15, 8.45]) block(0.04, 0.46, 0.045, wood, x, LAWN_Y + 0.60, -1.145)
   for (const x of [7.15, 8.45]) block(0.06, 0.45, 0.4, wood, x, LAWN_Y + 0.225, -1.4)
   // A paved terrace outside the workshop's glass doors.
   block(3.0, 0.06, 1.3, stoneMat, 12.1, LAWN_Y + 0.02, -0.75)

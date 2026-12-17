@@ -24,7 +24,7 @@ const OUTLINE: Record<PlantKind, (t: number) => number> = {
 // along +y, face toward +z. It bends down along its length and its sides
 // droop from the midrib.
 function leafGeometry(kind: PlantKind, half: number, bend: number) {
-  const ROWS = 9
+  const ROWS = 16
   const COLS = [-1, -0.5, 0, 0.5, 1]
   const pos: number[] = []
   const uv: number[] = []
@@ -140,7 +140,7 @@ function potGeometry(r: number, h: number) {
   const pts = [
     [0.001, 0], [r * 0.7, 0], [r * 0.74, 0.012], [r * 0.9, h * 0.5], [r, h - 0.012], [r * 1.04, h], [r * 0.93, h], [r * 0.92, h - 0.02], [r * 0.9, h - 0.05], [0.001, h - 0.05],
   ].map(([x, y]) => new THREE.Vector2(x, y))
-  return new THREE.LatheGeometry(pts, 24)
+  return new THREE.LatheGeometry(pts, 40)
 }
 
 // A thin curved stalk from a to b, bowing out and up, as a tube.
