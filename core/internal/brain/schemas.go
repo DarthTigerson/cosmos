@@ -222,3 +222,8 @@ var tidySchema = json.RawMessage(`{"type":"object","properties":{
    "why":{"type":"string"}},
   "required":["ref","why"]}}},
  "required":["merge","archive"]}`)
+
+var gestureSchema = json.RawMessage(`{"type":"object","properties":{
+ "move":{"type":"string","enum":["none","nod","shake_head","tilt_head","wave","yawn","stretch","look_around","think"]},
+ "face":{"type":"string","enum":["none","smile","grin","smirk","soft","raised_brow","surprised","wide_eyes","frown","sad"]}},
+ "required":["move","face"]}`)

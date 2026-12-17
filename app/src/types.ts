@@ -832,6 +832,8 @@ export interface RoomView {
     // keyboard or on the phone).
     phone?: 'typing' | 'call' | ''
     typing?: boolean
+    // What her body and face just did from an action she wrote.
+    gesture?: { move?: string; face?: string; at: string }
   }
   // What she wears, from her wardrobe: file is the model the app loads.
   outfit?: { id: string; name: string; file: string }

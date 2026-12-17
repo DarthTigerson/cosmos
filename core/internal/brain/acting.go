@@ -1,15 +1,21 @@
 package brain
 
 import (
+	"context"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
+
+	"cosmos/core/internal/config"
+	"cosmos/core/internal/llm"
 )
 
 // Doing what she writes. A reply may open with what she does, as a line in
 // asterisks: "*carries the mug out of the study, into the kitchen*". In
 // her home that is only true when her tools do it, so the line is planned
 // as room steps and done. A gesture with nothing to do in the house
-// ("*raises an eyebrow*") stays as it is. An action that cannot be done is
+// ("*raises an eyebrow*") stays as it is, and her body and face do it. An action that cannot be done is
 // taken out of the reply, so she never says she did what did not happen.
 
 var actionLine = regexp.MustCompile(`^\*[^*\n]{3,200}\*$`)
@@ -37,6 +43,67 @@ func withoutAction(draft, action string) string {
 		keep = append(keep, para)
 	}
 	return strings.TrimSpace(strings.Join(keep, "\n"))
+}
+
+// Gesture is what her body and face do for an action she wrote that has
+// nothing to do in the house: "*raises an eyebrow*" lifts her brows.
+type Gesture struct {
+	// Move is a head move (nod, shake_head, tilt_head) or a body one (wave,
+	// yawn, stretch, look_around, think; standing only), or "".
+	Move string `json:"move,omitempty"`
+	// Face is a look held for a few seconds over her mood, or "".
+	Face string    `json:"face,omitempty"`
+	At   time.Time `json:"at"`
+}
+
+type gestureState struct {
+	mu   sync.Mutex
+	last *Gesture
+}
+
+// gestureShown is how long a gesture is in the room view.
+const gestureShown = 20 * time.Second
+
+func (b *Brain) lastGesture() *Gesture {
+	b.gesture.mu.Lock()
+	defer b.gesture.mu.Unlock()
+	if b.gesture.last == nil || b.Now().Sub(b.gesture.last.At) > gestureShown {
+		return nil
+	}
+	g := *b.gesture.last
+	return &g
+}
+
+// gestureFor turns an action she wrote into what her body and face do;
+// her inner voice reads it.
+func (b *Brain) gestureFor(ctx context.Context, cfg config.Config, act string) {
+	var out struct {
+		Move string `json:"move"`
+		Face string `json:"face"`
+	}
+	if err := b.ask(ctx, llm.Request{
+		Tier: "worker", Role: "gesture",
+		System: "You turn a short action " + cfg.CompanionName + " wrote about herself into what her body and face do. move: nod, shake_head, tilt_head, wave, yawn, stretch, look_around (glancing about), think (a thinking pose), or none. face: smile, grin, smirk, soft (a gentle look), raised_brow, surprised, wide_eyes, frown, sad, or none. Pick what the words show; none when they show nothing of that kind.",
+		Messages: []llm.Message{{Role: "user", Content: act}},
+		Schema:   gestureSchema, MaxTokens: 40,
+	}, &out); err != nil {
+		b.Log.Printf("gesture: %v", err)
+		return
+	}
+	g := &Gesture{At: b.Now()}
+	if out.Move != "none" {
+		g.Move = out.Move
+	}
+	if out.Face != "none" {
+		g.Face = out.Face
+	}
+	if g.Move == "" && g.Face == "" {
+		return
+	}
+	b.gesture.mu.Lock()
+	b.gesture.last = g
+	b.gesture.mu.Unlock()
+	b.Bus.Publish("room", nil)
 }
 
 // actTools are the tools that do something in her home.

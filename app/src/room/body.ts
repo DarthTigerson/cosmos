@@ -105,6 +105,11 @@ export class Body {
     return this.queue.length
   }
 
+  // True while she walks somewhere.
+  get walking() {
+    return this.cur?.k === 'walk' || this.queue.some((s) => s.k === 'walk')
+  }
+
   // True while a transition clip is playing that must not be cut short.
   get locked() {
     return this.cur?.k === 'trans'

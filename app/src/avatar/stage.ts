@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { type VRM, VRMExpression, VRMExpressionMorphTargetBind, type VRMHumanBoneName, VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm'
 import { loadMixamoAnimation } from './mixamo'
-import { type Look, type Manner, PARTS, type Part, usual } from './feelings'
+import { gestureLooks, type Look, type Manner, PARTS, type Part, usual } from './feelings'
 import type { Copied, Seen } from './sight'
 
 // The stage draws her 3D model and keeps her alive between words.
@@ -82,6 +82,32 @@ export class FaceLayer {
   private copyPitch: Spring = { x: 0, v: 0 }
   private copyRoll: Spring = { x: 0, v: 0 }
   private t = 0
+  // A gesture she wrote: a look held a few seconds over her mood, and a
+  // move of her head (a nod, a shake, a tilt), seconds since it began.
+  private gLook: Look = {}
+  private gUntil = 0
+  private gShown = 0
+  private gMove = ''
+  private gT = 1e9
+
+  gesture(move: string | undefined, face: string | undefined) {
+    this.gLook = (face && gestureLooks[face]) || {}
+    this.gUntil = face ? this.t + 3.5 : 0
+    this.gMove = move ?? ''
+    this.gT = 0
+  }
+
+  // The head's share of a gesture's move, in radians about x, y, z.
+  private moveNow() {
+    const s = this.gT
+    const fade = (len: number) => (s < len ? Math.sin(Math.PI * Math.min(1, s / len)) : 0)
+    switch (this.gMove) {
+      case 'nod': return { x: Math.sin(s * Math.PI * 3.2) * 0.13 * fade(1.3), y: 0, z: 0 }
+      case 'shake_head': return { x: 0, y: Math.sin(s * Math.PI * 3.6) * 0.16 * fade(1.5), z: 0 }
+      case 'tilt_head': return { x: 0, y: 0, z: 0.14 * fade(2.6) }
+    }
+    return { x: 0, y: 0, z: 0 }
+  }
 
   // Each brow, eye and mouth shape of her model becomes an expression of
   // its own, so feelings can mix them rather than wear one stock face.
@@ -110,7 +136,8 @@ export class FaceLayer {
   // manner, to add on top of the pose (radians about x, y, z).
   get head() {
     const c = this.copying
-    return { x: this.copyPitch.x * 0.55 + this.manner.chin * (1 - c), y: this.copyYaw.x * 0.55, z: this.copyRoll.x * 0.6 + this.manner.tilt * (1 - c) }
+    const g = this.moveNow()
+    return { x: this.copyPitch.x * 0.55 + this.manner.chin * (1 - c) + g.x, y: this.copyYaw.x * 0.55 + g.y, z: this.copyRoll.x * 0.6 + this.manner.tilt * (1 - c) + g.z }
   }
 
   get neck() {
@@ -119,6 +146,8 @@ export class FaceLayer {
 
   step(dt: number, asleep: boolean) {
     this.t += dt
+    this.gT += dt
+    this.gShown = ease(this.gShown, this.t < this.gUntil ? 1 : 0, this.t < this.gUntil ? 5 : 1.5, dt)
     this.asleep = ease(this.asleep, asleep ? 1 : 0, 1.5, dt)
     const fm = this.face.manner
     const mn = this.manner
@@ -187,7 +216,7 @@ export class FaceLayer {
       // A felt face is never held perfectly still; each part drifts a
       // little, out of step with the others.
       const life = 1 + Math.sin(t * (0.35 + i * 0.037) + i * 1.7) * 0.1
-      let target = Math.min(1, (look[p] ?? 0) * life * (1 - c * 0.8) + (yours[p] ?? 0) * c)
+      let target = Math.min(1, (look[p] ?? 0) * life * (1 - c * 0.8) + (yours[p] ?? 0) * c + (this.gLook[p] ?? 0) * this.gShown)
       target *= 1 - this.asleep
       if (p.startsWith('Fcl_MTH')) target *= 1 - Math.min(1, loud * 1.5)
       const cur = this.expr[p] ?? 0

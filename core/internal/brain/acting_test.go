@@ -3,6 +3,7 @@ package brain
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"cosmos/core/internal/llm"
 )
@@ -61,5 +62,29 @@ func TestAGestureStays(t *testing.T) {
 	}
 	if a := stageActions("*little queen* — that made my day."); len(a) != 0 {
 		t.Fatalf("emphasis read as an action: %v", a)
+	}
+}
+
+func TestAGestureSheWritesHerFaceDoes(t *testing.T) {
+	r := newRig(t)
+	r.fake.Handlers["writer"] = func(llm.Request) (string, error) {
+		return "*raises an eyebrow*\n\nReally?", nil
+	}
+	r.fake.Handlers["route"] = func(llm.Request) (string, error) {
+		return `{"intent":"chat","mode":"once","steps":[]}`, nil
+	}
+	r.fake.Handlers["gesture"] = func(llm.Request) (string, error) {
+		return `{"move":"tilt_head","face":"raised_brow"}`, nil
+	}
+	if _, err := r.say("i ate the whole cake"); err != nil {
+		t.Fatal(err)
+	}
+	g := r.b.HerRoom().Clarke.Gesture
+	if g == nil || g.Face != "raised_brow" || g.Move != "tilt_head" {
+		t.Fatalf("gesture: %+v", g)
+	}
+	r.now = r.now.Add(time.Minute)
+	if r.b.HerRoom().Clarke.Gesture != nil {
+		t.Fatal("an old gesture is still shown")
 	}
 }

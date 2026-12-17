@@ -143,6 +143,11 @@ export function HerRoom({ attending, typing = false, thinking = false, replying 
   useEffect(() => stage.current?.setReplying(writes), [writes])
   useEffect(() => stage.current?.setItems(live?.items), [live?.items])
   useEffect(() => stage.current?.setPhone(live?.clarke.phone), [live?.clarke.phone])
+  // Each gesture once, when it arrives.
+  const gesture = live?.clarke.gesture
+  useEffect(() => {
+    if (gesture) stage.current?.gesture(gesture.move, gesture.face)
+  }, [gesture?.at])
   useEffect(() => stage.current?.setCall(live?.call), [live?.call?.video, live?.call?.camera, live?.call?.at, live?.call?.since])
   useEffect(() => stage.current?.setThinking(thinking), [thinking])
   // Whether her voice is playing, from the one Speaker (avatar/herVoice.ts).

@@ -60,6 +60,20 @@ const feelings: Record<string, Feeling> = {
   unsure: { look: { Fcl_BRW_Sorrow: 0.3, Fcl_EYE_Sorrow: 0.12, Fcl_MTH_Small: 0.25 }, manner: { tilt: 0.03, away: 1.4, blinks: 1.2 } },
 }
 
+// The looks of a gesture she writes ("*raises an eyebrow*"), held for a
+// few seconds over her mood (core: acting.go).
+export const gestureLooks: Record<string, Look> = {
+  smile: { Fcl_BRW_Fun: 0.3, Fcl_EYE_Fun: 0.45, Fcl_MTH_Fun: 0.7 },
+  grin: { Fcl_BRW_Fun: 0.4, Fcl_EYE_Joy: 0.6, Fcl_MTH_Joy: 0.75 },
+  smirk: { Fcl_BRW_Fun: 0.2, Fcl_EYE_Fun: 0.35, Fcl_MTH_Fun: 0.45, Fcl_MTH_Small: 0.3 },
+  soft: { Fcl_BRW_Sorrow: 0.15, Fcl_EYE_Fun: 0.45, Fcl_MTH_Fun: 0.3 },
+  raised_brow: { Fcl_BRW_Surprised: 0.85, Fcl_EYE_Spread: 0.15, Fcl_MTH_Small: 0.2 },
+  surprised: { Fcl_BRW_Surprised: 0.9, Fcl_EYE_Surprised: 0.6, Fcl_MTH_Surprised: 0.5 },
+  wide_eyes: { Fcl_BRW_Surprised: 0.5, Fcl_EYE_Spread: 0.75 },
+  frown: { Fcl_BRW_Angry: 0.6, Fcl_EYE_Angry: 0.3, Fcl_MTH_Sorrow: 0.25 },
+  sad: { Fcl_BRW_Sorrow: 0.75, Fcl_EYE_Sorrow: 0.5, Fcl_MTH_Sorrow: 0.55 },
+}
+
 export const usual: Manner = { tilt: 0, chin: 0, away: 1, blinks: 1, down: 0 }
 
 // How strongly a feeling shows by its age: plainly when it is new, then

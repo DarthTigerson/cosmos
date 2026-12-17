@@ -1606,6 +1606,13 @@ export class RoomStage {
   }
 
   // What her phone is doing in her hand: typing a reply, on a call, or put away.
+  // A gesture she wrote: her face and head (any posture), and her body when
+  // she stands.
+  gesture(move: string | undefined, face: string | undefined) {
+    this.fl.gesture(move, face)
+    if (move) this.behaviour?.gesture(move)
+  }
+
   setPhone(phone: 'typing' | 'call' | '' | undefined) {
     this.phoneWant = phone ?? ''
   }

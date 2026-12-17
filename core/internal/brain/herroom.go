@@ -56,6 +56,9 @@ type RoomView struct {
 		// Typing is true while she types a reply, at her keyboard or on
 		// her phone.
 		Typing bool `json:"typing,omitempty"`
+		// Gesture is what her body and face just did, from the action she
+		// wrote (acting.go); nil when nothing recent.
+		Gesture *Gesture `json:"gesture,omitempty"`
 	} `json:"clarke"`
 	Objects []RoomObject `json:"objects"`
 	// Outfit is what she wears now; the app loads her body from File
@@ -467,6 +470,7 @@ func (b *Brain) HerRoom() RoomView {
 	v.Clarke.Room = roomOfThing(v.Clarke.At, "study")
 	if !asleep {
 		v.Clarke.Phone = b.phoneUse(v.Clarke.At)
+		v.Clarke.Gesture = b.lastGesture()
 		v.Clarke.Typing = b.typing.Load() > 0
 		if v.Clarke.Phone == "typing" {
 			v.Clarke.Doing = "Typing a reply on her phone"

@@ -523,6 +523,20 @@ export class Behaviour {
   }
 
   // Moved furniture takes her with it while she sits or lies on it.
+  // A gesture she wrote that takes her whole body ("*stretches*"). Only
+  // standing still, between other things; a head move or a look is the
+  // face layer's, in any posture.
+  gesture(move: string) {
+    const b = this.body
+    const clips: Record<string, ClipName> = { wave: 'wave', yawn: 'yawn', stretch: 'stretch', look_around: 'look-around', think: 'thinking' }
+    const clip = clips[move]
+    if (!clip || b.locked || b.walking || this.onOuting || this.crossing || b.endPosture !== 'stand') return
+    // Where she faces stays as it is.
+    const step: Step = clip === 'thinking' ? { k: 'loop', clip, secs: 3, ry: 0, fade: 0.4 } : { k: 'once', clip, ry: 0, fade: 0.35 }
+    b.run([step, { k: 'loop', clip: this.lastIdle, secs: rand(6, 10), ry: 0, fade: 0.6 }])
+    this.state = `gesture ${move}`
+  }
+
   retarget() {
     const b = this.body
     if (this.errandEnd) return

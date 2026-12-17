@@ -26,6 +26,8 @@ type Brain struct {
 	// out is what she was given to open online (outbound.go).
 	out  outboundState
 	call callState
+	// gesture is the last thing her body and face did from what she wrote.
+	gesture gestureState
 
 	S       *store.Store
 	L       llm.Client

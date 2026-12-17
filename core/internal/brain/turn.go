@@ -1928,6 +1928,14 @@ func (b *Brain) HandleMessage(ctx context.Context, text string) (Reply, error) {
 				}
 			}
 			if len(steps) == 0 {
+				// A gesture: her body and face do it as the reply is shown.
+				t.step("gesture", "worker", func() (string, error) {
+					b.gestureFor(ctx, cfg, act)
+					if g := b.lastGesture(); g != nil {
+						return strings.TrimSpace(g.Move + " " + g.Face), nil
+					}
+					return "", nil
+				})
 				continue
 			}
 			done := b.execute(ctx, t, cfg, "once", plan{Intent: "room", Mode: "once", Steps: steps}, text, grounding)
