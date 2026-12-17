@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { cushionGeometry } from './softGoods'
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { HOUSE, WING, inHouse } from './house'
 import { canvasTex, seeded } from './textures'
 import { makeRain, makeSnow, type Falling } from './weather'
@@ -153,18 +153,118 @@ export function buildIsland(): Island {
     group.add(mesh)
     return mesh
   }
+  // Each bush is a low dome of many small leafy lobes round a dark core: lit
+  // on top, shaded inside and at the foot, with single leaves standing out of
+  // its skin so the outline is soft, and a few twigs where it meets the lawn.
+  // Its own random stream, so the garden's other draws stay as they were.
   {
-    const list: [number, number, number, number, number][] = []
+    const brnd = seeded(733)
+    // A lobe with a lumpy skin, so it reads as a mass of leaves, not a ball.
+    const ico = new THREE.IcosahedronGeometry(1, 3)
+    ico.deleteAttribute('normal')
+    ico.deleteAttribute('uv')
+    const leafy = keep(mergeVertices(ico))
+    ico.dispose()
+    const lp = leafy.attributes.position
+    for (let i = 0; i < lp.count; i++) {
+      const x = lp.getX(i), y = lp.getY(i), z = lp.getZ(i)
+      const r = 1 + 0.06 * Math.sin(7 * x + 3 * y) * Math.cos(6 * z - 2 * y) + 0.05 * Math.sin(15 * y + 11 * z + 4 * x)
+      lp.setXYZ(i, x * r, y * r, z * r)
+    }
+    leafy.computeVertexNormals()
+    const bushMat = keep(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 }))
+
+    // A sprig of five leaves on a clear ground, drawn white so each card takes
+    // its own green.
+    const sprig = keep(canvasTex(64, 64, (g, w) => {
+      g.clearRect(0, 0, w, w)
+      for (const [x, y, a, l] of [[32, 34, 0, 20], [22, 30, -0.9, 15], [42, 30, 0.9, 15], [25, 44, -1.9, 13], [39, 44, 1.9, 13]]) {
+        g.save()
+        g.translate(x, y)
+        g.rotate(a)
+        g.fillStyle = '#ffffff'
+        g.beginPath()
+        g.ellipse(0, -l / 2, l * 0.32, l / 2, 0, 0, Math.PI * 2)
+        g.fill()
+        g.restore()
+      }
+    }))
+    const cardMat = keep(new THREE.MeshStandardMaterial({ map: sprig, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.85 }))
+    const card = keep(new THREE.PlaneGeometry(1, 1))
+    const twigMat = keep(new THREE.MeshStandardMaterial({ color: 0x4a3526, roughness: 1 }))
+
+    type Lobe = { p: THREE.Vector3; r: number; sq: number; c: THREE.Color }
+    const lobes: Lobe[] = []
+    const cards: { p: THREE.Vector3; n: THREE.Vector3; s: number; c: THREE.Color }[] = []
+    const twigs: THREE.BufferGeometry[] = []
     bushAt.forEach((b, i) => {
       const s = bushSizes[i]
-      const n = 5
+      const R = s * 0.82, H = s * 0.95
+      // Each bush its own green: some yellower, some bluer.
+      const hue = 0.26 + (brnd() - 0.5) * 0.07, sat = 0.5 + brnd() * 0.15
+      const green = (h: number, out: number) => new THREE.Color().setHSL(hue + (brnd() - 0.5) * 0.02, sat, 0.07 + 0.2 * h * out + brnd() * 0.04)
+      // The dome, as a point on it for a direction round (a) and a height (u, 0 at the foot, 1 on top).
+      const dome = (a: number, u: number, k: number) => {
+        const phi = Math.acos(u) // from the top
+        const lean = 1 + 0.12 * Math.sin(3 * a + i)
+        return new THREE.Vector3(b.x + Math.cos(a) * Math.sin(phi) * R * k * lean, LAWN_Y + Math.cos(phi) * H * k, b.z + Math.sin(a) * Math.sin(phi) * R * k * lean)
+      }
+      lobes.push({ p: new THREE.Vector3(b.x, LAWN_Y + H * 0.35, b.z), r: s * 0.62, sq: 0.75, c: green(0, 0.4) })
+      const n = Math.round(24 + 30 * s)
       for (let k = 0; k < n; k++) {
-        const a = (k / n) * Math.PI * 2 + prnd()
-        const off = k === 0 ? 0 : s * 0.5
-        list.push([b.x + Math.cos(a) * off, LAWN_Y + s * (k === 0 ? 0.75 : 0.5), b.z + Math.sin(a) * off, s * (k === 0 ? 0.7 : 0.5 + prnd() * 0.15), 0.85])
+        const a = brnd() * Math.PI * 2
+        const u = 0.08 + Math.sqrt(brnd()) * 0.92
+        const depth = 0.62 + brnd() * 0.22
+        const p = dome(a, u, depth)
+        const r = s * (0.16 + brnd() * 0.1)
+        p.y = Math.max(p.y, LAWN_Y + r * 0.55)
+        lobes.push({ p, r, sq: 0.8 + brnd() * 0.25, c: green(u, depth) })
+      }
+      // Leaves out of the skin, mostly on the sunny upper half.
+      const m = Math.round(200 + 260 * s)
+      for (let k = 0; k < m; k++) {
+        const a = brnd() * Math.PI * 2
+        const u = 0.15 + Math.sqrt(brnd()) * 0.85
+        const p = dome(a, u, 0.93 + brnd() * 0.12)
+        const nrm = p.clone().sub(new THREE.Vector3(b.x, LAWN_Y, b.z)).normalize()
+        cards.push({ p, n: nrm, s: s * (0.26 + brnd() * 0.12), c: green(u, 0.95) })
+      }
+      // Twigs splaying out of the lawn under the leaves.
+      for (let k = 0; k < 4; k++) {
+        const a = (k / 4) * Math.PI * 2 + brnd()
+        const len = s * (0.35 + brnd() * 0.15)
+        const t = new THREE.CylinderGeometry(0.008, 0.016, len, 5)
+        t.translate(0, len / 2, 0)
+        t.rotateZ(-0.55)
+        t.rotateY(-a)
+        t.translate(b.x + Math.cos(a) * s * 0.15, LAWN_Y, b.z + Math.sin(a) * s * 0.15)
+        twigs.push(t)
       }
     })
-    clumps(list, 0.17, 0.3)
+    const lobeMesh = new THREE.InstancedMesh(leafy, bushMat, lobes.length)
+    const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler()
+    lobes.forEach((l, i) => {
+      q.setFromEuler(e.set(brnd() * 6, brnd() * 6, brnd() * 6))
+      lobeMesh.setMatrixAt(i, mtx.compose(l.p, q, new THREE.Vector3(l.r, l.r * l.sq, l.r)))
+      lobeMesh.setColorAt(i, l.c)
+    })
+    lobeMesh.castShadow = lobeMesh.receiveShadow = true
+    group.add(lobeMesh)
+    const cardMesh = new THREE.InstancedMesh(card, cardMat, cards.length)
+    const up = new THREE.Vector3(0, 0, 1)
+    cards.forEach((c, i) => {
+      // Facing out of the bush, tipped and turned a little at random.
+      q.setFromUnitVectors(up, c.n).multiply(new THREE.Quaternion().setFromEuler(e.set((brnd() - 0.5) * 1.2, (brnd() - 0.5) * 1.2, brnd() * 6)))
+      cardMesh.setMatrixAt(i, mtx.compose(c.p, q, new THREE.Vector3(c.s, c.s, c.s)))
+      cardMesh.setColorAt(i, c.c)
+    })
+    // Cards take shadow but cast none: a cut-out's shadow would be its square.
+    cardMesh.receiveShadow = true
+    group.add(cardMesh)
+    const twigMesh = new THREE.Mesh(keep(mergeGeometries(twigs)), twigMat)
+    twigs.forEach((t) => t.dispose())
+    twigMesh.castShadow = true
+    group.add(twigMesh)
   }
 
   // ---------- the garden ----------
