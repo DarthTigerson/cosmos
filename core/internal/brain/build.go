@@ -429,7 +429,16 @@ func (b *Brain) buildWork(ctx context.Context, pr *practiceRunner, run Build) er
 		}
 	}
 	if len(steps) == 0 {
-		if err := u.Create(ctx, run.Universe, "", ""); err != nil {
+		err := u.Create(ctx, run.Universe, "", "")
+		if err != nil && strings.Contains(strings.ToLower(err.Error()), "already exists") && ctx.Err() == nil {
+			// A box of this name is left from an earlier try that never got
+			// going: it is this build's own, so clear it and start fresh.
+			b.Log.Printf("build: %s was left from before; making it again", run.Universe)
+			if derr := u.Destroy(ctx, run.Universe); derr == nil || errors.Is(derr, ErrNoUniverse) {
+				err = u.Create(ctx, run.Universe, "", "")
+			}
+		}
+		if err != nil {
 			if ctx.Err() == nil {
 				b.updateBuild(run.ID, func(x *Build) { x.Universe = "" })
 			}
@@ -783,7 +792,7 @@ func (b *Brain) putAwayOldBuilds(ctx context.Context) {
 		cancel()
 		if err != nil {
 			l := strings.ToLower(err.Error())
-			if !strings.Contains(l, "no such") && !strings.Contains(l, "not found") {
+			if !errors.Is(err, ErrNoUniverse) && !strings.Contains(l, "no such") && !strings.Contains(l, "not found") {
 				b.Log.Printf("build: could not put away %s: %v", x.Universe, err)
 				continue
 			}

@@ -28,10 +28,11 @@ import (
 // at their verdicts are scored against what they say.
 
 const (
-	practiceResultLimit = 4000  // of one tool result, in a prompt and in the record
-	practiceWriteChunk  = 60000 // the most universe_write_file takes in one call
-	practiceFullSteps   = 6     // recent steps shown in full; older ones as one line
-	practiceLineSteps   = 40    // older steps shown as one line; any before them are counted
+	practiceResultLimit = 4000             // of one tool result, in a prompt and in the record
+	practiceRetryWait   = 20 * time.Second // after a failed model call, then twice that
+	practiceWriteChunk  = 60000            // the most universe_write_file takes in one call
+	practiceFullSteps   = 6                // recent steps shown in full; older ones as one line
+	practiceLineSteps   = 40               // older steps shown as one line; any before them are counted
 	practiceDiffLimit   = 400 << 10
 	practiceMaxLessons  = 8
 )
@@ -326,6 +327,15 @@ func (p *practiceRunner) model(ctx context.Context, req llm.Request, out any) er
 			return err
 		}
 		p.b.Log.Printf("practice: %s call failed (try %d): %v", req.Role, try+1, err)
+		// The model server may be restarting (another model was loaded on
+		// its port for a moment): give it time to come back before trying again.
+		if try < 2 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(practiceRetryWait * time.Duration(try+1)):
+			}
+		}
 	}
 	return err
 }
