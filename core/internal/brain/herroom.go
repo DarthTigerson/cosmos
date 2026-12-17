@@ -90,6 +90,10 @@ type RoomView struct {
 	// Call is the call she is on, nil when none (calls.go): the app puts
 	// her phone in her hand and draws what its camera sees.
 	Call *CallView `json:"call,omitempty"`
+	// Workshop is the 3D model in the printer's light and the pictures on
+	// its wall: the build going now, or the last one that made a model;
+	// nil when none has.
+	Workshop *WorkshopView `json:"workshop,omitempty"`
 	// Claude is who is writing in her talk with Claude: "claude", "her",
 	// or "" when there is no talk (claude.go). The light on her desk
 	// glows while Claude writes.
@@ -446,9 +450,12 @@ func (b *Brain) HerRoom() RoomView {
 		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity = "bed", "Reading in bed while she sleeps", "reading"
 	case asleep:
 		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity = "bed", "Asleep", "asleep"
-	// Building something for them: she sits at her computer. The app does
-	// not know "building" yet, and stands about for an unknown activity,
-	// so it is reported as talking, which sits her at the desk.
+	// Making a 3D model: once the build has one, she works at the
+	// hologram printer in the workshop, where it takes shape.
+	case b.BuildActive() != 0 && b.buildingModel():
+		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity, v.Clarke.Building = "printer", "Making a 3D model at her hologram printer", "building", true
+	// Building anything else for them (a page, a game, a tool): she sits at
+	// her computer. That is reported as talking, which sits her at the desk.
 	case b.BuildActive() != 0:
 		v.Clarke.At, v.Clarke.Doing, v.Clarke.Activity, v.Clarke.Building = "computer", "Building something at her computer", "talking", true
 	// Talking with Claude about something she built, at her computer.
@@ -534,6 +541,7 @@ func (b *Brain) HerRoom() RoomView {
 	v.Mug = b.mug()
 	v.Items = b.homeItems()
 	v.Call = b.Call()
+	v.Workshop = b.workshopView()
 	v.Claude = talking
 	if _, info, ok := b.Screensaver(); ok {
 		v.Screensaver = &info
