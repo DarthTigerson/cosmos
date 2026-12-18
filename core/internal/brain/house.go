@@ -43,6 +43,35 @@ var homeRooms = []homeRoom{
 	{"garden", "garden", nil},
 }
 
+// A spot on a room's wall where a flat thing she made can hang, its middle
+// about eye height (the app's room/house.ts has where each is): Width is the
+// widest thing that fits, Tall the tallest, with what stands below it.
+type homeWall struct {
+	ID, Words   string
+	Width, Tall float64
+}
+
+// Only the hall has wall spots so far: the walls of the other rooms are
+// taken by windows, doors, shelves and boards.
+var homeWalls = map[string][]homeWall{
+	"hall": {
+		{"wall-left", "on the left wall, above the console", 1.8, 1.2},
+		{"wall-back-left", "on the wall beside the front door", 1.1, 1.5},
+		{"wall-front-left", "on the far wall, left of the kitchen door", 1.2, 1.5},
+		{"wall-front-right", "on the far wall, right of the kitchen door", 1.2, 1.5},
+	},
+}
+
+// wallIn is a wall spot of a room, by its id.
+func wallIn(room, id string) (homeWall, bool) {
+	for _, w := range homeWalls[room] {
+		if w.ID == id {
+			return w, true
+		}
+	}
+	return homeWall{}, false
+}
+
 // The spots of her home she can go to that are built in, not furniture:
 // the app's FIXED in room/house.ts has where each is on the floor.
 type homeSpot struct{ ID, Name, Room string }

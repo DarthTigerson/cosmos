@@ -1,13 +1,14 @@
 import * as THREE from 'three'
 import type { HomeItem, Model3D } from '../types'
 import type { Built } from './furniture'
-import { ROOMS, type RoomName } from './house'
+import { ROOMS, ROOM_H, type RoomName } from './house'
 
 // The things she made in her workshop and put in her home (core items.go).
 // Each is a 3D model the core keeps; the app fetches its triangles, stands
 // the model on its up axis, scales it to metres and puts it down: on a
 // surface (the spots the mug uses, so it goes where the furniture goes) or on
-// a place of the room's floor, as a piece of furniture would be. A model is
+// a place of the room's floor, as a piece of furniture would be, or hung flat
+// on a wall spot with its back to the wall. A model is
 // fetched once however often the view repeats it; a failed fetch leaves the
 // room as it was.
 
@@ -17,9 +18,13 @@ interface Entry {
   // and with its bottom on the ground.
   group: THREE.Group
   width: number
+  height: number
   depth: number
   owned: { dispose(): void }[]
 }
+
+// How high the middle of a hung thing is: eye height, as she planned hers.
+const WALL_MID = 1.52
 
 export type ModelLoader = (id: number) => Promise<Model3D>
 
@@ -51,7 +56,7 @@ export function buildModel(m: Model3D, scale: number) {
   // Middle of its footprint at the origin, bottom on the floor.
   const c = box.getCenter(new THREE.Vector3())
   inner.position.set(-c.x, -box.min.y, -c.z)
-  return { group: wrap, width: size.x, depth: size.z, owned }
+  return { group: wrap, width: size.x, height: size.y, depth: size.z, owned }
 }
 
 export class HomeItems {
@@ -85,7 +90,7 @@ export class HomeItems {
   }
 
   private floorKey() {
-    return this.want.filter((i) => !i.surface).map((i) => `${i.model}|${i.room}|${i.spot}|${i.size_m}`).join(';')
+    return this.want.filter((i) => !i.surface && !i.wall).map((i) => `${i.model}|${i.room}|${i.spot}|${i.size_m}`).join(';')
   }
 
   // What the things on a room's floor cover, in the room's frame (sizes from
@@ -93,7 +98,7 @@ export class HomeItems {
   rects(room: string): { x0: number; x1: number; z0: number; z1: number }[] {
     const out = []
     for (const it of this.want) {
-      const p = it.surface || it.room !== room ? undefined : ROOMS[room as RoomName]?.places[it.spot]
+      const p = it.surface || it.wall || it.room !== room ? undefined : ROOMS[room as RoomName]?.places[it.spot]
       if (!p) continue
       const [w, , d] = it.size_m
       const f = d / 2 + 0.03
@@ -137,7 +142,7 @@ export class HomeItems {
     const group = new THREE.Group()
     group.name = `item:${item.name}`
     group.add(b.group)
-    const e: Entry = { item, group, width: b.width, depth: b.depth, owned: b.owned }
+    const e: Entry = { item, group, width: b.width, height: b.height, depth: b.depth, owned: b.owned }
     this.made.set(item.model, e)
     this.place(e)
   }
@@ -155,6 +160,18 @@ export class HomeItems {
       return
     }
     const room = this.built.rooms[item.room as RoomName]
+    if (item.wall) {
+      const w = ROOMS[item.room as RoomName]?.walls?.[item.spot]
+      if (!room || !w) return group.removeFromParent()
+      if (group.parent !== room.group) room.group.add(group)
+      // Its middle at eye height, its bottom clear of what stands below and
+      // its top under the ceiling; its back a finger's width off the wall.
+      const mid = Math.max(w.low + e.height / 2, Math.min(WALL_MID, ROOM_H - 0.08 - e.height / 2))
+      const f = e.depth / 2 + 0.01
+      group.position.set(w.x + Math.sin(w.yaw) * f, mid - e.height / 2, w.z + Math.cos(w.yaw) * f)
+      group.rotation.set(0, w.yaw, 0)
+      return
+    }
     const p = ROOMS[item.room as RoomName]?.places[item.spot]
     if (!room || !p) return group.removeFromParent()
     if (group.parent !== room.group) room.group.add(group)

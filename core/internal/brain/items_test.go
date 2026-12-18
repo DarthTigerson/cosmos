@@ -64,3 +64,41 @@ func TestABigThingMayNotCutOffHerWayRound(t *testing.T) {
 		t.Fatal("refused a place that fits")
 	}
 }
+
+func TestAFlatThingHangsOnTheHallWall(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	// Her ribbon sculpture: 84 cm wide, 44 tall, 14 deep, made to hang.
+	r.b.S.SetJSON(itemsKey, []HomeItem{{Model: 9, Name: "Ribbon Form Wall Sculpture", File: "sculpture.json", Scale: 0.01, Size: [3]float64{0.84, 0.44, 0.14}, Room: "workshop", Spot: "builds"}})
+	place := func(room, spot string, cm float64) (map[string]any, error) {
+		out, err := r.b.runTool(ctx, StepCall{Tool: "room.place", Query: "ribbon", Name: room, Place: spot, SizeCm: cm})
+		if err != nil {
+			return nil, err
+		}
+		return out.(map[string]any), nil
+	}
+	// The hall has no floor places, and says what it has.
+	if _, err := place("hall", "hallway", 0); err == nil || !strings.Contains(err.Error(), "wall-left (hung on the wall)") {
+		t.Fatalf("an unknown hall place: %v", err)
+	}
+	if _, err := place("hall", "wall-back-left", 140); err == nil || !strings.Contains(err.Error(), "wide") {
+		t.Fatalf("1.4 m wide beside the front door: %v", err)
+	}
+	// The room comes from the wall spot when she leaves it out.
+	out, err := place("", "wall-left", 0)
+	if err != nil || !strings.Contains(out["where"].(string), "hung on the left wall") {
+		t.Fatalf("hanging it: %v %v", out, err)
+	}
+	if it := r.b.homeItems()[0]; !it.Wall || it.Room != "hall" {
+		t.Fatalf("stored as %+v", it)
+	}
+	// Something deep does not hang.
+	r.b.S.SetJSON(itemsKey, []HomeItem{{Model: 9, Name: "Ribbon Form Wall Sculpture", File: "sculpture.json", Scale: 1, Size: [3]float64{0.5, 0.5, 0.5}, Room: "workshop", Spot: "builds"}})
+	if _, err := place("hall", "wall-left", 0); err == nil || !strings.Contains(err.Error(), "too deep") {
+		t.Fatalf("a 50 cm deep thing on the wall: %v", err)
+	}
+	// Rooms without places are not offered.
+	if _, err := place("garden", "lawn", 0); err == nil || strings.Contains(err.Error(), "workshop:") {
+		t.Fatalf("offered a room with no places: %v", err)
+	}
+}

@@ -306,7 +306,7 @@ func (b *Brain) restlessChoose(ctx context.Context) {
 		options = append(options, "- improve: work more on your newest build. brief: what to change.")
 	}
 	if len(b.homeItems()) > 0 || len(b.Builds()) > 0 {
-		options = append(options, "- place_item: put something you made (a 3D model from your newest build) somewhere in your home, or move one already there. query: which (words from its name; empty for the first model); place: a surface (desk, nightstand, windowsill, bookshelf, tv, radio) or room:place for a floor place (e.g. living:back-left). "+b.itemsNote())
+		options = append(options, "- place_item: put something you made (a 3D model from your newest build) somewhere in your home, or move one already there. query: which (words from its name; empty for the first model); place: a surface (desk, nightstand, windowsill, bookshelf, tv, radio) or room:place for a floor place (e.g. living:back-left) or a wall spot for a flat thing (e.g. hall:wall-left). "+b.itemsNote())
 	}
 	recent := "nothing yet"
 	if len(r.LastChose) > 0 {

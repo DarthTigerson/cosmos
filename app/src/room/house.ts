@@ -55,6 +55,10 @@ export interface RoomDef {
   doors: Doorway[]
   // Where the movable things in this room can stand.
   places: Record<string, Place>
+  // Where a flat thing she made can hang (core house.go homeWalls): the
+  // middle of its back on the wall, `low` the lowest its bottom may come
+  // (above what stands below it).
+  walls?: Record<string, Place & { low: number }>
   // The movable things that live here, each at its starting place.
   objects: Record<string, string>
   // The front door of the house: the 'door' object, where he steps in.
@@ -141,6 +145,12 @@ export const ROOMS: Record<RoomName, RoomDef> = {
       { side: 'front', at: 2.0, width: 0.92, to: 'kitchen' },
     ],
     places: {},
+    walls: {
+      'wall-left': { x: 0, z: 3.6, yaw: Math.PI / 2, low: 1.05 },
+      'wall-back-left': { x: 0.78, z: 0, yaw: 0, low: 0.9 },
+      'wall-front-left': { x: 0.85, z: 6, yaw: Math.PI, low: 0.9 },
+      'wall-front-right': { x: 3.15, z: 6, yaw: Math.PI, low: 0.9 },
+    },
     objects: {},
   },
   // The counter with her coffee machine under the garden window, the fridge

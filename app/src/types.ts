@@ -796,6 +796,8 @@ export interface HomeItem {
   // when surface is true, else a place on the room's floor.
   spot: string
   surface: boolean
+  // Hung on a wall spot of the room (house.ts walls) rather than standing.
+  wall?: boolean
   // Width, height, depth in metres.
   size_m: [number, number, number]
   // Turns the model's own units into metres.

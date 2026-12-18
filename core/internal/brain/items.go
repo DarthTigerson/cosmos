@@ -26,6 +26,8 @@ const (
 	surfaceMaxM = 0.6
 	itemMaxM    = 2.2
 	itemsMax    = 24
+	// wallDeepM is the deepest thing that hangs on a wall.
+	wallDeepM = 0.35
 )
 
 // HomeItem is one thing she made and put in her home. Model is the id of
@@ -38,9 +40,11 @@ type HomeItem struct {
 	Room  string `json:"room"`
 	// Spot is a surface (a mug spot: desk, nightstand, ...) or a place on
 	// the room's floor.
-	Spot    string     `json:"spot"`
-	Surface bool       `json:"surface"`
-	Size    [3]float64 `json:"size_m"` // width, height, depth
+	Spot    string `json:"spot"`
+	Surface bool   `json:"surface"`
+	// Wall is whether it hangs on a wall spot of the room (homeWalls).
+	Wall bool       `json:"wall,omitempty"`
+	Size [3]float64 `json:"size_m"` // width, height, depth
 	// Scale turns the model's own units into metres.
 	Scale float64   `json:"scale"`
 	Kg    float64   `json:"kg"`
@@ -207,26 +211,48 @@ func (b *Brain) placeItem(ctx context.Context, which, room, spot string, cm floa
 	if long > itemMaxM {
 		return nil, fmt.Errorf("it is %.1f m across, too big for your home (up to %.1f m); give a smaller size_cm", long, itemMaxM)
 	}
-	surface := false
-	if r, ok := b.surfaceRoom(spot); ok {
+	if room == "" {
+		for r, ws := range homeWalls {
+			for _, w := range ws {
+				if w.ID == spot {
+					room = r
+				}
+			}
+		}
+	}
+	surface, wall := false, false
+	if w, ok := wallIn(room, spot); ok {
+		switch {
+		case it.Size[2] > wallDeepM:
+			return nil, fmt.Errorf("it stands %.0f cm out from the wall, too deep to hang (up to %.0f cm); only flat things hang", it.Size[2]*100, wallDeepM*100)
+		case it.Size[0] > w.Width:
+			return nil, fmt.Errorf("it is %.0f cm wide and that wall spot takes up to %.0f cm; give a smaller size_cm or another spot", it.Size[0]*100, w.Width*100)
+		case it.Size[1] > w.Tall:
+			return nil, fmt.Errorf("it is %.0f cm tall and that wall spot takes up to %.0f cm; give a smaller size_cm or another spot", it.Size[1]*100, w.Tall*100)
+		}
+		wall = true
+	} else if r, ok := b.surfaceRoom(spot); ok {
 		if long > surfaceMaxM {
 			return nil, fmt.Errorf("it is %.0f cm across, too big to stand %s (up to %.0f cm); put it on the floor of a room", long*100, mugWords(spot), surfaceMaxM*100)
 		}
 		room, surface = r, true
 	} else {
 		r, ok := homeRoomOf(room)
-		if !ok || room == "hall" || room == "garden" {
-			return nil, fmt.Errorf("%q is not a room it can go in: a surface (desk, nightstand, windowsill, bookshelf, tv, radio) or a room (study, bedroom, living, kitchen, workshop) with one of its places", room)
+		if !ok || len(r.Places)+len(homeWalls[room]) == 0 {
+			return nil, fmt.Errorf("%q is not a room it can go in: a surface (desk, nightstand, windowsill, bookshelf, tv, radio), or %s", room, placesWords())
 		}
 		if _, ok := placeIn(room, spot); !ok {
 			var ps []string
 			for _, p := range r.Places {
 				ps = append(ps, p.ID)
 			}
+			for _, w := range homeWalls[room] {
+				ps = append(ps, w.ID+" (hung on the wall)")
+			}
 			return nil, fmt.Errorf("the %s has no place %q; its places are %s", r.Name, spot, strings.Join(ps, ", "))
 		}
 	}
-	if !surface {
+	if !surface && !wall {
 		if why := floorTooTight(room, spot, it.Size); why != "" {
 			return nil, errors.New(why)
 		}
@@ -234,7 +260,7 @@ func (b *Brain) placeItem(ctx context.Context, which, room, spot string, cm floa
 	if what := b.spotTaken(room, spot, surface, it.Model); what != "" {
 		return nil, fmt.Errorf("%s is already there; pick another spot", what)
 	}
-	it.Room, it.Spot, it.Surface, it.At = room, spot, surface, b.Now()
+	it.Room, it.Spot, it.Surface, it.Wall, it.At = room, spot, surface, wall, b.Now()
 	it.Kg = itemKg(it.Size)
 	it.Grip, _ = grip(it.Kg)
 	if it.Kg > liftKg && b.Mood().Energy < dragEnergy {
@@ -266,9 +292,31 @@ func itemWhere(it HomeItem) string {
 		return w
 	}
 	if r, ok := homeRoomOf(it.Room); ok {
+		if w, ok := wallIn(it.Room, it.Spot); ok {
+			return "hung " + w.Words + " in your " + r.Name
+		}
 		return placeWords(it.Room, it.Spot) + " in your " + r.Name
 	}
 	return it.Spot
+}
+
+// placesWords is every room with places for a thing she made, and the
+// places, for when she asks for one that is not there.
+func placesWords() string {
+	var rooms []string
+	for _, r := range homeRooms {
+		var ps []string
+		for _, p := range r.Places {
+			ps = append(ps, p.ID)
+		}
+		for _, w := range homeWalls[r.ID] {
+			ps = append(ps, w.ID+" (hung on the wall)")
+		}
+		if len(ps) > 0 {
+			rooms = append(rooms, r.ID+": "+strings.Join(ps, ", "))
+		}
+	}
+	return "a room with one of its places (" + strings.Join(rooms, "; ") + ")"
 }
 
 // itemsNote is what she made and where it stands, for her room note; ""
